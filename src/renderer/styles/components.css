@@ -527,6 +527,12 @@
   gap: 16px;
   padding: 20px 24px 40px;
 }
+/* 大库首屏：视口外的卡片跳过布局与绘制，滚动时才按需渲染；
+   auto 关键字让卡片首次渲染后记住真实高度，避免滚动条反复跳动 */
+#content.content-grid > .card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
 #content.content-list {
   display: flex;
   flex-direction: column;
