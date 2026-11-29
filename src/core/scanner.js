@@ -10,11 +10,16 @@ const path = require('path');
 const utils = require('./utils');
 const corePaths = require('./paths');
 const { IGNORE_DIRS, MAX_FILE_SIZE } = require('./constants');
-const { parse3mf } = require('./model3mf');
+const model3mf = require('./model3mf');
+const ScanWorkerPool = require('./scan-worker-pool');
 const duplicates = require('./duplicates');
 const classify = require('./classify');
 const quarantine = require('./quarantine');
 const { brokenKindOf } = quarantine;
+
+// 测试会替换 model3mf.parse3mf 来模拟解析失败；一旦被替换就走主线程原函数，
+// 否则 worker 里加载的是另一份模块，打桩不会生效。
+const ORIGINAL_PARSE3MF = model3mf.parse3mf;
 
 const DEFAULT_OPTIONS = {
   concurrency: 4,
@@ -94,6 +99,38 @@ class Scanner extends EventEmitter {
     this._status = { running: false, phase: 'idle', current: 0, total: 0, message: '', startedAt: null };
     this._cancelRequested = false;
     this._lastProgressAt = 0;
+    // 3MF 解析/指纹 worker：懒创建，单 worker 串行；用户机器上扫描时不占主线程
+    this._parsePool = null;
+  }
+
+  /** 解析与指纹下沉到 worker；worker 不可用/崩溃时降级主线程，不改变扫描语义 */
+  async _parseOne(item, opts) {
+    if (model3mf.parse3mf === ORIGINAL_PARSE3MF) {
+      try {
+        if (!this._parsePool) this._parsePool = new ScanWorkerPool({ size: 1 });
+        return await this._parsePool.run(item.path, {
+          withMeta: opts.parseMeta !== false,
+          hashEnabled: opts.hashEnabled !== false,
+        });
+      } catch (_) { /* worker 崩了：本文件按主线程重试 */ }
+    }
+    const parseResult = await model3mf.parse3mf(item.path, {
+      withThumbnail: true,
+      withMeta: opts.parseMeta !== false,
+    });
+    let hash = null;
+    if (opts.hashEnabled) {
+      try { hash = await utils.hashFile(item.path); } catch (_) { hash = null; }
+    }
+    return { parseResult, hash };
+  }
+
+  /** 关闭解析 worker（应用退出时调用；测试进程靠 unref 也能正常退出） */
+  dispose() {
+    if (this._parsePool) {
+      try { this._parsePool.close(); } catch (_) { /* 忽略 */ }
+      this._parsePool = null;
+    }
   }
 
   /**
@@ -183,8 +220,23 @@ class Scanner extends EventEmitter {
     return this._run([folder], false);
   }
 
+  /**
+   * 只重扫指定文件（watcher 的单文件增量通道）。
+   * 不 walk 目录、不做 missing 检测，解析/缩略图/写库仍走同一套 _run 逻辑。
+   */
+  async scanFiles(filePaths) {
+    const list = (Array.isArray(filePaths) ? filePaths : [filePaths])
+      .map((p) => utils.normalizePath(p))
+      .filter((p) => p && /\.3mf$/i.test(p));
+    if (!list.length) return { added: 0, updated: 0, unchanged: 0, missing: 0, removed: 0, failed: 0, duration: 0, files: [] };
+    const settings = (typeof this.store.getSettings === 'function' && this.store.getSettings()) || {};
+    const folders = (settings.folders || []).filter((f) => f && f.enabled !== false);
+    return this._run(folders, false, { files: list });
+  }
+
   /** 扫描主流程 */
-  async _run(folders, force) {
+  async _run(folders, force, runOpts = {}) {
+    const onlyFiles = Array.isArray(runOpts.files) && runOpts.files.length ? runOpts.files : null;
     // 单飞锁：同一时刻只允许一个扫描。手动扫描与 watcher 触发很容易撞车，
     // 两个流程同时跑会互相覆盖 _status/_cancelRequested，还会重复计数。
     if (this._status && this._status.running) {
@@ -274,12 +326,17 @@ class Scanner extends EventEmitter {
         }
       };
 
-      for (const folder of folders) {
-        if (this._cancelRequested) break;
-        const root = utils.normalizePath(folder.path);
-        scannedDirs.push({ root });
-        const limit = folder.recursive === false ? 0 : (Number(opts.maxDepth) || DEFAULT_OPTIONS.maxDepth);
-        await walk(root, 0, limit);
+      if (onlyFiles) {
+        // 单文件通道：只处理事件给的绝对路径，不枚举目录
+        for (const p of onlyFiles) diskFiles.push({ path: p, name: path.basename(p) });
+      } else {
+        for (const folder of folders) {
+          if (this._cancelRequested) break;
+          const root = utils.normalizePath(folder.path);
+          scannedDirs.push({ root });
+          const limit = folder.recursive === false ? 0 : (Number(opts.maxDepth) || DEFAULT_OPTIONS.maxDepth);
+          await walk(root, 0, limit);
+        }
       }
 
       total = diskFiles.length;
@@ -368,15 +425,10 @@ class Scanner extends EventEmitter {
       const worker = async (item) => {
         if (this._cancelRequested) return { cancelled: true, item };
         try {
-          const parseResult = await parse3mf(item.path, {
-            withThumbnail: true,
-            withMeta: opts.parseMeta !== false,
-          });
-
-          let hash = null;
-          if (opts.hashEnabled) {
-            try { hash = await utils.hashFile(item.path); } catch (_) { hash = null; }
-          }
+          // 3MF 解包/解析 + 文件指纹都在 worker 里完成，主进程不再被单文件 10–60ms 卡住
+          const parsed = await this._parseOne(item, opts);
+          const parseResult = parsed.parseResult;
+          const hash = parsed.hash;
 
           const prev = item.prev;
           const now = utils.now();
@@ -510,6 +562,18 @@ class Scanner extends EventEmitter {
         report.files.push({ path: r.item.path, action: r.action });
       }
 
+      // 单文件通道里如果没有真正新增/变更（重复 change 事件），不要白写一次库：
+      // 每次写库都会推新版本号，会让渲染层的视图快照全部失效。
+      if (onlyFiles && !records.length) {
+        report.duration = Date.now() - startedAt;
+        this._status.running = false;
+        this._status.phase = 'done';
+        this._status.message = '扫描完成';
+        this._emitProgress('done', progressCurrent, total, this._status.message, true);
+        this.emit('done', report);
+        return report;
+      }
+
       // ---- 4/5. 写回：所有判断都在 mutator 内基于「当前库」重做 ----
       // 长扫描期间用户可能改标题、重新定位（relink）甚至删记录；开始前拍下的
       // lib 快照只用于增量筛选，绝不能拿它整条覆盖写回（P0-2）。
@@ -564,8 +628,10 @@ class Scanner extends EventEmitter {
         }
 
         if (!target.scanMeta) target.scanMeta = {};
-        for (const [fid, cnt] of folderCounts) {
-          target.scanMeta[fid] = { lastScanAt: nowMs, fileCount: cnt };
+        if (!onlyFiles) {
+          for (const [fid, cnt] of folderCounts) {
+            target.scanMeta[fid] = { lastScanAt: nowMs, fileCount: cnt };
+          }
         }
         const dup = duplicates.annotate(target);
         report.duplicateGroups = dup.groups;

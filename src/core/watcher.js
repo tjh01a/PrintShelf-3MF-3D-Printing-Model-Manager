@@ -166,13 +166,15 @@ class FolderWatcher {
     this._pending = new Map();
     if (!batch.size) return;
 
-    const rescan = new Map();      // folderId -> folder（防抖后每目录仅一次扫描）
+    const rescan = new Map();      // folderId -> folder（旧 scanner 的降级通道）
+    const changedFiles = [];       // add/change 的绝对路径：走单文件增量，不再整目录 walk
     const unlinkKeys = new Set();
     for (const [p, type] of batch) {
       this._fire(type, p);         // 具体变更类型回调
       if (type === 'unlink') {
         unlinkKeys.add(utils.pathKey(p));
       } else {
+        changedFiles.push(p);
         const folder = this._folderFor(p);
         if (folder) rescan.set(String(folder.id), folder);
       }
@@ -186,8 +188,16 @@ class FolderWatcher {
       this._timer = setTimeout(() => { this._flush().catch(() => {}); }, 1200);
       return;
     }
-    for (const folder of rescan.values()) {
-      try { await this.scanner.scanFolder(folder); } catch (_) { /* 单目录失败不中断 */ }
+    // add/change -> 单文件增量：只解析事件给的路径，不再把整个目录 walk 一遍。
+    // 旧 scanner / 测试桩没有 scanFiles 时退回原目录扫描，行为不变。
+    if (changedFiles.length) {
+      if (typeof this.scanner.scanFiles === 'function') {
+        try { await this.scanner.scanFiles(changedFiles); } catch (_) { /* 单文件失败不中断 */ }
+      } else {
+        for (const folder of rescan.values()) {
+          try { await this.scanner.scanFolder(folder); } catch (_) { /* 单目录失败不中断 */ }
+        }
+      }
     }
 
     // unlink -> 默认直接移出模型库（scan.dropMissing）；关掉开关则退回旧行为：
