@@ -882,7 +882,7 @@ class PrinterService extends EventEmitter {
   }
 
   /** 拓竹的证书 CN 就是序列号，顺手把序列号带回来 */
-  _bambuSerial(host, timeout = 4000) {
+  _bambuSerial(host, timeout = 6000) {
     return new Promise((resolve) => {
       let done = false;
       const finish = (v) => { if (done) return; done = true; resolve(v); };

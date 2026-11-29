@@ -448,7 +448,11 @@ function renderDiscover() {
           <div class="dh-disc-src">${(d.sources || []).map((s) => `<span class="dh-src ${s === 'mdns' || s === 'ssdp' ? 'on' : ''}">${escapeHtml(s)}</span>`).join('')}
             ${d.confidence != null ? `<span class="dh-src">置信 ${confidencePct(d.confidence)}%</span>` : ''}
           </div>
-          ${d.kind === 'bambu' && !saved ? '<div class="dh-disc-hint">拓竹必须填访问码：打印机屏幕 → 设置 → 网络 → 局域网模式，那里有 8 位访问码，和开机/登录无关。</div>' : ''}
+          ${d.kind === 'bambu' && !saved
+            ? (d.accessCode
+              ? `<div class="dh-disc-hint ok">已从 Bambu Studio 配置读到这台机器的访问码${d.serial ? '（序列号 …' + escapeHtml(d.serial.slice(-3)) + '）' : ''}，点「连接」直接连，不用手抄。</div>`
+              : `<div class="dh-disc-hint">这台拓竹没读到访问码：打印机屏幕 → 设置 → 网络 → 局域网模式，那里有 8 位访问码，和开机/登录无关。</div>`)
+            : ''}
         </div>
         <div class="dh-disc-actions">
           ${saved
@@ -666,10 +670,28 @@ async function addResult(idx) {
   // 缺访问码 / 序列号 / Check Code 的品牌不硬加一个连不上的空配置，直接打开带预填的手动弹窗
   if (d.needs && d.needs.length) {
     const saved = devices.find((p) => !!d.serial && p.kind === d.kind && p.serial === d.serial && p.accessCode);
+    // 扫描已经拿到访问码（拓竹从 Bambu Studio 配置读到了）就没有要填的东西，直接连
+    const code = d.accessCode || (saved && saved.accessCode) || '';
+    if (code && d.serial) {
+      try {
+        await api.printerAdd({
+          kind: d.kind, adapter: d.adapter || '', name: d.name || saved?.name || d.host,
+          ip: d.host, port: d.port || 0, model: d.model || '', serial: d.serial,
+          accessCode: code, cameraUrl: d.cameraUrl || '',
+        });
+        emitToast('success', '已添加 ' + (d.name || d.host) + '（访问码取自本机 Bambu Studio 配置）');
+        await refreshAll();
+        selectedId = devices.find((p) => p.ip === d.host)?.id || selectedId;
+        paint();
+      } catch (e) {
+        emitToast('error', (e && e.message) || '添加失败');
+      }
+      return;
+    }
     openManual({
       brand: d.kind, adapter: d.adapter, ip: d.host, port: d.port,
       name: d.name || (saved && saved.name), serial: d.serial,
-      accessCode: d.accessCode || (saved && saved.accessCode), cameraUrl: d.cameraUrl,
+      accessCode: code, cameraUrl: d.cameraUrl,
     });
     return;
   }

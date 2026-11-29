@@ -305,6 +305,33 @@ function testDualChannel() {
     !/局域网模式/.test(ps._bambuErrorText({ code: 'ETIMEDOUT' }, p, 'cloud')));
 }
 
+// ============================================================ [7] 从 Bambu Studio 配置读访问码
+function testStudioCode() {
+  console.log('\n[7] 拓竹免登录：从本机 Bambu Studio 配置读访问码');
+  const fsx = require('fs');
+  const os = require('os');
+  const pathx = require('path');
+  const dir = fsx.mkdtempSync(pathx.join(os.tmpdir(), 'ps-studio-'));
+  const sub = pathx.join(dir, 'BambuStudio');
+  fsx.mkdirSync(sub, { recursive: true });
+  fsx.writeFileSync(pathx.join(sub, 'BambuStudio.conf'), JSON.stringify({
+    access_code: { '26A19A01B681701721': 'd5c50ff9', '01P00A000000001': 'a1b2c3d4' },
+    app: { foo: 'bar' },
+  }, null, 4));
+  const old = process.env.APPDATA;
+  process.env.APPDATA = dir;
+  try {
+    const ps = new PrinterService({ store: fakeStore() });
+    ok('按序列号取到 8 位访问码', ps._bambuAccessCode('26A19A01B681701721') === 'd5c50ff9', ps._bambuAccessCode('26A19A01B681701721'));
+    ok('另一台机器取到自己的码', ps._bambuAccessCode('01P00A000000001') === 'a1b2c3d4');
+    ok('没配置过的序列号返回空（不瞎猜）', ps._bambuAccessCode('999999999999999999') === '');
+    ok('没装 Bambu Studio 也不报错', (() => { process.env.APPDATA = pathx.join(dir, 'none'); try { return ps._bambuAccessCode('26A19A01B681701721') === ''; } finally { process.env.APPDATA = dir; } })());
+  } finally {
+    if (old == null) delete process.env.APPDATA; else process.env.APPDATA = old;
+    try { fsx.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* 清理失败不影响结论 */ }
+  }
+}
+
 // ============================================================ 主流程
 (async () => {
   try {
@@ -314,6 +341,7 @@ function testDualChannel() {
     testUtils();
     testErrors();
     testDualChannel();
+    testStudioCode();
   } catch (e) {
     fail++;
     console.log('  ✗ 测试执行异常：' + e.message);

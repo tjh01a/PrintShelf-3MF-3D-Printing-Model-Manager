@@ -369,7 +369,9 @@ async function identifyHost(host, ports, hints = {}) {
   }
 
   if (has(8883)) {
-    const serial = await tlsSerial(host);
+    // 拓竹嵌入式 TLS 握手实测要 3s 左右（默认 1.2s 只够连上 TCP，读不到证书 CN），
+    // CN 就是序列号；读不到序列号就没法从 Bambu Studio 配置里自动补访问码。
+    const serial = await tlsSerial(host, 8883, 6000);
     if (serial || has(990) || catalog.inferBrand(hintText) === 'bambu') {
       out.push(newRecord(host, {
         kind: 'bambu', name: hints.name || (serial ? ('拓竹 ' + serial.slice(-3)) : '拓竹（需访问码）'),

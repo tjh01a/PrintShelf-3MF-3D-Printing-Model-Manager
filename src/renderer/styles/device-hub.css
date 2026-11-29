@@ -299,6 +299,7 @@
 .dh-src { font-size: 9px; color: var(--text-mute); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 .dh-src.on { color: #45c894; border-color: rgba(53,196,139,.25); }
 .dh-disc-hint { margin-top: 4px; font-size: 10px; line-height: 1.5; color: #f2b544; }
+.dh-disc-hint.ok { color: #4ade80; }
 .dh-disc-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
 .dh-modal {
