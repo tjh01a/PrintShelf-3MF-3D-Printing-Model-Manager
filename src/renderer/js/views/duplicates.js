@@ -166,9 +166,17 @@ function groupCard(g) {
     '<div class="dup-items">' + rows + '</div></section>';
 }
 
+let previewCache = { version: -1, data: null };
+
 async function loadGroups(kinds) {
+  const ver = Number(state.libraryVersion) || 0;
+  if (previewCache.data && previewCache.version === ver) {
+    groupIndex = new Map(((previewCache.data && previewCache.data.groups) || []).map((g) => [g.key, g]));
+    return previewCache.data;
+  }
   try {
     const r = await api.dupMergePreview();
+    previewCache = { version: ver, data: r };
     groupIndex = new Map(((r && r.groups) || []).map((g) => [g.key, g]));
     return r;
   } catch (_) { return null; }
