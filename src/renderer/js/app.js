@@ -5,7 +5,7 @@ import { t as tr } from './i18n.js';
 import { state, setState, subscribe } from './state.js';
 import { api, emitRefresh, emitToast, whenBackendReady } from './api.js';
 import { escapeHtml, clamp, qs, fmtBytes } from './utils.js';
-import { mountGrid, renderGrid, showSkeleton } from './views/grid.js';
+import { mountGrid, renderGrid, showSkeleton, unmountGrid } from './views/grid.js';
 import { mountSidebar, renderSidebar } from './views/sidebar.js';
 import { applySidebar, toggleSidebar } from './components/sidebar-state.js';
 import { applyViewClass, invalidateGridCache } from './views/grid.js';
@@ -70,6 +70,8 @@ export function init() {
   try {
     mountToast();          // 尽早注册，避免早期提示丢失
     mountGrid();
+    // 与 mountGrid 对称：窗口关闭时解绑网格的委托、观察器与计时器
+    window.addEventListener('pagehide', unmountGrid, { once: true });
     mountSidebar();
     mountToolbar();
     mountDetail();

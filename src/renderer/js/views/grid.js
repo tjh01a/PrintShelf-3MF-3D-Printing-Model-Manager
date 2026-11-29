@@ -36,6 +36,16 @@ let mounted = false;
  * 而且滚动位置会掉回顶部。现在只对指纹变化的卡片做 replaceChild。
  */
 let lastRender = { cls: '', items: [], sig: [] };
+/** 网格卡片当前是否挂在 #content 里（特殊视图接管时会被摘下来） */
+let gridAttached = false;
+/**
+ * 切到回执 / 重复 / 变体等特殊视图前，把网格卡片原样摘进这个 fragment。
+ * 回来时如果条数没变就直接挂回去：同一批 DOM 节点、同一批已经加载并解码好的
+ * <img>，不再付一次 1000 张卡片的全量解析与图片解码。
+ */
+let detachedCache = null; // { frag, items, sig, scrollTop }
+/** 缩略图懒加载：只给快进入视口的卡片设 src，避免一次性把整墙图片都交给解码器 */
+let thumbIO = null;
 /**
  * 普通视图里「内容完全相同」的重复模型只显示一张卡（折叠），避免 P55_Logo 这类
  * 一次导入产生 4 张外观一样的卡把列表淹没。
@@ -318,7 +328,9 @@ function cardHtml(m) {
   // 勾选态不写进 HTML：由 syncSelectionDom() 统一刷，这样勾一张卡不会让所有卡片重建
   return '<article class="card"' + catStyle + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
     '<div class="card-media">' +
-      '<img class="card-img" src="' + src + '" loading="lazy" decoding="async" alt="">' +
+      // src 由 IntersectionObserver 在卡片快进入视口时再补（data-src），
+      // 1000 张卡片不会同时进解码队列；loading="lazy" 保留给走查探针做结构断言。
+      '<img class="card-img" data-src="' + src + '" loading="lazy" decoding="async" alt="">' +
       '<label class="card-check" title="' + tr('选择这个模型') + '"><input type="checkbox" class="card-cb" aria-label="' + tr('选择 ') + title + '"></label>' +
       tr('<button class="card-fav' + (m.favorite ? ' is-fav' : '') + '" data-act="fav" title="收藏" aria-pressed="') +
         (m.favorite ? 'true' : 'false') + '">' + icon('i-star') + '</button>' +
@@ -386,12 +398,69 @@ function syncSelectionDom() {
   }
 }
 
+/** 网格/列表的容器类名；特殊视图的 content-special 由 applyViewClass 另外拼 */
+function gridCls() {
+  return state.view === 'list' ? 'content-list' : 'content-grid';
+}
+
 /**
- * 切到「重复文件 / 失效文件」时 #content 会被 renderSpecialView 整块替换，
- * 网格的指纹缓存必须作废，否则切回来时可能对着别人的 DOM 做增量替换。
+ * 切到「重复文件 / 回执 / 变体」时 #content 会被 renderSpecialView / renderReceipts
+ * 整块替换。这里不销毁卡片，而是先把它们原样摘进 fragment，回来时按条数判断能否
+ * 直接挂回去 —— DOM、滚动位置、已经解码好的缩略图都保留。
  */
 export function invalidateGridCache() {
+  const content = qs('#content');
+  if (!content || !gridAttached) return;
+  const cards = qsa('.card', content);
+  if (!cards.length) {
+    gridAttached = false;
+    lastRender = { cls: '', items: [], sig: [] };
+    return;
+  }
+  const scrollTop = content.scrollTop;
+  const frag = document.createDocumentFragment();
+  for (const c of cards) frag.appendChild(c);
+  detachedCache = { frag, items: lastRender.items, sig: lastRender.sig, scrollTop };
   lastRender = { cls: '', items: [], sig: [] };
+  gridAttached = false;
+}
+
+/**
+ * 缩略图 IntersectionObserver：root 用 #content 这个滚动容器，提前 600px 预取。
+ * 设完 src 立刻 unobserve，已经在视口里的卡片不会反复触发。
+ */
+function ensureThumbIO() {
+  if (thumbIO || typeof IntersectionObserver === 'undefined') return thumbIO;
+  const root = qs('#content');
+  thumbIO = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const img = en.target;
+      thumbIO.unobserve(img);
+      const src = img.getAttribute('data-src');
+      if (!src) continue;
+      img.removeAttribute('data-src');
+      img.src = src;
+    }
+  }, { root: root || null, rootMargin: '600px 0px', threshold: 0.01 });
+  return thumbIO;
+}
+
+/** 给 scope 里所有还没设 src 的卡片挂上观察；没有 IO 的老内核退化为立即加载 */
+function observeThumbs(scope) {
+  const root = scope || qs('#content');
+  if (!root) return;
+  const imgs = qsa('.card-img[data-src]', root);
+  if (!imgs.length) return;
+  const io = ensureThumbIO();
+  if (!io) {
+    for (const img of imgs) {
+      const src = img.getAttribute('data-src');
+      if (src) { img.removeAttribute('data-src'); img.src = src; }
+    }
+    return;
+  }
+  for (const img of imgs) io.observe(img);
 }
 
 /** 网格/列表切换只需要换 className；卡片 DOM 完全共用 */
@@ -401,14 +470,14 @@ export function applyViewClass() {
   // 回执 / 重复文件等特殊视图也走轻量刷新（切网格-列表、设置改动后的刷新），
   // 这里必须把 content-special 一起带上，否则特殊视图样式会被悄悄抹掉。
   const special = state.contentMode && state.contentMode !== 'normal' ? ' content-special' : '';
-  const cls = (state.view === 'list' ? 'content-list' : 'content-grid') + special;
+  const cls = gridCls() + special;
   if (content.className !== cls) content.className = cls;
   lastRender.cls = cls;
 }
 
 // 轻量诊断计数：走查探针据此量化「全量重建 vs 增量替换」，常态开销只有一次 performance.now()
 if (typeof window !== 'undefined') {
-  window.__printshelfRender = { full: 0, patch: 0, lastMs: 0, lastMode: '', replaced: 0 };
+  window.__printshelfRender = { full: 0, patch: 0, reuse: 0, lastMs: 0, lastMode: '', replaced: 0 };
   // 走查钩子：只渲染占位，不写库；自动化探针据此验证加载态。
   window.__printshelfShowSkeleton = (n) => showSkeleton(n);
   // 走查用：卡片上的眼睛按钮已改成「打开来源网页」，--ui=lightbox 场景改从这里开大图。
@@ -442,6 +511,8 @@ export function showSkeleton(count) {
   content.innerHTML = new Array(n).fill(card).join('');
   // 骨架不是真实卡片：让下一次 renderGrid 走全量替换，避免拿真实 items 去 patch 占位节点。
   lastRender = { cls: '', items: [], sig: [] };
+  detachedCache = null;
+  gridAttached = false;
 }
 
 export function renderGrid() {
@@ -449,14 +520,33 @@ export function renderGrid() {
   if (!content) return;
   hideColorTip();
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-  const cls = state.view === 'list' ? 'content-list' : 'content-grid';
-  const prev = lastRender;
+  const cls = gridCls();
   document.documentElement.style.setProperty('--card-w', state.cardSize + 'px');
 
   const items = visibleItems();
   const sig = items.map(cardSig);
+  let reused = false;
+
+  // 从特殊视图回来：条数没变就先把上次摘下来的卡片原样挂回去（同一批 DOM 与图片），
+  // 数据是否变化交给下面的指纹 diff 判断 —— 没变化时 diff 为空，一张卡都不用重画。
+  if (detachedCache) {
+    if (detachedCache.sig.length === sig.length) {
+      const top = detachedCache.scrollTop;
+      content.className = cls;
+      content.replaceChildren(detachedCache.frag);
+      lastRender = { cls, items: detachedCache.items, sig: detachedCache.sig };
+      detachedCache = null;
+      reused = true;
+      content.scrollTop = top;
+    } else {
+      detachedCache = null;
+    }
+  }
+
+  const prev = lastRender;
   const cards = qsa('.card', content);
-  const canPatch = prev.cls === cls && cards.length === items.length && items.length > 0;
+  content.className = cls;
+  const canPatch = prev.sig.length === items.length && cards.length === items.length && items.length > 0;
   const diff = [];
   if (canPatch) {
     for (let i = 0; i < items.length; i++) {
@@ -470,13 +560,14 @@ export function renderGrid() {
   if (patch) {
     // S5：只对「少量单卡变化」做一次 160ms 淡入；批量换排序/换筛选完全不加动画。
     // 用 WAAPI 而非 class，动画结束自动消失，不会在被复用的 DOM 上留下残留类名。
-    const animateIn = diff.length <= 12 && motionEnabled('fade');
+    const animateIn = diff.length > 0 && diff.length <= 12 && motionEnabled('fade');
     for (const i of diff) {
       const holder = document.createElement('div');
       holder.innerHTML = cardHtml(items[i]);
       const next = holder.firstElementChild;
       if (next) {
         content.replaceChild(next, cards[i]);
+        observeThumbs(next);
         if (animateIn) enterView(next, { duration: 160, distance: 6 });
       }
     }
@@ -490,13 +581,19 @@ export function renderGrid() {
     content.scrollTop = savedScroll;
   }
   lastRender = { cls, items, sig };
+  gridAttached = items.length > 0 && qsa('.card', content).length > 0;
+  // 新插入的卡片补挂懒加载观察；复用回来的卡片只有未加载的那些还带 data-src
+  observeThumbs(content);
   syncSelectionDom();
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) {
     diag.lastMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : t0) - t0) * 100) / 100;
-    diag.lastMode = patch ? 'patch' : 'full';
+    const mode = patch ? (reused && diff.length === 0 ? 'reuse' : 'patch') : 'full';
+    diag.lastMode = mode;
     diag.replaced = patch ? diff.length : items.length;
-    if (patch) diag.patch++; else diag.full++;
+    if (mode === 'reuse') diag.reuse = (diag.reuse || 0) + 1;
+    else if (mode === 'patch') diag.patch++;
+    else diag.full++;
   }
 }
 
@@ -838,6 +935,22 @@ function onDragEnd() {
   clearDragMarks();
 }
 
+// 编辑模式里"完成"按钮的入口由 editbar 提供；这里只负责长按选中的第一张同步高亮
+function onEditPick() { applySelection(); }
+// 全选 / 清空选择：由 toolbar、app.js 通过 window 事件触发
+function onSelectAll() {
+  // 回执视图用同一个选择集存回执 id，不能由网格来填模型 id
+  if (state.contentMode !== 'normal') return;
+  state.selection.clear();
+  for (const m of visibleItems()) state.selection.add(m.id);
+  applySelection();
+}
+function onSelectionClear() {
+  if (state.contentMode !== 'normal' || !state.selection.size) return;
+  state.selection.clear();
+  applySelection();
+}
+
 export function mountGrid() {
   if (mounted) return;
   const content = qs('#content');
@@ -861,19 +974,52 @@ export function mountGrid() {
   // 「用切片软件打开」悬停菜单
   content.addEventListener('mouseover', onMouseOver);
   content.addEventListener('mouseout', onMouseOut);
-  // 编辑模式里"完成"按钮的入口由 editbar 提供；这里只负责长按选中的第一张同步高亮
-  window.addEventListener('shelf:editpick', () => applySelection());
-  // 全选 / 清空选择：由 toolbar、app.js 通过 window 事件触发
-  window.addEventListener('shelf:selectall', () => {
-    // 回执视图用同一个选择集存回执 id，不能由网格来填模型 id
-    if (state.contentMode !== 'normal') return;
-    state.selection.clear();
-    for (const m of visibleItems()) state.selection.add(m.id);
-    applySelection();
-  });
-  window.addEventListener('shelf:selectionclear', () => {
-    if (state.contentMode !== 'normal' || !state.selection.size) return;
-    state.selection.clear();
-    applySelection();
-  });
+  window.addEventListener('shelf:editpick', onEditPick);
+  window.addEventListener('shelf:selectall', onSelectAll);
+  window.addEventListener('shelf:selectionclear', onSelectionClear);
+}
+
+/**
+ * 与 mountGrid 对称：解绑 #content 上的全部委托、window 事件、颜色浮层与
+ * IntersectionObserver，清掉长按/拖拽计时器和 DOM 缓存。窗口关闭时由 app.js 调用。
+ */
+export function unmountGrid() {
+  if (!mounted) return;
+  mounted = false;
+  const content = qs('#content');
+  if (content) {
+    content.removeEventListener('click', onClick);
+    content.removeEventListener('dblclick', onDblClick);
+    content.removeEventListener('contextmenu', onContextMenu);
+    content.removeEventListener('keydown', onKeyDown);
+    content.removeEventListener('change', onChange);
+    content.removeEventListener('error', onImgError, true);
+    content.removeEventListener('dragstart', onDragStart);
+    content.removeEventListener('dragend', onDragEnd);
+    content.removeEventListener('pointerdown', onPointerDown);
+    content.removeEventListener('pointermove', onPointerMove);
+    content.removeEventListener('pointerup', onPointerUp);
+    content.removeEventListener('pointercancel', onPointerUp);
+    content.removeEventListener('pointerleave', onPointerUp);
+    content.removeEventListener('mouseover', onMouseOver);
+    content.removeEventListener('mouseout', onMouseOut);
+  }
+  window.removeEventListener('scroll', hideColorTip, true);
+  window.removeEventListener('resize', hideColorTip);
+  window.removeEventListener('shelf:editpick', onEditPick);
+  window.removeEventListener('shelf:selectall', onSelectAll);
+  window.removeEventListener('shelf:selectionclear', onSelectionClear);
+  if (thumbIO) { thumbIO.disconnect(); thumbIO = null; }
+  cancelPress();
+  if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
+  clearDragMarks();
+  closeQuickOpen();
+  hideColorTip();
+  if (colorTipEl && colorTipEl.parentElement) colorTipEl.parentElement.removeChild(colorTipEl);
+  colorTipEl = null;
+  colorTipOwner = null;
+  detachedCache = null;
+  lastRender = { cls: '', items: [], sig: [] };
+  visibleCache = { source: null, items: [] };
+  gridAttached = false;
 }
