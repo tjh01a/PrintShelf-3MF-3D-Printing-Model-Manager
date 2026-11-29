@@ -19,6 +19,7 @@ const itemById = (id) => (state.items || []).find((m) => m && m.id === id) || nu
 const toastErr = (e) => emitToast('error', (e && e.message) || tr('操作失败'));
 
 let mounted = false;
+let mountAbort = null;
 
 function empty(title, desc, extra) {
   return '<div class="empty">' + icon('i-info') + '<h2>' + esc(title) + '</h2><p>' + esc(desc) + '</p>' + (extra || '') + '</div>';
@@ -327,7 +328,7 @@ function renderMissing(items) {
 async function refreshSpecial(mode) {
   emitRefresh('special');
   try {
-    const r = await api.query(state.query || {});
+    const r = await api.query({ ...(state.query || {}), project: 'special' });
     if (r && Array.isArray(r.items)) state.items = r.items;
   } catch (_) { /* 回退现有 state.items */ }
   renderSpecialView(mode);
@@ -564,13 +565,22 @@ function onClick(e) {
 export function mountSpecialView() {
   if (mounted) return;
   mounted = true;
+  mountAbort = new AbortController();
   const content = el('content');
   if (content) {
     content.addEventListener('click', (e) => {
       if (state.contentMode === 'broken') { onBrokenClick(e); return; }
       onClick(e);
-    });
+    }, { signal: mountAbort.signal });
   }
+}
+
+/** 与 mountSpecialView 对称：解绑内容区委托并停掉变体轮询 */
+export function unmountSpecialView() {
+  if (!mounted) return;
+  mounted = false;
+  if (mountAbort) { mountAbort.abort(); mountAbort = null; }
+  stopShapePolling();
 }
 
 export function renderSpecialView(mode) {

@@ -42,6 +42,7 @@ const CATEGORY_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', 
 const DEFAULT_TAG_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#64748b'];
 
 let mounted = false;
+let mountAbort = null;
 
 function renderLibrary() {
   const nav = qs('#nav-library');
@@ -244,12 +245,22 @@ export function mountSidebar() {
   const root = qs('#sidebar');
   if (!root) return;
   mounted = true;
-  root.addEventListener('click', onClick);
-  root.addEventListener('contextmenu', onContextMenu);
+  mountAbort = new AbortController();
+  const { signal } = mountAbort;
+  root.addEventListener('click', onClick, { signal });
+  root.addEventListener('contextmenu', onContextMenu, { signal });
   // 拖拽归类：Steam 库把游戏拖进收藏库的同一套交互
-  root.addEventListener('dragover', onDragOver);
-  root.addEventListener('dragleave', onDragLeave);
-  root.addEventListener('drop', onDrop);
+  root.addEventListener('dragover', onDragOver, { signal });
+  root.addEventListener('dragleave', onDragLeave, { signal });
+  root.addEventListener('drop', onDrop, { signal });
+}
+
+/** 与 mountSidebar 对称：解绑侧栏委托并清拖拽高亮 */
+export function unmountSidebar() {
+  if (!mounted) return;
+  mounted = false;
+  if (mountAbort) { mountAbort.abort(); mountAbort = null; }
+  clearDropZone();
 }
 
 // ---------- 拖拽归类：投放目标 = 分类项 / 标签 / 分类·标签标题行的「+」 ----------

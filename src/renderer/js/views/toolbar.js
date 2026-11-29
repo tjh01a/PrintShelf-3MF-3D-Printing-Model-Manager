@@ -20,6 +20,7 @@ const STATUS_LABELS = {
 };
 
 let mounted = false;
+let mountAbort = null;
 
 function viewName() {
   return SMART_LABELS[state.query.smart] || tr('全部模型');
@@ -199,6 +200,8 @@ async function showImgSearch() {
 export function mountToolbar() {
   if (mounted) return;
   mounted = true;
+  mountAbort = new AbortController();
+  const mo = { signal: mountAbort.signal };
 
   // G · 以图搜图入口：不改 index.html（DOM 契约只读），在搜索框旁插一个按钮
   const searchBox = qs('#global-search');
@@ -210,7 +213,7 @@ export function mountToolbar() {
     b.title = tr('以图搜图：选一张图片，找缩略图相似的模型');
     b.setAttribute('aria-label', b.title);
     b.innerHTML = icon('i-image');
-    b.addEventListener('click', () => { showImgSearch().catch(() => {}); });
+    b.addEventListener('click', () => { showImgSearch().catch(() => {}); }, mo);
     searchBox.parentNode.insertBefore(b, searchBox);
   }
 
@@ -221,23 +224,23 @@ export function mountToolbar() {
       const c = qs('#search-clear');
       if (c) c.hidden = !input.value;
       debounced();
-    });
+    }, mo);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); applyKeyword(); }
-    });
+    }, mo);
   }
   const sc = qs('#search-clear');
   if (sc) sc.addEventListener('click', () => {
     if (input) { input.value = ''; input.focus(); }
     applyKeyword();
-  });
+  }, mo);
 
   const sort = qs('#sort-select');
   if (sort) sort.addEventListener('change', () => {
     setState({ query: { ...state.query, sortBy: sort.value } }, 'query');
     api.settingsUpdate({ ui: { sortBy: sort.value } }).catch(() => {});
     emitRefresh('sort');
-  });
+  }, mo);
 
   const dirBtn = qs('#btn-sort-dir');
   if (dirBtn) dirBtn.addEventListener('click', () => {
@@ -246,7 +249,7 @@ export function mountToolbar() {
     api.settingsUpdate({ ui: { sortDir: dir } }).catch(() => {});
     syncToolbar();
     emitRefresh('sort');
-  });
+  }, mo);
 
   qsa('#view-switch [data-view]').forEach((b) => b.addEventListener('click', () => {
     if (!b.dataset.view) return;
@@ -254,7 +257,7 @@ export function mountToolbar() {
     api.settingsUpdate({ ui: { view: b.dataset.view } }).catch(() => {});
     syncToolbar();
     emitRefresh('viewmode'); // 纯 UI 变更：只改 #content 的 className，不重新查库/重建卡片
-  }));
+  }, mo));
 
   const slider = qs('#size-slider');
   if (slider) {
@@ -262,10 +265,10 @@ export function mountToolbar() {
       const size = clamp(slider.value, 140, 340);
       setState({ cardSize: size }, 'cardSize');
       document.documentElement.style.setProperty('--card-w', size + 'px');
-    });
+    }, mo);
     slider.addEventListener('change', () => {
       api.settingsUpdate({ ui: { cardSize: clamp(slider.value, 140, 340) } }).catch(() => {});
-    });
+    }, mo);
   }
 
   const chips = qs('#filter-chips');
@@ -295,18 +298,25 @@ export function mountToolbar() {
     if (key === 'keyword' && input) input.value = '';
     syncToolbar();
     emitRefresh('filter');
-  });
+  }, mo);
 
   const clearBtn = qs('#btn-clear-filters');
-  if (clearBtn) clearBtn.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:clearfilters')));
-  window.addEventListener('shelf:clearfilters', clearFilters);
+  if (clearBtn) clearBtn.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:clearfilters')), mo);
+  window.addEventListener('shelf:clearfilters', clearFilters, mo);
 
   const selAll = qs('#btn-select-all');
-  if (selAll) selAll.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:selectall')));
+  if (selAll) selAll.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:selectall')), mo);
 
   // 回执是异步拉回来的：首次进入视图时工具栏先按缓存（0 条）渲染，
   // 数据到位后回执视图会广播一次，这里补刷副标题的「共 N 条回执」。
   window.addEventListener('shelf:receipts-rendered', () => {
     if (state.contentMode === 'receipts') syncToolbar();
-  });
+  }, mo);
+}
+
+/** 与 mountToolbar 对称：解绑搜索/筛选/视图切换等委托 */
+export function unmountToolbar() {
+  if (!mounted) return;
+  mounted = false;
+  if (mountAbort) { mountAbort.abort(); mountAbort = null; }
 }

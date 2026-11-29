@@ -33,6 +33,7 @@ const MOVE_TOLERANCE = 8;
 let pressTimer = null;
 let pressStart = null;
 let suppressClick = false;
+let mountAbort = null;
 
 function fmtDate(ts) {
   const n = Number(ts);
@@ -205,7 +206,7 @@ async function openLinkPicker(id) {
 
   let models = [];
   try {
-    const r = await api.query({});
+    const r = await api.query({ project: 'card' });
     models = (r && r.items) || [];
   } catch (_) { return; }   // api 层已经 toast
 
@@ -421,19 +422,21 @@ function onChange(e) {
 export function mountReceipts() {
   if (mounted) return;
   mounted = true;
+  mountAbort = new AbortController();
+  const { signal } = mountAbort;
   const content = qs('#content');
   if (content) {
-    content.addEventListener('click', onClick);
-    content.addEventListener('change', onChange);
-    content.addEventListener('pointerdown', onPointerDown);
-    content.addEventListener('pointermove', onPointerMove);
-    content.addEventListener('pointerup', onPointerUp);
-    content.addEventListener('pointercancel', onPointerUp);
-    content.addEventListener('pointerleave', onPointerUp);
+    content.addEventListener('click', onClick, { signal });
+    content.addEventListener('change', onChange, { signal });
+    content.addEventListener('pointerdown', onPointerDown, { signal });
+    content.addEventListener('pointermove', onPointerMove, { signal });
+    content.addEventListener('pointerup', onPointerUp, { signal });
+    content.addEventListener('pointercancel', onPointerUp, { signal });
+    content.addEventListener('pointerleave', onPointerUp, { signal });
   }
   window.addEventListener('receipts:changed', () => {
     if (state.contentMode === 'receipts') refresh();
-  });
+  }, { signal });
   // 与主页面共用编辑模式操作条：这几个事件由 editmode.js 派发
   window.addEventListener('shelf:selectall', () => {
     if (state.contentMode !== 'receipts') return;
@@ -441,19 +444,30 @@ export function mountReceipts() {
     // 从当前 DOM 的卡片读取，保证和屏幕上看到的完全一致
     for (const c of qsa('#content .rc-card')) if (c.dataset.id) state.selection.add(c.dataset.id);
     applySelection();
-  });
+  }, { signal });
   window.addEventListener('shelf:selectionclear', () => {
     if (state.contentMode !== 'receipts') return;
     state.selection.clear();
     syncSelectionDom();
-  });
+  }, { signal });
   window.addEventListener('shelf:receipts-deleteselected', () => {
     if (state.contentMode !== 'receipts') return;
     Promise.resolve(deleteSelected()).catch((e) => emitToast('error', (e && e.message) || tr('删除失败')));
-  });
+  }, { signal });
   window.addEventListener('shelf:editpick', () => {
     if (state.contentMode === 'receipts') syncSelectionDom();
-  });
+  }, { signal });
+}
+
+/** 与 mountReceipts 对称：解绑委托/window 事件，清长按计时器与卡片缓存 */
+export function unmountReceipts() {
+  if (!mounted) return;
+  mounted = false;
+  if (mountAbort) { mountAbort.abort(); mountAbort = null; }
+  if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+  pressStart = null;
+  suppressClick = false;
+  currentReceipts = [];
 }
 
 /** 供工具栏显示「共 N 条回执」：回执数量与模型总数是两套口径，不能混用 */
