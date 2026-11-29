@@ -46,6 +46,43 @@ const UPDATABLE_FIELDS = [
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isPrintStatus = (s) => typeof s === 'string' && Object.prototype.hasOwnProperty.call(C.PRINT_STATUS, s);
 
+/**
+ * IPC 返回投影（不改 library.json 结构）。
+ * 卡片/列表只需要展示字段；详情页打开时再按 id 取整条记录。
+ * special 模式给重复/变体/失效视图补齐路径、备注与变体角色。
+ */
+const CARD_FIELDS = [
+  'id', 'title', 'fileName', 'thumbnail', 'size', 'printStatus', 'status',
+  'duplicateGroup', 'categoryId', 'sourceUrl', 'favorite', 'createdAt',
+  'path', 'note', 'tagIds', 'rating',
+];
+const CARD_META_FIELDS = ['filamentColors', 'filamentTypes', 'colorSource', 'hasMultiColor'];
+const SPECIAL_FIELDS = CARD_FIELDS.concat([
+  'variantGroup', 'variantRole', 'variantScore', 'printCount', 'missingSince',
+  'mtime', 'lastPrintedAt', 'parseError', 'parseErrorKind', 'quarantinedAt',
+]);
+const SPECIAL_META_FIELDS = CARD_META_FIELDS.concat([
+  'filamentUsages', 'filamentFaceCounts', 'filamentCount', 'objectCount',
+  'plateCount', 'printerModel', 'slicerVersion', 'weightG',
+]);
+
+function projectRecord(rec, mode) {
+  const special = mode === 'special';
+  const fields = special ? SPECIAL_FIELDS : CARD_FIELDS;
+  const metaFields = special ? SPECIAL_META_FIELDS : CARD_META_FIELDS;
+  const out = { _p: special ? 's' : 'c' };
+  for (const k of fields) {
+    if (rec[k] !== undefined) out[k] = rec[k];
+  }
+  const meta = rec.meta || {};
+  const slim = {};
+  for (const k of metaFields) {
+    if (meta[k] !== undefined) slim[k] = meta[k];
+  }
+  out.meta = slim;
+  return out;
+}
+
 /** C：这条记录是不是某个主记录的别名（别名默认不出现在任何普通视图里）。 */
 function isAlias(rec) {
   return !!(rec && rec.aliasOf);
@@ -290,7 +327,10 @@ class LibraryService {
 
     const limit = Number(Q.limit) || 0;
     const offset = Math.max(0, Number(Q.offset) || 0);
-    const items = limit > 0 ? filtered.slice(offset, offset + limit) : filtered;
+    let items = limit > 0 ? filtered.slice(offset, offset + limit) : filtered;
+    // 只有显式要投影时才裁剪；测试/其它调用拿到的仍是完整记录
+    const project = Q.project === 'card' || Q.project === 'special' ? Q.project : null;
+    if (project) items = items.map((rec) => projectRecord(rec, project));
     return { items, total, facets };
   }
 

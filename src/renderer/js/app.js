@@ -6,14 +6,14 @@ import { state, setState, subscribe } from './state.js';
 import { api, emitRefresh, emitToast, whenBackendReady } from './api.js';
 import { escapeHtml, clamp, qs, fmtBytes } from './utils.js';
 import { mountGrid, renderGrid, showSkeleton, unmountGrid } from './views/grid.js';
-import { mountSidebar, renderSidebar } from './views/sidebar.js';
+import { mountSidebar, renderSidebar, unmountSidebar } from './views/sidebar.js';
 import { applySidebar, toggleSidebar } from './components/sidebar-state.js';
 import { applyViewClass, invalidateGridCache } from './views/grid.js';
 import { finishBoot, bootFailed } from './components/boot.js';
 import { applyIconSet } from './components/icon-set.js';
 import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled } from './components/motion.js';
-import { mountToolbar, syncToolbar } from './views/toolbar.js';
-import { mountDetail, openDetail, closeDetail, refreshDetail } from './views/detail.js';
+import { mountToolbar, syncToolbar, unmountToolbar } from './views/toolbar.js';
+import { mountDetail, openDetail, closeDetail, refreshDetail, unmountDetail } from './views/detail.js';
 import { mountSettings, openSettings, closeSettings, isSettingsOpen } from './views/settings.js';
 import { mountDevices, openDevices, closeDevices, isDevicesOpen, refreshDeviceBadge, isPromptFormOpen, cancelPromptForm } from './views/devices.js';
 import { mountFilaments, openFilaments, closeFilaments, isFilamentsOpen } from './views/filaments.js';
@@ -21,8 +21,8 @@ import { mountDeviceHub, closeDeviceHub, isDeviceHubOpen, deviceHubDiag, openDev
 import { mountMonitorBar } from './components/monitorbar.js';
 import { mountOnboarding, maybeStartOnboarding, isOnboardingOpen } from './components/onboarding.js';
 import { mountLightbox, openLightbox, closeLightbox, isLightboxOpen } from './views/lightbox.js';
-import { mountSpecialView, renderSpecialView } from './views/duplicates.js';
-import { mountReceipts, renderReceipts, receiptsCount } from './views/receipts.js';
+import { mountSpecialView, renderSpecialView, unmountSpecialView } from './views/duplicates.js';
+import { mountReceipts, renderReceipts, receiptsCount, unmountReceipts } from './views/receipts.js';
 import { mountToast } from './components/toast.js';
 import { isModalOpen, confirmDialog, promptDialog } from './components/modal.js';
 import { openClassifyPrompt } from './components/classify-prompt.js';
@@ -71,7 +71,14 @@ export function init() {
     mountToast();          // 尽早注册，避免早期提示丢失
     mountGrid();
     // 与 mountGrid 对称：窗口关闭时解绑网格的委托、观察器与计时器
-    window.addEventListener('pagehide', unmountGrid, { once: true });
+    window.addEventListener('pagehide', () => {
+      unmountGrid();
+      unmountReceipts();
+      unmountSpecialView();
+      unmountDetail();
+      unmountSidebar();
+      unmountToolbar();
+    }, { once: true });
     mountSidebar();
     mountToolbar();
     mountDetail();
@@ -200,6 +207,7 @@ async function bootstrap() {
     categories: s.categories || [],
     tags: s.tags || [],
     views: s.views || [],
+    libraryVersion: Number(s.libraryVersion) || 0,
     stats: s.stats || {},
     smartCounts: s.smartCounts || {},
     folders: s.folders || (s.settings && s.settings.folders) || [],
@@ -304,6 +312,12 @@ function doLightRefresh() {
 function bindRefresh() {
   window.addEventListener('shelf:refresh', (e) => {
     scheduleRefresh((e && e.detail && e.detail.reason) || 'refresh');
+  });
+  // 库内容变了：版本号推进 + 所有视图快照作废。下一轮刷新会重新取数并写入新快照。
+  window.addEventListener('shelf:libchanged', (e) => {
+    const v = Number(e && e.detail && e.detail.version);
+    if (v > 0) state.libraryVersion = v;
+    dropViewSnapshots();
   });
   // 回执是异步拉的：渲染完成后补刷底栏「共 N 条回执」，不能停在模型总数
   window.addEventListener('shelf:receipts-rendered', () => {
@@ -435,6 +449,37 @@ function pruneSelection(items) {
   }
 }
 
+/**
+ * 视图数据内存快照：同一个查询条件（筛选/排序）再次进入时，只要库版本没变，
+ * 就直接复用上次的 items / stats / smartCounts / costs，不再发 4 次 IPC。
+ * 版本变化（收藏、改名、扫描、导入…）由 lib:changed 统一失效，不靠时间戳猜。
+ */
+const viewSnapshots = new Map();
+const VIEW_SNAPSHOT_MAX = 8;
+// 成本/耗材变化不改 library.json，版本号不会动，必须绕过快照重算
+const COST_DRIVEN_REASONS = new Set(['costs', 'stock:changed', 'filaments:changed']);
+
+function rememberViewSnapshot(key, mode, data) {
+  if (!key || !data || !(Number(data.version) > 0)) return;
+  // 刷新已有键时先删再插，Map 的插入顺序就是 LRU 顺序
+  viewSnapshots.delete(key);
+  viewSnapshots.set(key, {
+    version: Number(data.version),
+    mode,
+    items: data.items || [],
+    total: data.total || 0,
+    facets: data.facets || {},
+    stats: data.stats || {},
+    smartCounts: data.smartCounts || {},
+    costs: data.costs || {},
+  });
+  while (viewSnapshots.size > VIEW_SNAPSHOT_MAX) {
+    viewSnapshots.delete(viewSnapshots.keys().next().value);
+  }
+}
+
+function dropViewSnapshots() { viewSnapshots.clear(); }
+
 async function doRefresh(reason) {
   const smart = state.query.smart;
   // 「已完成打印」走打印回执视图（docs/13）；重复 / 同款变体 / 损坏 / 失效走各自特殊视图
@@ -467,28 +512,61 @@ async function doRefresh(reason) {
     clearTimeout(skeletonTimer);
     skeletonTimer = setTimeout(() => showSkeleton(6), 250);
   }
+  const cacheKey = mode + '|' + JSON.stringify(state.query);
+  const cached = (!COST_DRIVEN_REASONS.has(reason) && state.libraryVersion > 0)
+    ? viewSnapshots.get(cacheKey) : null;
+  const hit = !!(cached && cached.version === state.libraryVersion && cached.mode === mode);
   try {
-    // 首屏 bootstrap 刚取过 stats / smartCounts，直接用，省掉两次全库遍历。
-    // 之后的操作照常走 IPC，保证数据新鲜。
-    const firstPaint = reason === 'init';
-    const [res, stats, counts, costs] = await Promise.all([
-      api.query(state.query),
-      firstPaint ? state.stats : api.stats().catch(() => state.stats),
-      firstPaint ? state.smartCounts : api.smartCounts().catch(() => state.smartCounts),
-      api.modelsCosts().catch(() => state.costs),
-    ]);
-    const items = (res && res.items) || [];
-    // 关键：筛选/搜索后，选择集里可能残留已经不可见的 id。
-    // 不裁剪的话，用户点「删除勾选」会连看不见的模型一起删掉。
-    pruneSelection(items);
-    setState({
-      items,
-      total: (res && res.total) || 0,
-      facets: (res && res.facets) || {},
-      stats: stats || state.stats,
-      smartCounts: counts || state.smartCounts,
-      costs: costs || state.costs,
-    }, 'refresh');
+    if (hit) {
+      // 同一查询条件 + 库版本未变：直接挂内存快照，0 次 IPC
+      const items = cached.items || [];
+      pruneSelection(items);
+      setState({
+        items,
+        total: cached.total || 0,
+        facets: cached.facets || {},
+        stats: cached.stats || state.stats,
+        smartCounts: cached.smartCounts || state.smartCounts,
+        costs: cached.costs || state.costs,
+      }, 'refresh');
+    } else {
+      // 首屏 bootstrap 刚取过 stats / smartCounts，直接用，省掉两次全库遍历。
+      // 之后的操作照常走 IPC，保证数据新鲜。
+      const firstPaint = reason === 'init';
+      const [res, stats, counts, costs] = await Promise.all([
+        // 普通视图只要卡片字段；重复/变体/失效视图需要路径、备注与变体角色
+        api.query({ ...state.query, project: mode === 'normal' ? 'card' : 'special' }),
+        firstPaint ? state.stats : api.stats().catch(() => state.stats),
+        firstPaint ? state.smartCounts : api.smartCounts().catch(() => state.smartCounts),
+        api.modelsCosts().catch(() => state.costs),
+      ]);
+      const items = (res && res.items) || [];
+      // 关键：筛选/搜索后，选择集里可能残留已经不可见的 id。
+      // 不裁剪的话，用户点「删除勾选」会连看不见的模型一起删掉。
+      pruneSelection(items);
+      const version = Number(res && res.version) || state.libraryVersion;
+      setState({
+        items,
+        total: (res && res.total) || 0,
+        facets: (res && res.facets) || {},
+        stats: stats || state.stats,
+        smartCounts: counts || state.smartCounts,
+        costs: costs || state.costs,
+        libraryVersion: version,
+      }, 'refresh');
+      // 只缓存「带版本」的结果；老主进程没给版本时宁可每次重取，也不拿旧数据赌
+      if (Number(res && res.version) > 0) {
+        rememberViewSnapshot(cacheKey, mode, {
+          version: Number(res.version),
+          items,
+          total: (res && res.total) || 0,
+          facets: (res && res.facets) || {},
+          stats: stats || state.stats,
+          smartCounts: counts || state.smartCounts,
+          costs: costs || state.costs,
+        });
+      }
+    }
     ok = true;
   } catch (_) { /* api 层已统一 toast，这里再把主区切到可重试的错误态 */ }
 

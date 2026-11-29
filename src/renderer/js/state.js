@@ -12,6 +12,9 @@ export const state = {
   views: [],
   stats: {},
   smartCounts: {},
+  // 主进程 library.json 的内容版本：lib:changed / query 结果都会带回来。
+  // 视图内存快照只在版本一致时复用，避免拿旧卡片去画新数据。
+  libraryVersion: 0,
   folders: [],
   slicers: [],
   backups: [],

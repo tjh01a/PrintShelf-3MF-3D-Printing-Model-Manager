@@ -217,6 +217,7 @@ class Services extends EventEmitter {
     try { if (this.monitor) this.monitor.stop(); } catch (_) { /* 忽略 */ }
     try { if (this.printers) this.printers.stop(); } catch (_) { /* 忽略 */ }
     try { if (this.watcher) await this.watcher.stop(); } catch (_) { /* 忽略 */ }
+    try { if (this.scanner) this.scanner.dispose(); } catch (_) { /* 忽略 */ }
     try { if (this.store) await this.store.saveLibrary(); } catch (_) { /* 忽略 */ }
   }
 
@@ -376,6 +377,7 @@ class Services extends EventEmitter {
       categories: this.library.categories(),
       tags: this.library.tags(),
       views: this.library.views(),
+      libraryVersion: this.store.getVersion(),
       stats: this.library.stats(),
       smartCounts: this.library.smartCounts(),
       folders: this.folders(),

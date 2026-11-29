@@ -174,7 +174,7 @@ export async function pickModelsForCategory(categoryId) {
   if (!cat) return;
   let all = [];
   try {
-    const res = await api.query({ keyword: '', smart: 'all', categoryId: null, limit: 0, sortBy: 'name', sortDir: 'asc' });
+    const res = await api.query({ keyword: '', smart: 'all', categoryId: null, limit: 0, sortBy: 'name', sortDir: 'asc', project: 'card' });
     all = (res && res.items) || [];
   } catch (_) {
     all = (state.items || []).slice();

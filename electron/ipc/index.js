@@ -149,7 +149,8 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     },
 
     // ---------------- 查询 ----------------
-    query: (q) => lib().query(q || {}),
+    // version 随查询结果一起回：渲染层用它判断内存快照是否过期，避免为版本号再开一次 IPC
+    query: (q) => Object.assign(lib().query(q || {}), { version: store().getVersion() }),
     nlParse: (text) => services.nlParse(text || ''),
     // I · 周报 / 成就 / 护照
     weeklyReport: (weekOffset) => services.weeklyReport(weekOffset),

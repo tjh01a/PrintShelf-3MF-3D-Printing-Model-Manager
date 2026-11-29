@@ -73,7 +73,7 @@ function noop() {}
 
 // 轻量调用计数：性能走查用来证明「纯 UI 刷新不发查库 IPC」。
 // 不能靠打桩 window.shelf —— contextBridge 暴露的对象是冻结的，赋值会被静默忽略。
-const ipcStat = { bootstrap: 0, query: 0, stats: 0, smartCounts: 0 };
+const ipcStat = { bootstrap: 0, query: 0, stats: 0, smartCounts: 0, modelsCosts: 0 };
 if (typeof window !== 'undefined') window.__printshelfIpc = ipcStat;
 
 function buildApi() {
@@ -194,7 +194,14 @@ on('boot:stage', (p) => {
   }
 });
 
-on('lib:changed', (p) => emitRefresh((p && p.reason) || 'lib:changed'));
+on('lib:changed', (p) => {
+  // 先把版本号送到 app.js 让视图快照失效，再触发刷新；
+  // 顺序反了的话，同一 tick 的刷新可能先命中旧快照。
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shelf:libchanged', { detail: p || {} }));
+  }
+  emitRefresh((p && p.reason) || 'lib:changed');
+});
 // D/G：库存变化、以图搜图索引变化 → 让耗材页/详情重新取数
 on('stock:changed', (p) => emitRefresh('stock:changed'));
 on('img:changed', (p) => emitRefresh('img:changed'));

@@ -29,6 +29,7 @@ const PRINT_STATUS_ORDER = ['unprinted', 'queued', 'printing', 'printed', 'faile
 const STATUS_LABEL = { ok: tr('正常'), missing: tr('文件已失效'), error: tr('解析错误') };
 
 let mounted = false;
+let mountAbort = null;
 let currentId = null;
 let saveHintTimer = null;
 // 上一次渲染的模型 id：用来区分「同一个模型局部刷新」和「换了个模型」
@@ -912,16 +913,26 @@ function onClick(e) {
 export function mountDetail() {
   if (mounted) return;
   mounted = true;
+  mountAbort = new AbortController();
+  const { signal } = mountAbort;
   const close = el('detail-close');
-  if (close) close.addEventListener('click', () => closeDetail());
+  if (close) close.addEventListener('click', () => closeDetail(), { signal });
   const body = el('detail-body');
   if (body) {
-    body.addEventListener('click', onClick);
-    body.addEventListener('input', onInput);
-    body.addEventListener('change', onChange);
+    body.addEventListener('click', onClick, { signal });
+    body.addEventListener('input', onInput, { signal });
+    body.addEventListener('change', onChange, { signal });
   }
   // 捕获阶段：先于 app.js 的全局按键处理，避免 ← → 被别的逻辑吃掉
-  window.addEventListener('keydown', onDetailKey, true);
+  window.addEventListener('keydown', onDetailKey, { capture: true, signal });
+}
+
+/** 与 mountDetail 对称：解绑面板委托，清保存提示定时器 */
+export function unmountDetail() {
+  if (!mounted) return;
+  mounted = false;
+  if (mountAbort) { mountAbort.abort(); mountAbort = null; }
+  if (saveHintTimer) { clearTimeout(saveHintTimer); saveHintTimer = null; }
 }
 
 export async function openDetail(id) {
@@ -931,7 +942,8 @@ export async function openDetail(id) {
   const panel = el('detail');
   if (panel) panel.hidden = false;
   let m = itemById(id);
-  if (!m) m = await fetchFresh(id);
+  // 列表里存的是投影后的卡片字段（_p 标记）；详情需要完整记录，不能拿半条去画
+  if (!m || m._p) m = await fetchFresh(id);
   render(m);
 }
 

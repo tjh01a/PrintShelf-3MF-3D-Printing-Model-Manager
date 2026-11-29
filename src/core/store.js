@@ -116,6 +116,9 @@ class Store extends EventEmitter {
     this._library = null;
     this._settings = null;
     this._initialized = false;
+    // 库内容版本号：每次 library.json 落盘 +1。渲染层靠它判断内存快照是否还能用，
+    // 不必为了拿 version 额外开 IPC。只增不减，重启后从 1 开始即可。
+    this._version = 0;
     this._writeQueue = Promise.resolve();
     this._saveTimer = null;
     this._saveWaiters = [];
@@ -237,7 +240,12 @@ class Store extends EventEmitter {
         throw new Error('写入文件失败：' + file + ' · ' + e2.message);
       }
     }
+    // 库文件写成功才推版本；settings / 备份 / 导出写不参与视图快照失效
+    if (file === this._paths().library) this._version++;
   }
+
+  /** 当前库内容版本（每次写 library.json 自增） */
+  getVersion() { return this._version; }
 
   /** 把所有写任务串成一条链；链本身永远 fulfilled，真实结果/错误返回给调用者。 */
   _enqueue(task) {
@@ -374,7 +382,7 @@ class Store extends EventEmitter {
       }
       this._library.updatedAt = U.now();
       this._atomicWrite(this._paths().library, this._library);
-      this.emit('change', { reason });
+      this.emit('change', { reason, version: this._version });
       return this._library;
     });
   }
@@ -491,7 +499,7 @@ class Store extends EventEmitter {
       try { this._doBackup('before-restore'); } catch (_) { /* 忽略 */ }
       this._library = this._normalizeLibrary(r.value);
       this._atomicWrite(this._paths().library, this._library);
-      this.emit('change', { reason: 'restore' });
+      this.emit('change', { reason: 'restore', version: this._version });
     });
   }
 
@@ -540,7 +548,7 @@ class Store extends EventEmitter {
       }
       this._library.updatedAt = U.now();
       this._atomicWrite(this._paths().library, this._library);
-      this.emit('change', { reason: 'import' });
+      this.emit('change', { reason: 'import', version: this._version });
       return { imported };
     });
   }
