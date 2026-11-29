@@ -11,6 +11,8 @@
 import { api, emitToast } from '../api.js';
 import { escapeHtml, icon } from '../utils.js';
 import { setState } from '../state.js';
+import { confirmDialog } from '../components/modal.js';
+import { openBambuAccount } from '../components/bambuaccount.js';
 
 const BETA_TIP = '未经过实机验证，协议基于公开资料/社区实现';
 
@@ -151,6 +153,25 @@ function selectedDevice() {
   return devices.find((p) => p.id === selectedId) || null;
 }
 
+/** 快照里明确离线的才算「失效」，连接中不算，避免 Wi-Fi 抖一下就误删配置 */
+function isOffline(p) {
+  if (!p || !p.id) return false;
+  const s = statusOf(p.id);
+  if (!s) return false;
+  return s.online === false || s.state === 'offline' || s.stateText === '离线';
+}
+
+function deviceLabel(p) {
+  if (!p) return '未知设备';
+  const name = String(p.name || p.model || '打印机').trim();
+  const ip = String(p.ip || '').trim();
+  return name + (ip ? '（' + ip + '）' : (p.id ? '（' + p.id + '）' : ''));
+}
+
+function offlineDevices() {
+  return devices.filter(isOffline);
+}
+
 // ------------------------------------------------------------------ 数据
 
 async function refreshAll() {
@@ -207,6 +228,9 @@ function paint() {
     const s = statusOf(p.id);
     return s && s.online !== false && (s.state === 'printing' || s.state === 'preparing');
   }).length;
+  const offlineCount = devices.filter(isOffline).length;
+  const hasBambu = devices.some((p) => p.kind === 'bambu') ||
+    (Array.isArray(scanResults) && scanResults.some((d) => d && d.kind === 'bambu'));
 
   hub.innerHTML = `
     <div class="dh-head">
@@ -222,14 +246,24 @@ function paint() {
         <button class="btn btn-primary dh-scan-btn ${scanning ? 'dh-spin' : ''}" data-act="scan" ${scanning ? 'disabled' : ''}>
           ${icon('refresh')}<span>${scanning ? '正在扫描…' : '扫描局域网'}</span>
         </button>
+        <button class="btn btn-ghost" data-act="tidy" ${scanning ? 'disabled' : ''}
+          title="扫描局域网，一次列出可添加的新设备和已离线的旧设备，确认后一起处理">
+          ${icon('sparkle')}<span>一键整理</span>
+        </button>
         <button class="btn btn-ghost" data-act="manual">${icon('plus')}<span>手动添加</span></button>
+        ${hasBambu ? `<button class="btn btn-ghost" data-act="bambu-account" title="登录拓竹账号后，可自动同步序列号和访问码，不用手抄">
+          ${icon('cloud')}<span>拓竹账号</span></button>` : ''}
       </div>
     </div>
     <div class="dh-body">
       <div class="dh-left">
         <div class="dh-left-head">
           <span>已保存设备 · ${devices.length}</span>
-          <button class="dh-mini-btn" data-act="refresh">${icon('refresh')}刷新</button>
+          <div class="dh-left-tools">
+            ${offlineCount ? `<button class="dh-mini-btn danger" data-act="prune" title="只删除本机保存的连接信息，不会影响打印机">
+              ${icon('trash')}移除离线 ${offlineCount}</button>` : ''}
+            <button class="dh-mini-btn" data-act="refresh">${icon('refresh')}刷新</button>
+          </div>
         </div>
         <div class="dh-device-list">${renderCards()}</div>
       </div>
@@ -414,6 +448,7 @@ function renderDiscover() {
           <div class="dh-disc-src">${(d.sources || []).map((s) => `<span class="dh-src ${s === 'mdns' || s === 'ssdp' ? 'on' : ''}">${escapeHtml(s)}</span>`).join('')}
             ${d.confidence != null ? `<span class="dh-src">置信 ${confidencePct(d.confidence)}%</span>` : ''}
           </div>
+          ${d.kind === 'bambu' && !saved ? '<div class="dh-disc-hint">拓竹必须填访问码：打印机屏幕 → 设置 → 网络 → 局域网模式，那里有 8 位访问码，和开机/登录无关。</div>' : ''}
         </div>
         <div class="dh-disc-actions">
           ${saved
@@ -594,13 +629,20 @@ async function loadCamera() {
 
 // ------------------------------------------------------------------ 扫描
 
+/** 扫描入口统一走这里：走查可用 __printshelfDiscoverOverride 注入结果，避免依赖真实网络。 */
+async function discover(opts) {
+  const f = typeof window !== 'undefined' ? window.__printshelfDiscoverOverride : null;
+  if (typeof f === 'function') return await f(opts);
+  return api.printersDiscover(opts || {});
+}
+
 async function scan() {
   if (scanning) return;
   scanning = true;
   scanNote = '正在并发探测本网段…';
   paint();
   try {
-    const found = await api.printersDiscover({});
+    const found = await discover({});
     scanResults = Array.isArray(found) ? found : [];
     const auto = scanResults.filter((d) => d.added).length;
     scanNote = `共 ${scanResults.length} 台；${auto} 台已在列表。协议识别来源见卡片标签。`;
@@ -623,9 +665,11 @@ async function addResult(idx) {
   if (!d) return;
   // 缺访问码 / 序列号 / Check Code 的品牌不硬加一个连不上的空配置，直接打开带预填的手动弹窗
   if (d.needs && d.needs.length) {
+    const saved = devices.find((p) => !!d.serial && p.kind === d.kind && p.serial === d.serial && p.accessCode);
     openManual({
       brand: d.kind, adapter: d.adapter, ip: d.host, port: d.port,
-      name: d.name, serial: d.serial, accessCode: d.accessCode, cameraUrl: d.cameraUrl,
+      name: d.name || (saved && saved.name), serial: d.serial,
+      accessCode: d.accessCode || (saved && saved.accessCode), cameraUrl: d.cameraUrl,
     });
     return;
   }
@@ -728,6 +772,116 @@ async function removeDevice() {
   }
 }
 
+/** 移除离线设备：按快照判定，离线机器也能移除；离线不等于坏，之后可重新添加 */
+async function pruneOffline() {
+  const targets = offlineDevices();
+  if (!targets.length) {
+    emitToast('info', '当前没有离线的设备');
+    return;
+  }
+  const ok = await confirmDialog({
+    title: '移除离线设备（只删本机配置）',
+    message: '移除 ' + targets.length + ' 台当前离线设备？',
+    detail: '只删除本工具保存的连接信息，不会重置打印机，也不影响它正在打印的任务。离线可能只是 Wi-Fi 掉线，之后可以随时重新扫描添加。',
+    items: targets.map(deviceLabel),
+    confirmText: '移除这些设备',
+    cancelText: '不移除，返回',
+    danger: true,
+  });
+  if (!ok) return;
+  let removed = 0;
+  const failed = [];
+  for (const p of targets) {
+    try { await api.printerRemove(p.id); removed++; } catch (e) { failed.push(deviceLabel(p) + '：' + ((e && e.message) || '移除失败')); }
+  }
+  if (selectedId && !devices.some((p) => p.id === selectedId)) selectedId = null;
+  emitToast(removed ? 'success' : 'warn', removed
+    ? ('已移除 ' + removed + ' 台' + (failed.length ? '，' + failed.length + ' 台失败' : ''))
+    : (failed[0] || '没有移除成功'));
+  await refreshAll();
+}
+
+/**
+ * 一键整理：扫描局域网 → 列出可添加的新设备和可移除的离线设备 → 确认后一次执行。
+ * 扫描时还能连上的 IP 即使旧快照是离线，也不列入移除清单，避免误删。
+ */
+async function tidyDevices() {
+  if (scanning) return;
+  scanning = true;
+  scanNote = '正在扫描局域网并整理设备…';
+  paint();
+  let found = [];
+  try {
+    found = (await discover({})) || [];
+    scanResults = Array.isArray(found) ? found : [];
+  } catch (e) {
+    found = [];
+    emitToast('warn', (e && e.message) || '扫描失败，仍可整理已有离线设备');
+  } finally {
+    scanning = false;
+    paint();
+  }
+
+  const foundIps = new Set(found.map((d) => String((d && d.host) || '').trim()).filter(Boolean));
+  const knownIps = new Set(devices.map((p) => String((p && p.ip) || '').trim()).filter(Boolean));
+  // 缺访问码/序列号的品牌（拓竹、闪铸）不进批量添加：硬加一个空配置只会显示离线
+  const addList = found.filter((d) => {
+    const ip = String((d && d.host) || '').trim();
+    if (!ip || knownIps.has(ip)) return false;
+    if (!d.kind || d.kind === 'unknown') return false;
+    if (d.extra && (d.extra.legacyTcp || d.extra.privateProtocol)) return false;
+    return !(d.needs && d.needs.length);
+  });
+  const needManual = found.filter((d) => {
+    const ip = String((d && d.host) || '').trim();
+    return ip && !knownIps.has(ip) && d.kind && d.kind !== 'unknown' && d.needs && d.needs.length;
+  });
+  const removeList = devices.filter((p) => isOffline(p) && !foundIps.has(String((p && p.ip) || '').trim()));
+
+  if (!addList.length && !removeList.length) {
+    emitToast('info', needManual.length
+      ? ('没有可直接添加的设备；' + needManual.length + ' 台需要手填访问码，请点「连接」')
+      : '没有需要添加或移除的设备');
+    return;
+  }
+
+  const items = []
+    .concat(addList.map((d) => '添加 · ' + d.name + '（' + d.host + '）'))
+    .concat(removeList.map((p) => '移除 · ' + deviceLabel(p)));
+  const ok = await confirmDialog({
+    title: '一键整理设备',
+    message: '准备添加 ' + addList.length + ' 台、移除 ' + removeList.length + ' 台设备',
+    detail: '移除只删除本工具保存的连接信息，不会重置打印机，也不影响正在打印的任务；清单外的设备不会被动到。'
+      + (needManual.length ? '另有 ' + needManual.length + ' 台需要访问码，未列入本次批量添加。' : ''),
+    items,
+    confirmText: '按这个清单整理',
+    cancelText: '先不整理',
+    danger: removeList.length > 0,
+  });
+  if (!ok) return;
+
+  let added = 0;
+  let removed = 0;
+  const failed = [];
+  for (const d of addList) {
+    try {
+      await api.printerAdd({
+        kind: d.kind, adapter: d.adapter || '', name: d.name || d.brandLabel || d.host,
+        ip: d.host, port: d.port || 0, model: d.model || '',
+        serial: d.serial || '', accessCode: d.accessCode || '', cameraUrl: d.cameraUrl || '',
+      });
+      added++;
+    } catch (e) { failed.push('添加 ' + d.host + '：' + ((e && e.message) || '失败')); }
+  }
+  for (const p of removeList) {
+    try { await api.printerRemove(p.id); removed++; } catch (e) { failed.push('移除 ' + deviceLabel(p) + '：' + ((e && e.message) || '失败')); }
+  }
+  emitToast(failed.length ? 'warn' : 'success',
+    '已添加 ' + added + ' 台、移除 ' + removed + ' 台' + (failed.length ? '，' + failed.length + ' 项失败' : ''));
+  scanNote = '整理完成：新增 ' + added + ' 台，移除 ' + removed + ' 台。';
+  await refreshAll();
+}
+
 // ------------------------------------------------------------------ 手动添加
 
 function openManual(prefill) {
@@ -821,6 +975,9 @@ function onClick(e) {
     return;
   }
   if (act === 'scan') return void scan();
+  if (act === 'tidy') return void tidyDevices();
+  if (act === 'prune') return void pruneOffline();
+  if (act === 'bambu-account') return openBambuAccount();
   if (act === 'manual') return openManual(null);
   if (act === 'refresh') return void refreshAll();
   if (act === 'refresh-one') return void refreshAll();
@@ -874,6 +1031,15 @@ export function mountDeviceHub() {
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
   window.addEventListener('printers:changed', () => { refreshAll(); });
+  // 只读测试钩子：注入扫描结果 / 快照，供走查验证入口渲染；只改内存，不写 settings。
+  window.__printshelfDeviceHubInject = (patch = {}) => {
+    if (Array.isArray(patch.scan)) scanResults = patch.scan;
+    if (Array.isArray(patch.snap)) {
+      for (const s of patch.snap) if (s && s.id) snapshots.set(s.id, s);
+    }
+    paint();
+    return deviceHubDiag();
+  };
   return hub;
 }
 
