@@ -18,6 +18,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const fsp = fs.promises;
 const os = require('os');
 
 // 打包后 process.argv = [PrintShelf.exe, ...args]；开发期（electron .）= [electron, '.', ...args]。
@@ -448,14 +449,52 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-function fileResponse(file, cacheControl = 'no-cache') {
+// 缩略图/耗材图是小文件、文件名带内容或路径哈希；给协议层做一层 32MB 的 LRU，
+// 命中时只 stat 一次（校验 mtime/size），不再重复 readFile。响应头仍由调用方决定。
+const THUMB_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const thumbCache = new Map();   // file -> { mtimeMs, size, buf }
+let thumbCacheBytes = 0;
+
+function thumbCacheGet(file, st) {
+  const hit = thumbCache.get(file);
+  if (!hit) return null;
+  if (hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
+    thumbCache.delete(file);
+    thumbCacheBytes -= hit.buf.length;
+    return null;
+  }
+  // 触碰一下，维持 LRU 顺序
+  thumbCache.delete(file);
+  thumbCache.set(file, hit);
+  return hit.buf;
+}
+
+function thumbCacheSet(file, st, buf) {
+  if (!buf || buf.length > 4 * 1024 * 1024) return;  // 单张过大不缓存，避免一张图挤掉整池
+  const old = thumbCache.get(file);
+  if (old) thumbCacheBytes -= old.buf.length;
+  thumbCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, buf });
+  thumbCacheBytes += buf.length;
+  while (thumbCacheBytes > THUMB_CACHE_MAX_BYTES) {
+    const first = thumbCache.keys().next().value;
+    if (first == null) break;
+    const e = thumbCache.get(first);
+    thumbCache.delete(first);
+    thumbCacheBytes -= e.buf.length;
+  }
+}
+
+async function fileResponse(file, cacheControl = 'no-cache', useThumbCache = false) {
   try {
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-      return new Response('Not Found', { status: 404 });
-    }
+    const st = await fsp.stat(file);
+    if (!st.isFile()) return new Response('Not Found', { status: 404 });
     const ext = path.extname(file).toLowerCase();
-    const data = new Uint8Array(fs.readFileSync(file));
-    return new Response(data, {
+    let data = useThumbCache ? thumbCacheGet(file, st) : null;
+    if (!data) {
+      data = await fsp.readFile(file);
+      if (useThumbCache) thumbCacheSet(file, st, data);
+    }
+    return new Response(new Uint8Array(data), {
       status: 200,
       headers: {
         'content-type': MIME[ext] || 'application/octet-stream',
@@ -496,12 +535,12 @@ function registerProtocols() {
     const isFilamentImg = host === 'filaments' || /^\/?filaments\//i.test(rel);
     if (isFilamentImg) {
       return fileResponse(path.join(cpaths.getFilamentImagesDir(), name),
-        'public, max-age=31536000, immutable');
+        'public, max-age=31536000, immutable', true);
     }
     // 缩略图文件名是内容哈希，内容不变路径就不变：声明为不可变资源。
     // 以前一律 no-cache，卡片每次重建都会重读并重新解码几百张 PNG，是明显的首屏/滚动瓶颈。
     return fileResponse(path.join(cpaths.getThumbsDir(), name),
-      'public, max-age=31536000, immutable');
+      'public, max-age=31536000, immutable', true);
   });
 }
 
@@ -613,6 +652,15 @@ function showSystemNotification(n) {
 function bridgeEvents() {
   services.on('event', (channel, payload) => {
     if (channel === 'printers:notify') showSystemNotification(payload);
+    // 单窗口应用：事件只发给主窗口，不再遍历所有窗口；
+    // 主窗口不在时（关窗/重启中）退回当前窗口列表，保证事件不丢。
+    const target = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null;
+    if (target) {
+      if (target.webContents && !target.webContents.isDestroyed()) {
+        target.webContents.send(channel, payload);
+      }
+      return;
+    }
     for (const w of BrowserWindow.getAllWindows()) {
       if (!w.isDestroyed() && w.webContents) w.webContents.send(channel, payload);
     }
