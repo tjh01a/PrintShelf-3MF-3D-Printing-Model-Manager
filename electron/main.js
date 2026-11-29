@@ -88,7 +88,6 @@ process.on('exit', (code) => startupLog('exit code=' + code));
 
 const electronApi = require('electron');
 const { app, BrowserWindow, Menu, protocol, shell, dialog, Notification } = electronApi || {};
-
 // 宿主环境可能注入 ELECTRON_RUN_AS_NODE=1，会让 Electron 退化成纯 Node，
 // 此时 require('electron') 只返回可执行文件路径，所有 API 都是 undefined。
 if (!app || !protocol || typeof protocol.registerSchemesAsPrivileged !== 'function') {
@@ -107,6 +106,54 @@ if (capturePath || isSmoke) {
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 }
+
+// ---------------------------------------------------------------------------
+// 性能测量模式（PRINTSHELF_PERF=1，仅 performance 探针使用；默认关闭）
+//   1) 50ms 定时器量主进程事件循环漂移（扫描 / 打印机轮询期间的真实延迟）
+//   2) 暴露 perf:loop / perf:loopReset / perf:ping 三个测量用 channel
+// 正常启动时 PERF_MODE 为 false，不建定时器、不注册任何 handler。
+// ---------------------------------------------------------------------------
+const PERF_MODE = process.env.PRINTSHELF_PERF === '1';
+function startPerfMode() {
+  if (!PERF_MODE) return;
+  const { ipcMain } = electronApi;
+  const intervalMs = 50;
+  const samples = [];
+  const MAX = 60000;
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const drift = Math.max(0, now - last - intervalMs);
+    last = now;
+    samples.push(drift);
+    if (samples.length > MAX) samples.splice(0, samples.length - MAX);
+  }, intervalMs);
+  if (timer.unref) timer.unref();
+
+  const pct = (arr, p) => {
+    if (!arr.length) return 0;
+    const s = arr.slice().sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
+  };
+  const stat = () => ({
+    on: true,
+    intervalMs,
+    count: samples.length,
+    p50: pct(samples, 50),
+    p95: pct(samples, 95),
+    max: samples.length ? Math.max.apply(null, samples) : 0,
+    avg: samples.length ? Math.round((samples.reduce((a, b) => a + b, 0) / samples.length) * 100) / 100 : 0,
+    over50: samples.filter((x) => x > 50).length,
+    over200: samples.filter((x) => x > 200).length,
+  });
+
+  ipcMain.handle('perf:loop', () => stat());
+  ipcMain.handle('perf:loopReset', () => { samples.length = 0; last = Date.now(); return true; });
+  // 主进程收到消息的时刻：渲染层用它算「排队 + 事件循环延迟」
+  ipcMain.handle('perf:ping', () => ({ now: Date.now() }));
+  process.stdout.write('[perf] 主进程事件循环采样已启动（' + intervalMs + 'ms）\n');
+}
+
 
 // 打包版（绿色版 / 安装版）的数据目录：优先放到 exe 同级的 data/，
 // 这样「拷走整个文件夹就带走了全部模型索引」，符合绿色版直觉；
@@ -481,6 +528,8 @@ function createWindow({ show = true } = {}) {
       sandbox: true,
       webSecurity: true,
       spellcheck: false,
+      // 性能测量模式：只多传一个参数，preload 据此决定是否给 shelf 包计时
+      additionalArguments: PERF_MODE ? ['--printshelf-perf'] : [],
     },
   });
 
@@ -500,7 +549,10 @@ function createWindow({ show = true } = {}) {
   // capture/走查模式下带 query：渲染层据此跳过「未匹配提示」弹窗，
   // 否则弹窗会挡住其它探针要点的按钮。需要截这个弹窗的探针自己调
   // window.__printshelfPromptUnmatched([...]) 手动触发。
-  win.loadURL(APP_ORIGIN + '/index.html' + (capturePath ? '?capture=1' : ''));
+  const bootQuery = [];
+  if (capturePath) bootQuery.push('capture=1');
+  if (PERF_MODE) bootQuery.push('perf=1');   // preload 读不到 env 时的兜底开关
+  win.loadURL(APP_ORIGIN + '/index.html' + (bootQuery.length ? '?' + bootQuery.join('&') : ''));
   // 协议注册失败或静态资源缺失时，以前就是一个纯白窗口，用户完全不知道发生了什么
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     process.stdout.write('[did-fail-load] ' + code + ' ' + desc + ' :: ' + url + '\n');
@@ -868,6 +920,7 @@ if (!gotLock) {
 
     cpaths.ensureDirs();
     registerProtocols();
+    startPerfMode();
 
     // 窗口先创建：以前 services.init 期间屏幕上什么都没有，现在这段时间是分阶段启动动画。
     // 渲染层会在 app:ready 之前只显示动画、不发任何 IPC，所以不存在「handler 还没注册」。

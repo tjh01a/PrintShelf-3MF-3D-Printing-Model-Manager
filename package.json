@@ -33,7 +33,8 @@
     "test:printers": "node tests/printer-tests.js",
     "test:robust": "node tests/robustness-tests.js",
     "test:drag": "node tools/drag-e2e.js",
-    "test:cloud": "node tests/bambucloud-tests.js"
+    "test:cloud": "node tests/bambucloud-tests.js",
+    "perf": "node tools/perf-probe.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
