@@ -166,19 +166,201 @@ function _captureSeries(o = {}) {
 }
 
 /**
- * 打印机 6000 端口同一时间只接受一个连接，上一个断开后还要等它释放。
- * 实时预览（2 秒一张）和「检测」很容易撞在一起，所以全部走单一队列 + 400ms 冷却。
+ * 常连接直播帧缓存。
+ *
+ * A1/P1 的 6000 端口每连一次都要重新鉴权、等下一帧，单帧接口实测要 5 秒左右；
+ * 但同一个连接里打印机会持续推帧（热起来约 1.5–3 秒一帧）。
+ * 这里按打印机保持一条长连接，界面只读最新帧，切设备/重画都不会把连接打断。
  */
-let chain = Promise.resolve();
-function enqueue(task) {
-  const run = chain.then(task, task);
+const liveStreams = new Map();
+const LIVE_IDLE_MS = 30000;
+const LIVE_RECONNECT_MS = 3000;
+const LIVE_CACHE_MS = 1200;
+
+function liveKeyOf(o = {}) {
+  return String(o.host || '') + ':' + (Number(o.port) || DEFAULT_PORT);
+}
+
+function liveFail(state, error) {
+  const waiters = state.waiters.splice(0);
+  for (const w of waiters) {
+    clearTimeout(w.timer);
+    w.resolve({ ok: false, error });
+  }
+}
+
+function liveSchedule(state) {
+  if (state.stopped || state.retryTimer) return;
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = null;
+    liveConnect(state);
+  }, LIVE_RECONNECT_MS);
+}
+
+function liveConnect(state) {
+  if (state.stopped) return;
+  const { host, accessCode, port } = state.opts;
+  let buf = Buffer.alloc(0);
+  let needHeader = true;
+  let payloadSize = 0;
+  let chunks = [];
+  let sock = null;
+
+  try {
+    sock = tls.connect({ host, port, rejectUnauthorized: false });
+  } catch (_) {
+    liveFail(state, '无法连接摄像头端口');
+    liveSchedule(state);
+    return;
+  }
+  state.sock = sock;
+
+  const onData = (d) => {
+    if (state.stopped) return;
+    buf = Buffer.concat([buf, d]);
+    for (;;) {
+      if (needHeader) {
+        if (buf.length < HEADER_BYTES) return;
+        payloadSize = buf.readUIntLE(0, 3);
+        buf = buf.subarray(HEADER_BYTES);
+        needHeader = false;
+        chunks = [];
+        if (payloadSize <= 0 || payloadSize > MAX_FRAME) {
+          liveFail(state, '摄像头返回了异常帧长度');
+          try { sock.destroy(); } catch (_) { /* 已关闭 */ }
+          return;
+        }
+      }
+      let got = 0;
+      for (const c of chunks) got += c.length;
+      const remain = payloadSize - got;
+      if (buf.length < remain) {
+        if (buf.length) chunks.push(buf);
+        buf = Buffer.alloc(0);
+        return;
+      }
+      chunks.push(buf.subarray(0, remain));
+      buf = buf.subarray(remain);
+      const jpg = Buffer.concat(chunks);
+      needHeader = true;
+      chunks = [];
+      if (!isJpeg(jpg)) continue;
+      state.latest = jpg;
+      state.at = Date.now();
+      const waiters = state.waiters.splice(0);
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+        w.resolve({ ok: true, frame: jpg, cached: false });
+      }
+    }
+  };
+
+  sock.on('secureConnect', () => {
+    try { sock.write(buildAuthPacket(accessCode)); } catch (_) {
+      liveFail(state, '发送鉴权失败');
+      try { sock.destroy(); } catch (_) { /* 已关闭 */ }
+    }
+  });
+  sock.on('data', onData);
+  sock.on('error', (e) => {
+    if (state.stopped) return;
+    const code = e && e.code;
+    const msg = code === 'ECONNREFUSED' ? '摄像头端口未开放'
+      : (code === 'EHOSTUNREACH' || code === 'ETIMEDOUT') ? '打印机连不上'
+        : '摄像头连接中断';
+    if (state.sock === sock) state.sock = null;
+    liveFail(state, msg);
+    liveSchedule(state);
+  });
+  sock.on('close', () => {
+    if (state.stopped) return;
+    if (state.sock === sock) state.sock = null;
+    liveFail(state, '摄像头连接已断开');
+    liveSchedule(state);
+  });
+}
+
+function liveEnsure(o = {}) {
+  const key = liveKeyOf(o);
+  let state = liveStreams.get(key);
+  if (state && !state.stopped) {
+    clearTimeout(state.idleTimer);
+    state.idleTimer = setTimeout(() => stopLive(key), LIVE_IDLE_MS);
+    return state;
+  }
+  state = {
+    opts: {
+      host: String(o.host || ''),
+      accessCode: String(o.accessCode || ''),
+      port: Number(o.port) || DEFAULT_PORT,
+    },
+    latest: null,
+    at: 0,
+    waiters: [],
+    sock: null,
+    retryTimer: null,
+    idleTimer: null,
+    stopped: false,
+  };
+  liveStreams.set(key, state);
+  state.idleTimer = setTimeout(() => stopLive(key), LIVE_IDLE_MS);
+  liveConnect(state);
+  return state;
+}
+
+function stopLive(key) {
+  const k = key || '';
+  const state = liveStreams.get(k);
+  if (!state) return;
+  state.stopped = true;
+  clearTimeout(state.retryTimer);
+  clearTimeout(state.idleTimer);
+  if (state.sock) {
+    try { state.sock.destroy(); } catch (_) { /* 已关闭 */ }
+    state.sock = null;
+  }
+  liveFail(state, '摄像头已停止');
+  liveStreams.delete(k);
+}
+
+/** 读最新直播帧：有缓存立即返回，没有就等下一帧（最多 12 秒）。 */
+function liveFrame(o = {}) {
+  if (!o.host) return Promise.resolve({ ok: false, error: '缺少打印机地址' });
+  if (!o.accessCode) return Promise.resolve({ ok: false, error: '缺少访问码' });
+  const state = liveEnsure(o);
+  if (state.latest && Date.now() - state.at < LIVE_CACHE_MS) {
+    return Promise.resolve({ ok: true, frame: state.latest, cached: true });
+  }
+  return new Promise((resolve) => {
+    const w = { resolve, timer: null };
+    w.timer = setTimeout(() => {
+      const i = state.waiters.indexOf(w);
+      if (i >= 0) state.waiters.splice(i, 1);
+      resolve({ ok: false, error: '摄像头等待新画面超时' });
+    }, 12000);
+    state.waiters.push(w);
+  });
+}
+
+/**
+ * 每台打印机 6000 端口只接受一个连接。队列要按「host:port」分开：
+ * 不然选 A 机器时，B 机器上一帧还在排队，切过去要白等十几秒。
+ * 同一台机器仍然串行 + 400ms 冷却。
+ */
+const chains = new Map();
+function enqueue(key, task) {
+  const prev = chains.get(key) || Promise.resolve();
+  const run = prev.then(task, task);
   const cooldown = () => new Promise((r) => setTimeout(r, COOLDOWN_MS));
-  chain = run.then(cooldown, cooldown);
+  chains.set(key, run.then(cooldown, cooldown));
   return run;
 }
 
 function captureSeries(o = {}) {
-  return enqueue(() => _captureSeries(o));
+  const key = String(o.host || '') + ':' + (Number(o.port) || DEFAULT_PORT);
+  // 主动抓拍 / 检测要独占这台机器的连接，先让直播让路，否则第二个连接会被拒。
+  stopLive(key);
+  return enqueue(key, () => _captureSeries(o));
 }
 
 function captureFrame(o = {}) {
@@ -199,7 +381,7 @@ function captureTwo(o = {}) {
 const httpCam = require('./camera-http');
 
 module.exports = {
-  buildAuthPacket, isJpeg, captureSeries, captureFrame, captureTwo, DEFAULT_PORT,
+  buildAuthPacket, isJpeg, captureSeries, captureFrame, captureTwo, liveFrame, stopLive, DEFAULT_PORT,
   httpFrame: httpCam.httpFrame,
   snapmakerFrame: httpCam.snapmakerFrame,
   snapmakerTwo: httpCam.snapmakerTwo,

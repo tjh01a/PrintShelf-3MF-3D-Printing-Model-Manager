@@ -390,6 +390,50 @@ class ReceiptService {
   }
 
   /**
+   * 手动修改一条回执的用料与金额。
+   * 只改回执快照，不动模型库与耗材库；改完 summary() 会按新值重算。
+   * 重量允许留空（恢复成「未记录」），金额留空按 0 处理。
+   */
+  async updateMetrics(id, patch = {}) {
+    const key = String(id == null ? '' : id);
+    const cur = this.get(key);
+    if (!cur) throw new Error('找不到这条打印回执');
+
+    const parseWeight = (raw) => {
+      if (raw == null || String(raw).trim() === '') return null;
+      const n = Number(String(raw).trim().replace(/,/g, '.'));
+      if (!Number.isFinite(n) || n < 0.01 || n > 5000) {
+        throw new Error('用料需在 0.01–5000 克之间');
+      }
+      return Math.round(n * 100) / 100;
+    };
+    const parseCost = (raw) => {
+      if (raw == null || String(raw).trim() === '') return 0;
+      const n = Number(String(raw).trim().replace(/,/g, '.'));
+      if (!Number.isFinite(n) || n < 0 || n > 1000000) {
+        throw new Error('金额需在 0–1000000 元之间');
+      }
+      return Math.round(n * 100) / 100;
+    };
+
+    const hasWeight = Object.prototype.hasOwnProperty.call(patch, 'weightG');
+    const hasCost = Object.prototype.hasOwnProperty.call(patch, 'cost');
+    const weightG = hasWeight ? parseWeight(patch.weightG) : cur.weightG;
+    const cost = hasCost ? parseCost(patch.cost) : cur.cost;
+
+    await this._mutate((data) => {
+      for (const r of data.items || []) {
+        if (String(r && r.id) !== key) continue;
+        r.weightG = weightG;
+        r.cost = cost;
+        r.metricsUpdatedAt = Date.now();
+        break;
+      }
+    });
+    return { ok: true, item: this.get(key) };
+  }
+
+  /**
    * 找「同一台机器的同一次打印」已经落过账的记录，用于去重：
    * 掉线重连、重启后补判都可能对同一任务再发一次完成事件；清空回执后重启，
    * 监控补录也会拿历史采样再补一遍。所以不只查当前回执，也查清空/删除后留下的

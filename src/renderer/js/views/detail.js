@@ -436,6 +436,11 @@ async function fillCost(m) {
   if (currentId !== m.id) return;
 
   const weightTxt = c.weightG != null ? (Number(c.weightG).toFixed(2) + ' g') : tr('未取到');
+  const weightHint = c.weightG == null
+    ? '<div class="cost-hint">' +
+        tr('没有读到重量：这个 3MF 很可能只保存了模型，没有保存切片结果。用切片软件切片后另存 / 导出带切片信息的 3MF，或点下面“填重量”手动补。') +
+      '</div>'
+    : '';
   const parts = (c.parts || []).map((p) =>
     '<div class="cost-row">' +
       '<i class="fil-dot" style="background:' + esc(p.color || '#94a3b8') + '"></i>' +
@@ -454,6 +459,7 @@ async function fillCost(m) {
       tr('<span>模型重量 <b>') + weightTxt + '</b></span>' +
       tr('<span>来源 <b>') + esc(SOURCE_LABEL[c.source] || c.source || tr('未取到')) + '</b></span>' +
     '</div>' +
+    weightHint +
     (parts ? '<div class="cost-parts">' + parts + '</div>' : '') +
     '<div class="detail-actions cost-actions">' +
       '<button type="button" class="btn btn-sm btn-ghost" data-act="cost-assign">' + icon('i-box') + tr('分配耗材</button>') +

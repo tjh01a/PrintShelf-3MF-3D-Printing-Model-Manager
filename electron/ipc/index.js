@@ -322,13 +322,20 @@ function registerIpc(services, { getWindow = () => null } = {}) {
         if (!r.ok) throw new Error(r.error || '取摄像头画面失败');
         return { ok: true, base64: r.frames[0].toString('base64'), staleSec: 0, source: 'url', static: false, notice: '' };
       }
-      const shot = await takeCamShot(p);
+      const shot = await (p.kind === 'bambu' && !camUrl
+        ? camera.liveFrame({ host: p.ip, accessCode: p.accessCode, port: p.cameraPort })
+          .then((r) => {
+            if (!r.ok) throw new Error(r.error || '取画面失败');
+            return { buf: r.frame, staleSec: 0, source: 'bambu-live', cached: !!r.cached };
+          })
+        : takeCamShot(p));
       return {
         ok: true,
         base64: shot.buf.toString('base64'),
         staleSec: shot.staleSec || 0,
         source: shot.source || '',
         static: !!shot.static,
+        cached: !!shot.cached,
         notice: shot.notice || '',
       };
     },
@@ -414,6 +421,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     receiptsWithModels: (limit) => services.receiptsWithModels(limit),
     receiptsClear: () => services.receiptsClear(),
     receiptsDelete: (ids) => services.receiptsDelete(ids),
+    receiptsUpdate: (id, patch) => services.receiptsUpdate(id, patch || {}),
     receiptsLinkModel: (id, modelId) => services.receiptsLinkModel(id, modelId),
     receiptsAutoLink: () => services.receiptsAutoLink(),
 

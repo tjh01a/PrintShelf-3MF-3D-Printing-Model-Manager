@@ -28,7 +28,7 @@ const METHODS = [
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
   'modelCost', 'modelsCosts', 'modelSetFilaments',
-  'receiptsList', 'receiptsWithModels', 'receiptsClear', 'receiptsDelete', 'receiptsLinkModel',
+  'receiptsList', 'receiptsWithModels', 'receiptsClear', 'receiptsDelete', 'receiptsUpdate', 'receiptsLinkModel',
   'receiptsAutoLink',
   'bambuCloudStatus', 'bambuCloudLogin', 'bambuCloudLoginCode', 'bambuCloudLogout', 'bambuCloudSync',
   'reveal', 'copyPath', 'openExternal', 'openSource',

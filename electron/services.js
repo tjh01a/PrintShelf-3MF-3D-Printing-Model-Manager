@@ -1085,6 +1085,12 @@ class Services extends EventEmitter {
     this.emitToRenderer('receipts:changed', { deleted: r.deleted });
     return r;
   }
+  /** 手动修改回执的用料与金额：只改历史快照，汇总按新值重算 */
+  async receiptsUpdate(id, patch) {
+    const r = await this.receipts.updateMetrics(id, patch || {});
+    this.emitToRenderer('receipts:changed', { updated: String(id || '') });
+    return r;
+  }
   /**
    * 手动把回执关联到模型库里的某个模型；传 null 则清除关联。
    * 自动匹配不上或匹配错时由用户自己纠正，不改写原任务名、成本与用量快照。

@@ -364,6 +364,22 @@ body.edit-mode .rc-card:hover { transform: none; }
 .rc-dots { display: inline-flex; gap: 2px; }
 .rc-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid rgba(15,23,42,.12); }
 .rc-cost { margin-left: auto; font-weight: 500; color: var(--accent); }
+/* 用料 / 金额可点击手填：平时保持原账本样式，悬停才提示可编辑 */
+.rc-metric {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dashed transparent;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.rc-metric:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.rc-cost.rc-metric { color: var(--accent); }
+.rc-metric:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.rc-metric-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.rc-metric-form .field { margin: 0; }
+.rc-metric-error { grid-column: 1 / -1; min-height: 16px; font-size: 11px; color: #ef7a84; }
 
 .rc-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -381,6 +397,15 @@ body.edit-mode .rc-card:hover { transform: none; }
 .cost-tag { font-size: 10px; padding: 2px 7px; border-radius: 4px; background: var(--warn-soft); color: #b45309; }
 .cost-tag.is-ok { background: var(--success-soft); color: var(--success); }
 .cost-meta { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
+.cost-hint {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-soft);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-mute);
+}
 .cost-meta b { font-weight: 500; color: var(--text); }
 .cost-parts { display: flex; flex-direction: column; gap: 5px; }
 .cost-row { display: flex; align-items: center; gap: 7px; font-size: 11px; }

@@ -52,12 +52,17 @@ let scanNote = '';
 let modal = null;
 let pollTimer = null;
 let camTimer = null;
+let camEpoch = 0;
+let camForId = '';
 let modalSeq = 0;
 let lastStagePaint = 0;
 let prevTitle = '';
 let prevSub = '';
 let camBusy = false;
 let camOwner = '';
+let camLooping = false;
+let camLast = null;
+let camStats = { starts: 0, frames: 0, shown: 0, lastMs: 0 };
 
 function statusOf(id) {
   return snapshots.get(id) || null;
@@ -231,6 +236,16 @@ function paint() {
   const offlineCount = devices.filter(isOffline).length;
   const hasBambu = devices.some((p) => p.kind === 'bambu') ||
     (Array.isArray(scanResults) && scanResults.some((d) => d && d.kind === 'bambu'));
+  // 整块重画前先把当前画面收进缓存：新 DOM 里先贴回去，避免每次状态刷新都白一下。
+  const stageBox = hub.querySelector('#dh-camera');
+  const stageImg = stageBox && stageBox.querySelector('img.dh-cam-img');
+  if (stageImg && stageImg.src) {
+    camLast = {
+      id: camForId || selectedId,
+      src: stageImg.src,
+      tag: stageBox.querySelector('.dh-camera-tag')?.textContent || 'CAM',
+    };
+  }
 
   hub.innerHTML = `
     <div class="dh-head">
@@ -272,7 +287,9 @@ function paint() {
     ${scanResults ? renderDiscover() : ''}
     ${modal ? renderModal() : ''}
   `;
-  loadCamera();
+  restoreCameraFrame();
+  // 不要 force：状态轮询每 5 秒会重画，强制重启会一直打断正在取的那一帧。
+  startCameraLoop();
 }
 
 function renderCards() {
@@ -417,7 +434,7 @@ function renderStage() {
     </div>
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? '可用时自动取帧' : '该协议未发现画面'}</em></div>
+      <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : '可用时自动取帧')) : '该协议未发现画面'}</em></div>
       <div class="dh-camera ${hasCam ? '' : 'is-empty'}" id="dh-camera">
         <span class="dh-camera-tag">CAM</span>
         <div class="dh-camera-empty">${icon('image')}<span>${hasCam ? '正在尝试获取画面…' : '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址'}</span></div>
@@ -574,61 +591,174 @@ function paintLive() {
   }
 }
 
-async function loadCamera() {
-  if (!hub || hub.hidden) return;
-  const p = selectedDevice();
-  if (!p) return;
+/** 识别 MJPEG / 持续流地址：这类地址交给 <img> 自己持续解码，不再逐帧轮询 */
+function cameraStreamOf(p, st) {
+  const cam = st && st.camera;
+  if (cam && cam.kind !== 'frame' && cam.streamUrl) return String(cam.streamUrl);
+  const raw = String((cam && (cam.streamUrl || cam.snapshotUrl)) || (p && p.cameraUrl) || '');
+  if (!raw) return '';
+  return /(?:\.mjpe?g(?:$|[?#])|action=stream|[?&]stream(?:=|&|$)|multipart|x-mixed-replace)/i.test(raw)
+    || /\/stream(?:[/?#]|$)/i.test(raw) ? raw : '';
+}
+
+function setCameraTag(box, text) {
+  const tag = box && box.querySelector('.dh-camera-tag');
+  if (tag) tag.textContent = text;
+}
+
+/** 固定复用同一个 <img>，只换 src；避免每帧重建 DOM 导致闪一下 */
+function ensureCameraImg(box, tagText) {
+  let img = box.querySelector('img.dh-cam-img');
+  if (!img) {
+    box.innerHTML = '<span class="dh-camera-tag">' + escapeHtml(tagText) + '</span>' +
+      '<img class="dh-cam-img" alt="打印机摄像头">';
+    img = box.querySelector('img.dh-cam-img');
+  } else {
+    setCameraTag(box, tagText);
+  }
+  return img;
+}
+
+/** 重画后把上一帧贴回新 DOM，避免画面白一下；下一帧回来会自然覆盖 */
+function restoreCameraFrame() {
+  if (!hub || !camLast || camLast.id !== selectedId) return;
   const box = hub.querySelector('#dh-camera');
   if (!box) return;
+  box.classList.remove('is-empty');
+  const img = ensureCameraImg(box, camLast.tag || 'CAM');
+  if (img.src !== camLast.src) img.src = camLast.src;
+}
+
+function cameraEmpty(box, html) {
+  if (!box) return;
+  box.classList.add('is-empty');
+  box.innerHTML = '<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">' +
+    icon('image') + '<span>' + html + '</span></div>';
+}
+
+/**
+ * 取一帧 / 接上流。返回值是下一次请求的延迟（ms）；返回 null 表示不再轮询。
+ * 拓竹机内帧流原生约 2.8–3 秒/帧，上一版固定 10 秒才拉一次，白白放大了卡顿；
+ * 现在一帧结束就排下一帧，更新频率接近设备上限。
+ */
+async function loadCamera(pArg) {
+  if (!hub || hub.hidden) return null;
+  const p = pArg || selectedDevice();
+  if (!p) return null;
+  const box = hub.querySelector('#dh-camera');
+  if (!box) return null;
   const st = statusOf(p.id);
   const url = (st && st.camera && (st.camera.streamUrl || st.camera.snapshotUrl)) || p.cameraUrl || '';
   const mayFrame = p.kind === 'bambu' || p.kind === 'snapmaker' || !!p.cameraUrl;
   if (!url && !mayFrame) {
-    box.innerHTML = `<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">${icon('image')}<span>该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址</span></div>`;
-    return;
+    cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
+    return null;
   }
   // RTSP/FLV 浏览器 <img> 不能直接播，明确说明，避免只显示一张破图。
   const camKind = String((st && st.camera && st.camera.kind) || '').toLowerCase();
   if (url && (camKind === 'rtsp' || camKind === 'flv' || /^rtsps?:|\.flv($|\?)/i.test(url))) {
-    box.innerHTML = `<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">${icon('image')}<span>这台机器的画面是 RTSP/FLV，浏览器不能直接内嵌<br>请在添加设备时填写 HTTP 快照 / MJPEG 地址</span></div>`;
-    return;
+    cameraEmpty(box, '这台机器的画面是 RTSP/FLV，浏览器不能直接内嵌<br>请在添加设备时填写 HTTP 快照 / MJPEG 地址');
+    return null;
   }
-  if (url && /\.(jpg|jpeg|png|mjpeg)(\?|$)/i.test(url)) {
-    const bust = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
-    const img = new Image();
-    img.onload = () => {
-      if (selectedId !== p.id) return;
-      box.innerHTML = `<span class="dh-camera-tag">CAM</span><img alt="打印机摄像头" src="${escapeHtml(bust)}">`;
-    };
+
+  // 1) MJPEG 流：<img> 会自己一直接收 multipart 帧，不轮询、不重置 DOM
+  const streamUrl = cameraStreamOf(p, st);
+  if (streamUrl) {
+    const img = ensureCameraImg(box, 'LIVE');
+    const src = streamUrl + (streamUrl.includes('?') ? '&' : '?') + '_live=' + Date.now();
+    img.onload = () => { box.classList.remove('is-empty'); };
     img.onerror = () => {
       if (selectedId !== p.id) return;
-      box.innerHTML = `<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">${icon('image')}<span>摄像头地址无法访问<br>${escapeHtml(url)}</span></div>`;
+      cameraEmpty(box, '摄像头流连接失败<br>' + escapeHtml(streamUrl));
+      setTimeout(() => {
+        if (hub && !hub.hidden && selectedId === p.id) startCameraLoop(true);
+      }, 5000);
     };
-    img.src = bust;
-    return;
+    img.src = src;
+    return null;
   }
-  if (st && st.camera && st.camera.streamUrl && st.camera.kind !== 'frame') {
-    box.innerHTML = `<span class="dh-camera-tag">LIVE</span><img alt="打印机摄像头" src="${escapeHtml(st.camera.streamUrl)}">`;
-    return;
+
+  // 2) 普通快照：1.5 秒一刷，比原来的 10 秒跟手
+  if (url && /\.(jpg|jpeg|png)(\?|$)/i.test(url)) {
+    const bust = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+    const img = ensureCameraImg(box, 'CAM');
+    const ok = await new Promise((resolve) => {
+      img.onload = () => { box.classList.remove('is-empty'); resolve(true); };
+      img.onerror = () => resolve(false);
+      img.src = bust;
+    });
+    if (selectedId !== p.id) return null;
+    if (ok) return 1500;
+    cameraEmpty(box, '摄像头地址无法访问<br>' + escapeHtml(url));
+    return 5000;
   }
-  if (camBusy && camOwner === p.id) return;
+
+  // 3) 机型自带帧流（拓竹 TCP 6000 / 快造主动抓拍）
+  if (!mayFrame) {
+    cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
+    return null;
+  }
+  if (camBusy && camOwner === p.id) return 300;
   camBusy = true;
   camOwner = p.id;
   try {
+    const startedAt = Date.now();
     const shot = await api.cameraFrame(p.id);
-    if (selectedId !== p.id) return;
+    camStats.lastMs = Date.now() - startedAt;
+    if (selectedId !== p.id) return null;
     if (shot && shot.ok && shot.base64) {
-      box.innerHTML = `<span class="dh-camera-tag">CAM${shot.staleSec ? ' · ' + Math.round(shot.staleSec) + 's 前' : ''}</span><img alt="打印机摄像头" src="data:image/jpeg;base64,${shot.base64}">`;
-    } else {
-      box.innerHTML = `<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">${icon('image')}<span>已连接，但暂时取不到画面<br>可在添加设备时填写摄像头地址</span></div>`;
+      if (!shot.cached) camStats.frames++;
+      const tag = 'CAM' + (shot.staleSec ? ' · ' + Math.round(shot.staleSec) + 's 前' : '');
+      const img = ensureCameraImg(box, tag);
+      img.onload = () => { box.classList.remove('is-empty'); };
+      const src = 'data:image/jpeg;base64,' + shot.base64;
+      camLast = { id: p.id, src, tag };
+      if (img.src !== src) { img.src = src; camStats.shown++; }
+      // 直播缓存命中时不用急着再问；新帧回来稍等一下再取，避免每 250ms 搬一次 base64。
+      return shot.cached ? 800 : (p.kind === 'snapmaker' ? 1200 : 500);
     }
+    cameraEmpty(box, '已连接，但暂时取不到画面<br>可在添加设备时填写摄像头地址');
+    return 5000;
   } catch (_) {
-    if (selectedId !== p.id) return;
-    box.innerHTML = `<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">${icon('image')}<span>这台设备没有可用的取帧方式<br>可填写 MJPEG / 快照地址</span></div>`;
+    if (selectedId !== p.id) return null;
+    cameraEmpty(box, '这台设备没有可用的取帧方式<br>可填写 MJPEG / 快照地址');
+    return 5000;
   } finally {
     camBusy = false;
     camOwner = '';
   }
+}
+
+/** 摄像头轮询调度：上一帧结束才排下一帧，避免 IPC 叠罗汉和 10 秒空窗 */
+function startCameraLoop(force = false) {
+  if (!hub || hub.hidden) { stopCameraLoop(); return; }
+  const p = selectedDevice();
+  if (!p) { stopCameraLoop(); return; }
+  if (!force && camLooping && camForId === p.id) return;
+  stopCameraLoop();
+  camForId = p.id;
+  camLooping = true;
+  camStats.starts++;
+  const epoch = ++camEpoch;
+  const tick = async () => {
+    camTimer = null;
+    if (epoch !== camEpoch || !hub || hub.hidden) return;
+    let next = null;
+    try { next = await loadCamera(p); } catch (_) { next = 5000; }
+    if (epoch !== camEpoch || !hub || hub.hidden) return;
+    if (next == null) { camLooping = false; return; }
+    camTimer = setTimeout(tick, Math.max(150, Number(next) || 1000));
+  };
+  tick();
+}
+
+function stopCameraLoop() {
+  camEpoch++;
+  camLooping = false;
+  if (camTimer) { clearTimeout(camTimer); camTimer = null; }
+  camForId = '';
+  camBusy = false;
+  camOwner = '';
 }
 
 // ------------------------------------------------------------------ 扫描
@@ -1005,8 +1135,8 @@ function onClick(e) {
   if (act === 'refresh-one') return void refreshAll();
   if (act === 'select') {
     selectedId = t.getAttribute('data-id');
+    camLast = null;
     paint();
-    loadCamera();
     return;
   }
   if (act === 'pause' || act === 'resume' || act === 'stop') return void doAction(act);
@@ -1082,8 +1212,6 @@ export function openDeviceHub() {
   refreshAll();
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { pollStatuses(); }, 5000);
-  clearInterval(camTimer);
-  camTimer = setInterval(() => { loadCamera(); }, 10000);
 }
 
 export function closeDeviceHub() {
@@ -1096,7 +1224,8 @@ export function closeDeviceHub() {
   if (title && prevTitle) title.textContent = prevTitle;
   if (sub && prevSub) sub.textContent = prevSub;
   clearInterval(pollTimer);
-  clearInterval(camTimer);
+  stopCameraLoop();
+  camLast = null;
   pollTimer = null;
   camTimer = null;
   modal = null;
@@ -1116,6 +1245,7 @@ export function deviceHubDiag() {
     scanResults: scanResults ? scanResults.length : 0,
     scanning,
     modal: !!modal,
+    cam: { ...camStats, looping: camLooping, owner: camForId },
   };
 }
 

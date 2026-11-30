@@ -90,9 +90,13 @@ function cardHtml(r) {
         tr('<span>耗时 ') + fmtMin(r.durationMin) + '</span>' +
       '</div>' +
       '<div class="rc-foot">' +
-        '<span class="rc-weight">' + (r.weightG != null ? Number(r.weightG).toFixed(2) + ' g' : '—') + '</span>' +
+        '<button type="button" class="rc-weight rc-metric" data-act="rc-metrics" ' +
+          'title="' + tr('点击修改用料和金额') + '" aria-label="' + tr('点击修改用料和金额') + '">' +
+          (r.weightG != null ? Number(r.weightG).toFixed(2) + ' g' : '—') + '</button>' +
         (dots ? '<span class="rc-dots">' + dots + '</span>' : '') +
-        '<span class="rc-cost">¥' + (Number(r.cost) || 0).toFixed(2) + '</span>' +
+        '<button type="button" class="rc-cost rc-metric" data-act="rc-metrics" ' +
+          'title="' + tr('点击修改用料和金额') + '" aria-label="' + tr('点击修改用料和金额') + '">' +
+          '¥' + (Number(r.cost) || 0).toFixed(2) + '</button>' +
       '</div>' +
     '</div>' +
   '</article>';
@@ -154,7 +158,7 @@ function render(snapshot) {
     '<div class="rc-summary">' +
       '<div class="rc-stat"><strong>' + (s.prints || 0) + tr('</strong><span>成功打印</span></div>') +
       '<div class="rc-stat"><strong>' + (s.failures || 0) + tr('</strong><span>异常次数</span></div>') +
-      '<div class="rc-stat"><strong>' + (Number(s.totalGrams) || 0).toFixed(0) + tr(' g</strong><span>累计用料</span></div>') +
+      '<div class="rc-stat"><strong>' + (Number(s.totalGrams) || 0).toFixed(2).replace(/\.00$/, '') + tr(' g</strong><span>累计用料</span></div>') +
       '<div class="rc-stat rc-stat-cost"><strong>¥' + (Number(s.totalCost) || 0).toFixed(2) + tr('</strong><span>累计成本</span></div>') +
       '<div class="rc-summary-act">' +
         '<button type="button" class="btn btn-sm btn-primary" data-act="rc-weekly">' + icon('i-clock') + tr('本周周报') + '</button>' +
@@ -196,6 +200,86 @@ async function refresh() {
       refreshQueued = false;
       refresh();
     }
+  }
+}
+
+/** 回执里的「用料 / 金额」可点击手填；只改这条历史快照，不动模型或耗材库 */
+async function openMetricsEditor(id) {
+  const rec = currentReceipts.find((r) => r && r.id === id);
+  if (!rec) { emitToast('warn', tr('找不到这条回执')); return; }
+  const body =
+    '<p class="modal-message">' + esc(rec.jobName || tr('未命名任务')) + '</p>' +
+    '<p class="modal-detail">' + tr('只修改这条回执，顶部汇总会按新数值重新计算。') + '</p>' +
+    '<div class="rc-metric-form">' +
+      '<label class="field"><span class="field-label">' + tr('用料（克）') + '</span>' +
+        '<input class="input" id="rc-m-grams" type="number" inputmode="decimal" min="0" max="5000" step="0.01" ' +
+          'value="' + (rec.weightG != null ? Number(rec.weightG).toFixed(2) : '') + '" ' +
+          'placeholder="' + tr('例如 33.56') + '" autocomplete="off">' +
+      '</label>' +
+      '<label class="field"><span class="field-label">' + tr('金额（元）') + '</span>' +
+        '<input class="input" id="rc-m-cost" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" ' +
+          'value="' + (Number(rec.cost) || 0).toFixed(2) + '" ' +
+          'placeholder="' + tr('例如 3.21') + '" autocomplete="off">' +
+      '</label>' +
+      '<div class="rc-metric-error" id="rc-metric-error"></div>' +
+    '</div>';
+  const foot =
+    '<button type="button" class="btn btn-ghost" data-role="cancel">' + tr('取消') + '</button>' +
+    '<button type="button" class="btn btn-primary" data-role="ok">' + tr('保存') + '</button>';
+  const value = await customDialog({
+    title: tr('修改用料与金额'),
+    body,
+    foot,
+    width: '420px',
+    onMount(modal, close) {
+      const grams = modal.querySelector('#rc-m-grams');
+      const cost = modal.querySelector('#rc-m-cost');
+      const err = modal.querySelector('#rc-metric-error');
+      const save = () => {
+        const parse = (el) => String(el && el.value != null ? el.value : '').trim().replace(/,/g, '.');
+        const gRaw = parse(grams);
+        const cRaw = parse(cost);
+        let weightG = null;
+        if (gRaw !== '') {
+          const g = Number(gRaw);
+          if (!Number.isFinite(g) || g < 0.01 || g > 5000) {
+            if (err) err.textContent = tr('用料需在 0.01–5000 克之间');
+            if (grams) grams.focus();
+            return;
+          }
+          weightG = Math.round(g * 100) / 100;
+        }
+        let amount = 0;
+        if (cRaw !== '') {
+          const n = Number(cRaw);
+          if (!Number.isFinite(n) || n < 0 || n > 1000000) {
+            if (err) err.textContent = tr('金额需在 0–1000000 元之间');
+            if (cost) cost.focus();
+            return;
+          }
+          amount = Math.round(n * 100) / 100;
+        }
+        close({ weightG, cost: amount });
+      };
+      modal.querySelector('[data-role="cancel"]')?.addEventListener('click', () => close(null));
+      modal.querySelector('[data-role="ok"]')?.addEventListener('click', save);
+      for (const el of [grams, cost]) {
+        if (el) el.addEventListener('input', () => { if (err) err.textContent = ''; });
+      }
+      modal.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+      });
+      setTimeout(() => { try { grams?.focus(); grams?.select(); } catch (_) { /* 忽略 */ } }, 16);
+    },
+  });
+  if (!value || typeof value !== 'object') return;
+  try {
+    const r = await api.receiptsUpdate(id, value);
+    if (!r || !r.ok) { emitToast('warn', tr('这条回执已经不存在了')); return; }
+    emitToast('success', tr('已更新用料和金额'));
+    await refresh();
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('保存失败'));
   }
 }
 
@@ -402,6 +486,11 @@ function onClick(e) {
   // 「关联模型」是单条回执的操作，编辑模式下仍按勾选处理，避免误点改绑
   if (node && node.dataset.act === 'rc-link' && !isEditMode()) {
     if (card && card.dataset.id) openLinkPicker(card.dataset.id);
+    return;
+  }
+  // 用料 / 金额也是入口：点数字直接改，不用先找“编辑”按钮
+  if (node && node.dataset.act === 'rc-metrics' && !isEditMode()) {
+    if (card && card.dataset.id) openMetricsEditor(card.dataset.id);
     return;
   }
   if (card && isEditMode()) { toggleSelect(card.dataset.id); return; }

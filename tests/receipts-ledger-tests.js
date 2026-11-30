@@ -59,6 +59,30 @@ function ok(name, cond, extra) {
   const raw3 = JSON.parse(fs.readFileSync(paths.getReceiptsPath(), 'utf8'));
   ok('seenJobs 最多 500 条', raw3.seenJobs.length <= 500, raw3.seenJobs.length);
 
+  console.log('\n[5. 手动补填写料和金额]');
+  const manual = await svc3.add({
+    printerId: 'p3', printerName: 'M', jobName: '手动补填.3mf',
+    result: 'finished', startedAt: 9000000, endedAt: 9060000,
+    weightG: 5, cost: 0.5,
+  });
+  const before = svc3.summary();
+  const upd = await svc3.updateMetrics(manual.id, { weightG: '33.56', cost: '3.21' });
+  ok('用料和金额写回回执', upd.ok && upd.item.weightG === 33.56 && upd.item.cost === 3.21,
+    JSON.stringify(upd.item));
+  const after = svc3.summary();
+  ok('汇总用料按手填值重算', Math.abs((after.totalGrams - before.totalGrams) - 28.56) < 0.001);
+  ok('汇总金额按手填值重算', Math.abs((after.totalCost - before.totalCost) - 2.71) < 0.001);
+  let bad = '';
+  try { await svc3.updateMetrics(manual.id, { weightG: 'abc' }); } catch (e) { bad = e.message; }
+  ok('非法用料被拒绝', bad.includes('用料'), bad);
+  const svc4 = await new ReceiptService().init();
+  const persisted = svc4.get(manual.id);
+  ok('重启后手填值仍在', persisted && persisted.weightG === 33.56 && persisted.cost === 3.21,
+    JSON.stringify(persisted));
+  const cleared = await svc4.updateMetrics(manual.id, { weightG: '', cost: '' });
+  ok('用料留空恢复未记录', cleared.item && cleared.item.weightG === null, JSON.stringify(cleared.item));
+  ok('金额留空按 0 处理', cleared.item && cleared.item.cost === 0, JSON.stringify(cleared.item));
+
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* 临时目录，尽力清理 */ }
   console.log('\n' + '='.repeat(56));
   console.log('  回执清空去重测试：' + pass + ' 通过 / ' + fail + ' 失败');
