@@ -24,6 +24,10 @@ const LAST_FRAME = new Map();   // key -> { buf, at }
 const MAX_CACHE = 8;
 // 探测失败的候选地址缓存 60 秒，避免每 1.2 秒都去撞一遍 502
 const FAILED_URLS = new Map();  // url -> 失败截止时间(ms)
+// Moonraker 的 webcam 列表只给相对路径；U1 实际由 nginx 在 80 端口代理，
+// 不能拿 Moonraker 的 7125 去拼，否则会 404。这里记住已验证可用的地址。
+const WEBCAM_URLS = new Map();  // host:port -> { url, at }
+const WEBCAM_MISS = new Map();  // host:port -> 失败截止时间(ms)，避免每帧都问一次 Moonraker
 const JPEG_SOI = Buffer.from([0xff, 0xd8, 0xff]);
 const JPEG_EOI = Buffer.from([0xff, 0xd9]);
 
@@ -104,6 +108,72 @@ function httpFrame(url, timeout = 8000) {
   });
 }
 
+/**
+ * Moonraker webcam 的 snapshot_url 只给相对路径，实际可能由 nginx 的 80 端口
+ * 或 Moonraker 自己代理。U1 实测是 80；按「已知地址 → 80 → Moonraker 端口
+ * → 常见 4408」依次试，避免每帧都撞错端口。
+ */
+function webcamSnapshotCandidates(cam, host, port) {
+  const raw = String((cam && (cam.snapshot_url || cam.stream_url)) || '').trim();
+  if (!raw) return [];
+  if (/^https?:\/\//i.test(raw)) return [raw];
+  const pathPart = raw.startsWith('/') ? raw : '/' + raw;
+  return [
+    'http://' + host + pathPart,
+    'http://' + host + ':' + port + pathPart,
+    'http://' + host + ':4408' + pathPart,
+  ];
+}
+
+function pickSnapshotWebcam(cams) {
+  const list = (Array.isArray(cams) ? cams : []).filter((c) => c && c.enabled !== false);
+  // /screen/ 是打印机屏幕，不是摄像头画面；宁可不取，也不把屏幕当监控画面。
+  return list.find((c) => c.snapshot_url && !/^\/screen\//i.test(String(c.snapshot_url))) || null;
+}
+
+/** 只取 Moonraker webcam 的实时快照；拿不到返回 ok:false，交给主动抓拍兜底。 */
+async function snapmakerWebcamFrame(o = {}) {
+  const host = String(o.host || '');
+  const port = Number(o.port) || 7125;
+  if (!host) return { ok: false, error: '缺少打印机地址' };
+  const key = host + ':' + port;
+  const now = Date.now();
+  if ((WEBCAM_MISS.get(key) || 0) > now) return { ok: false, error: '摄像头快照暂不可用' };
+
+  const known = WEBCAM_URLS.get(key);
+  if (known && now - known.at < 5 * 60 * 1000) {
+    const r0 = await httpFrame(known.url, 3500);
+    if (r0.ok) return { ok: true, frames: r0.frames, source: 'u1-webcam', staleSec: 0, static: false, url: known.url };
+    WEBCAM_URLS.delete(key);
+  }
+
+  let cams = [];
+  try {
+    const Moonraker = require('./moonraker');
+    cams = await new Moonraker({ host, port }).webcams();
+  } catch (_) {
+    WEBCAM_MISS.set(key, now + 30000);
+    return { ok: false, error: 'Moonraker 没有返回摄像头配置' };
+  }
+  const cam = pickSnapshotWebcam(cams);
+  if (!cam) {
+    WEBCAM_MISS.set(key, now + 60000);
+    return { ok: false, error: 'Moonraker 没有配置可用的摄像头快照' };
+  }
+
+  for (const url of webcamSnapshotCandidates(cam, host, port)) {
+    if ((FAILED_URLS.get(url) || 0) > now) continue;
+    const r = await httpFrame(url, 3500);
+    if (r.ok) {
+      WEBCAM_URLS.set(key, { url, at: now });
+      return { ok: true, frames: r.frames, source: 'u1-webcam', staleSec: 0, static: false, url };
+    }
+    FAILED_URLS.set(url, now + 60000);
+  }
+  WEBCAM_MISS.set(key, now + 60000);
+  return { ok: false, error: '摄像头快照地址连不上' };
+}
+
 /** 绝对化 Moonraker 返回的相对 snapshot_url */
 function resolveUrl(raw, host, port = 7125) {
   const s = String(raw || '').trim();
@@ -133,16 +203,9 @@ async function snapmakerFrame(o = {}) {
   const mk = new Moonraker({ host, port });
   const safeCameraPath = Moonraker.safeCameraPath;
 
-  // 2) Moonraker 里配置过的 webcam（同时认 snapshot_url 与 stream_url）
-  try {
-    const cams = await mk.webcams();
-    const cam = cams.find((c) => c && (c.snapshot_url || c.stream_url));
-    if (cam) {
-      const url = resolveUrl(cam.snapshot_url || cam.stream_url, host, port);
-      const r = await httpFrame(url);
-      if (r.ok) return { ok: true, frames: r.frames, source: 'moonraker-webcam', staleSec: 0 };
-    }
-  } catch (_) { /* 没配 webcam 是常态，继续走候选地址 */ }
+  // 2) Moonraker 里配置过的 webcam（U1 的 nginx 在 80 端口代理真实画面）
+  const webcam = await snapmakerWebcamFrame({ host, port });
+  if (webcam.ok) return webcam;
 
   // 3) 常见 mjpg-streamer 地址。U1 机器里的 /webcam/ 常被 nginx 反代到未启动的
   //    摄像头服务（502），但用户可能在固件里打开过，试试总比一直拿旧图好。
@@ -201,20 +264,6 @@ async function snapmakerFrame(o = {}) {
   }
 }
 
-/** 检测用：间隔 gapMs 抓两张（U1 快照可能不刷新，staleSec 会告诉界面） */
-async function snapmakerTwo(o = {}) {
-  const gap = Math.max(1000, Number(o.gapMs) || 3000);
-  const a = await snapmakerFrame(o);
-  if (!a.ok) return a;
-  await new Promise((r) => setTimeout(r, gap));
-  const b = await snapmakerFrame(o);
-  if (!b.ok) return b;
-  return {
-    ok: true, frames: [a.frames[0], b.frames[0]],
-    staleSec: b.staleSec || 0, source: b.source, static: !!b.static,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // U1 主动抓拍：解决「monitor.jpg 停更导致黑图」的根本办法
 //
@@ -253,6 +302,12 @@ async function snapmakerLiveFrame(o = {}) {
   const host = String(o.host || '');
   const port = Number(o.port) || 7125;
   if (!host) return { ok: false, error: '缺少打印机地址' };
+
+  // U1 的 Moonraker 里有 15fps 的 webcam（nginx 80 端口代理），优先用它；
+  // 这样预览是连续快照，不再被 G-code 主动抓拍的 15 秒节流卡住。
+  const webcam = await snapmakerWebcamFrame({ host, port });
+  if (webcam.ok) return webcam;
+
   const key = host + ':' + port;
   const now = Date.now();
   const prev = LIVE.get(key);
@@ -300,20 +355,7 @@ async function snapmakerLiveFrame(o = {}) {
   }
 }
 
-/** 检测用：两张实时画面，间隔 gapMs */
-async function snapmakerLiveTwo(o = {}) {
-  const gap = Math.max(1000, Number(o.gapMs) || 3000);
-  const a = await snapmakerLiveFrame(o);
-  if (!a.ok) return a;
-  await new Promise((r) => setTimeout(r, gap));
-  // 节流窗口内第二张会命中缓存；强制清掉缓存再抓，保证两张真有时间差
-  LIVE.delete(String(o.host || '') + ':' + (Number(o.port) || 7125));
-  const b = await snapmakerLiveFrame(o);
-  if (!b.ok) return b;
-  return { ok: true, frames: [a.frames[0], b.frames[0]], staleSec: 0, source: 'u1-live' };
-}
-
 module.exports = {
-  httpFrame, snapmakerFrame, snapmakerTwo, firstJpeg, resolveUrl,
-  snapmakerLiveFrame, snapmakerLiveTwo,
+  httpFrame, snapmakerFrame, firstJpeg, resolveUrl,
+  snapmakerLiveFrame,
 };

@@ -434,7 +434,7 @@ function renderStage() {
     </div>
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : '可用时自动取帧')) : '该协议未发现画面'}</em></div>
+      <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : (p.kind === 'snapmaker' ? '实时快照 · 约 1~2 秒/帧' : '可用时自动取帧'))) : '该协议未发现画面'}</em></div>
       <div class="dh-camera ${hasCam ? '' : 'is-empty'}" id="dh-camera">
         <span class="dh-camera-tag">CAM</span>
         <div class="dh-camera-empty">${icon('image')}<span>${hasCam ? '正在尝试获取画面…' : '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址'}</span></div>

@@ -1,11 +1,10 @@
 /**
- * 走查探针：设备页四头温度 / U1 摄像头 / 检测弹窗关闭后画面消失（2026-11-19）。
+ * 走查探针：设备页四头温度 / U1 实时摄像头（2026-11-19）。
  *   node launch.js --capture=data/reg/dev-cam.png --ui-script=tools/probe-devices-cam.js
  *
  * 依赖本机真机（快造 U1 @ 192.168.1.50）。摄像头没出流时也能过：
  * 断言的是「有图 + 陈旧角标」或「明确的失败文案」，不是「必须有实时画面」。
  */
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -43,9 +42,8 @@ out.checks = { headsOk: heads.length === 4 };
 
 // ---- 2. 摄像头（U1 也应出现按钮） ----
 const camBtn = q('#devices-panel .dev-card[data-id="' + id + '"] [data-act="dev-cam"]');
-const detBtn = q('#devices-panel .dev-card[data-id="' + id + '"] [data-act="dev-detect"]');
-out.buttons = { cam: !!camBtn, detect: !!detBtn };
-out.checks.camButtonOk = !!camBtn && !!detBtn;
+out.buttons = { cam: !!camBtn };
+out.checks.camButtonOk = !!camBtn;
 
 if (camBtn) {
   camBtn.click();
@@ -70,48 +68,11 @@ if (camBtn) {
     btnText: (camBtn.textContent || '').trim(),
   };
   out.checks.camOk = !!(got && (got.img || got.err));
-  // 理想情况：主动抓拍拿到实时画面。退而求其次：如实标成「静态快照 + 画面停在…」。
-  out.checks.liveFrameOk = out.cam.kind !== 'image' || /实时抓拍/.test(out.cam.src);
+  // 理想情况：拿到实时画面。退而求其次：如实标成「静态快照 + 画面停在…」。
+  out.checks.liveFrameOk = out.cam.kind !== 'image' || /实时抓拍|实时画面/.test(out.cam.src);
   out.checks.staleLabelOk = out.cam.kind !== 'image' ||
-    (/实时抓拍/.test(out.cam.src) && !/画面停在/.test(out.cam.badge)) ||
+    (/实时抓拍|实时画面/.test(out.cam.src) && !/画面停在/.test(out.cam.badge)) ||
     (/画面停在/.test(out.cam.badge) && /静态快照/.test(out.cam.src));
-}
-
-// ---- 3. 打印机检测：关闭弹窗后画面必须消失 ----
-// 设备页每 3 秒重绘卡片，之前抓到的按钮节点可能已经被替换；
-// 点之前必须重新查一次，否则点的是脱离文档的旧节点，什么都不会发生。
-if (detBtn) {
-  const fresh = q('.dev-card[data-id="' + id + '"] [data-act="dev-detect"]');
-  (fresh || detBtn).click();
-  out.detectLoadingImmediately = !!q('.dev-card[data-id="' + id + '"] [data-act="dev-detect"].is-loading');
-  out.checks.detectLoadingOk = out.detectLoadingImmediately;
-  // 现在检测完成会自动弹窗，一次点击即可
-  const modal = await waitFor(() => {
-    const ms = qa('.modal');
-    const m = ms.find((x) => /打印机检测/.test((x.textContent || '')));
-    return m && m.querySelectorAll('.detect-grid img').length ? m : null;
-  }, 30000);
-  out.detect = { opened: !!modal, shots: modal ? modal.querySelectorAll('.detect-grid img').length : 0 };
-  out.detect.staleWarn = modal ? /画面停在/.test(modal.textContent || '') : false;
-
-  if (modal) {
-    const closeBtn = modal.querySelector('[data-det-close]');
-    if (closeBtn) closeBtn.click();
-    await sleep(600);
-    const card = q('.dev-card[data-id="' + id + '"]');
-    const imgAfter = card ? card.querySelector('.dev-cam img') : null;
-    out.afterClose = {
-      modalGone: !qa('.modal').some((x) => /打印机检测/.test(x.textContent || '')),
-      imgGone: !imgAfter,
-      camBtnText: ((card && card.querySelector('[data-act="dev-cam"]')) || {}).textContent || '',
-    };
-    out.checks.detectOk = out.detect.shots >= 2;
-    out.checks.closeClearsPreview = out.afterClose.imgGone === true;
-  } else {
-    // 弹窗没开就是失败，不能因为「没进 if」而漏判
-    out.checks.detectOk = false;
-    out.checks.closeClearsPreview = false;
-  }
 }
 
 out.ok = Object.values(out.checks).every(Boolean);

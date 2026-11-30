@@ -64,12 +64,15 @@ async function takeCamShot(p) {
     if (!r.ok) throw new Error(r.error || '取画面失败');
     return { buf: r.frames[0], staleSec: 0, source: 'bambu' };
   }
-  // 快造 U1：优先主动抓拍一张真实时画面（G-code 触发摄像头服务）。
-  // 抓不到再退回打印机上的 monitor.jpg，并由 staleSec/static 如实标注。
+  // 快造 U1：优先 Moonraker webcam 实时快照；不可用时才主动抓拍，
+  // 再不行退回打印机上的 monitor.jpg，并由 staleSec/static 如实标注。
   const opts = { host: p.ip, port: p.cameraPort || p.port, cameraUrl: p.cameraUrl };
   const live = await camera.snapmakerLiveFrame(opts);
   if (live.ok) {
-    return { buf: live.frames[0], staleSec: live.staleSec || 0, source: 'u1-live', static: false };
+    return {
+      buf: live.frames[0], staleSec: live.staleSec || 0,
+      source: live.source || 'u1-live', static: !!live.static, cached: !!live.cached,
+    };
   }
   const r = await camera.snapmakerFrame(opts);
   if (!r.ok) throw new Error(r.error || '取画面失败');
@@ -340,36 +343,6 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       };
     },
 
-    /** 打印机检测：抓两帧、间隔 3 秒，供人眼对比有没有拉丝/空打/翘边 */
-    cameraDetect: async (id) => {
-      const p = services.printers.get(id);
-      if (!p) throw new Error('设备不存在');
-      if (p.kind === 'bambu' && !p.cameraUrl) {
-        const r = await camera.captureTwo({ host: p.ip, accessCode: p.accessCode, gapMs: 3000 });
-        if (!r.ok) throw new Error(r.error || '取画面失败');
-        return { ok: true, shots: r.frames.map((b) => b.toString('base64')), staleSec: 0, source: 'bambu' };
-      }
-      // 快造 U1：两次都是主动抓拍，而不是同一张静态快照
-      if (p.kind === 'snapmaker' && !p.cameraUrl) {
-        const live = await camera.snapmakerLiveTwo({ host: p.ip, port: p.cameraPort, gapMs: 3000 });
-        if (live.ok) {
-          return {
-            ok: true, shots: live.frames.map((b) => b.toString('base64')),
-            staleSec: 0, source: 'u1-live', static: false,
-          };
-        }
-      }
-      const a = await takeCamShot(p);
-      await new Promise((r) => setTimeout(r, 3000));
-      const b = await takeCamShot(p);
-      return {
-        ok: true,
-        shots: [a.buf.toString('base64'), b.buf.toString('base64')],
-        staleSec: b.staleSec || 0,
-        source: b.source || '',
-        static: !!b.static,
-      };
-    },
     printersDiscover: (opts) => services.printersDiscover(opts),
 
     // ---------------- 打印监控（docs/09 A.14） ----------------

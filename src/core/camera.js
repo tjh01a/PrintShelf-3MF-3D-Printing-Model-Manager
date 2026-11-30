@@ -367,25 +367,14 @@ function captureFrame(o = {}) {
   return captureSeries(Object.assign({}, o, { count: 1, gapMs: 0 }));
 }
 
-/**
- * 抓两帧，供「打印机检测」使用。函数默认间隔 5 秒；
- * IPC 的 cameraDetect 显式传 gapMs: 3000，因为摄像头约 3 秒一帧，
- * 按 5 秒间隔两帧要 10~14 秒，按钮的 10 秒倒计时会显得卡住。
- */
-function captureTwo(o = {}) {
-  return captureSeries(Object.assign({ count: 2, gapMs: 5000 }, o));
-}
-
 // HTTP 取帧（快造 U1 / 自填地址）放在 camera-http.js，这里统一转出，
 // 调用方只需要 require('../src/core/camera') 一个入口。
 const httpCam = require('./camera-http');
 
 module.exports = {
-  buildAuthPacket, isJpeg, captureSeries, captureFrame, captureTwo, liveFrame, stopLive, DEFAULT_PORT,
+  buildAuthPacket, isJpeg, captureSeries, captureFrame, liveFrame, stopLive, DEFAULT_PORT,
   httpFrame: httpCam.httpFrame,
   snapmakerFrame: httpCam.snapmakerFrame,
-  snapmakerTwo: httpCam.snapmakerTwo,
   snapmakerLiveFrame: httpCam.snapmakerLiveFrame,
-  snapmakerLiveTwo: httpCam.snapmakerLiveTwo,
   firstJpeg: httpCam.firstJpeg,
 };

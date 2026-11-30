@@ -103,6 +103,31 @@ function startServer() {
     const bad = await snapmakerFrame({ host: '', cameraUrl: base + '/snap.jpg' });
     ok('缺地址时给出中文错误', !bad.ok && /缺少打印机地址/.test(bad.error || ''), bad.error);
 
+    console.log('\n[3b] U1 webcam 快照优先');
+    const webcamMk = http.createServer((req, res) => {
+      const url = req.url.split('?')[0];
+      if (url === '/server/webcams/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ result: { webcams: [{
+          enabled: true, name: 'case', snapshot_url: base + '/snap.jpg', target_fps: 15,
+        }] } }));
+      } else {
+        res.writeHead(404); res.end('nope');
+      }
+    });
+    await new Promise((r) => webcamMk.listen(0, '127.0.0.1', r));
+    try {
+      const wopts = { host: '127.0.0.1', port: webcamMk.address().port };
+      const wf = await snapmakerFrame(wopts);
+      ok('单帧优先走 Moonraker webcam 快照',
+        wf.ok && wf.source === 'u1-webcam' && wf.static === false, JSON.stringify(wf).slice(0, 140));
+      const wl = await snapmakerLiveFrame(wopts);
+      ok('实时预览也优先走 webcam 快照',
+        wl.ok && wl.source === 'u1-webcam' && wl.staleSec === 0, JSON.stringify(wl).slice(0, 140));
+    } finally {
+      await new Promise((r) => webcamMk.close(r));
+    }
+
     console.log('\n[4] U1 静态快照的新鲜度判定');
     // 模拟一台 monitor.jpg 停更 2 小时的 U1：旧图不能被当成「刚刚拍的实时画面」
     const state = {

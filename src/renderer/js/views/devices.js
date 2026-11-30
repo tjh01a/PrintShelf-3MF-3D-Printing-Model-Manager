@@ -11,7 +11,7 @@ import { t as tr } from '../i18n.js';
  */
 import { api, emitToast } from '../api.js';
 import { escapeHtml, icon } from '../utils.js';
-import { confirmDialog, customDialog, promptDialog } from '../components/modal.js';
+import { confirmDialog, promptDialog } from '../components/modal.js';
 import { openBambuAccount } from '../components/bambuaccount.js';
 import { openMonitorChart } from '../components/monitorchart.js';
 
@@ -134,13 +134,12 @@ function progressHtml(p) {
   '</div>';
 }
 
-// ---- 机内摄像头与「打印机检测」（拓竹 A1/P1 系列）----
+// ---- 机内摄像头（拓竹 A1/P1 系列 / 快造 U1）----
 const camFrames = new Map();   // id -> data:image/jpeg;base64
 const camTimers = new Map();   // id -> timeout
 const camMeta = new Map();     // id -> { staleSec, source, static }
 const camErrors = new Map();   // id -> string（取帧失败原因，直接显示在卡片上）
 const camLoading = new Map();  // id -> true（正在连摄像头，画面区显示等待动画）
-const detectState = new Map(); // id -> { running, left, shots, staleSec }
 
 // promptForm 自建的 .ow-backdrop 不在 modal.js 的栈里，单独记一层：
 // app.js 的 Esc 逐层关闭要先取消它，否则会关掉底下的设备面板却留下表单。
@@ -199,14 +198,6 @@ function camBlock(p) {
   '</div>';
 }
 
-function detectLabel(id) {
-  const d = detectState.get(id);
-  // 倒计时走完但两张图还没到，就老实显示「处理中…」，别停在「检测中 0s」
-  if (d && d.running) return d.left > 0 ? (tr('检测中 ') + d.left + 's') : tr('处理中…');
-  if (d && d.shots && d.shots.length) return tr('查看图片');
-  return tr('打印机检测');
-}
-
 function cardHtml(p) {
   // 快照里的 kind 在缓存条目上不一定有，再用型号兜一层
   const isBambu = p.kind === 'bambu' || /bambu/i.test(String(p.model || ''));
@@ -244,11 +235,6 @@ function cardHtml(p) {
       '<button class="btn btn-ghost btn-sm" data-act="dev-cam" ' +
         'title="' + (camTimers.has(p.id) ? tr('关闭本机摄像头画面（不会影响打印机）') : tr('在本机查看打印机摄像头画面（不影响打印任务）')) + '">' +
         (camTimers.has(p.id) ? tr('关闭预览') : tr('查看摄像头')) + '</button>' +
-      '<button class="btn btn-ghost btn-sm' +
-        ((detectState.get(p.id) || {}).running ? ' is-loading' : '') + '" data-act="dev-detect"' +
-        ((detectState.get(p.id) || {}).running ? ' disabled' : '') +
-        tr(' title="抓两张间隔约 3 秒的摄像头画面对比，看拉丝/空打/翘边；不控制打印机">') +
-        detectLabel(p.id) + '</button>' +
       tr('<button class="btn btn-ghost btn-sm" data-act="dev-chart" title="查看这台打印机的温度曲线">温度曲线</button>') +
       tr('<button class="btn btn-ghost btn-sm" data-act="dev-test" title="测试与这台打印机的连接，不改动打印任务">测试连接</button>') +
       tr('<button class="btn btn-ghost btn-sm" data-act="dev-edit" title="修改这台打印机的名称、地址与摄像头设置">编辑设备</button>') +
@@ -723,7 +709,7 @@ export function mountDevices() {
   mounted = true;
   const panel = document.getElementById('devices-panel');
   if (panel) panel.addEventListener('click', onClick);
-  // 摄像头/检测走独立监听，不动既有的 onClick 分支
+  // 摄像头走独立监听，不动既有的 onClick 分支
   if (panel) panel.addEventListener('click', onCamClick);
   const close = document.getElementById('devices-close');
   if (close) close.addEventListener('click', () => closeDevices());
@@ -773,27 +759,20 @@ function updateBadge() {
   dot.hidden = !printing;
 }
 
-// ---------- 机内摄像头 / 打印机检测 ----------
+// ---------- 机内摄像头 ----------
 
 function onCamClick(e) {
   const node = e.target.closest ? e.target.closest('[data-act]') : null;
   if (!node) return;
   const act = node.dataset.act;
-  if (act !== 'dev-cam' && act !== 'dev-detect' && act !== 'dev-chart') return;
+  if (act !== 'dev-cam' && act !== 'dev-chart') return;
   const card = node.closest('.dev-card');
   const id = card ? card.dataset.id : '';
   if (!id) return;
   e.stopPropagation();
   if (act === 'dev-cam') { toggleCam(id); return; }
-  if (act === 'dev-chart') {
-    const p = st.snap.find((x) => x.id === id);
-    openMonitorChart(id, p ? p.name : tr('打印机'));
-    return;
-  }
-  const d = detectState.get(id);
-  if (d && d.running) return;
-  if (d && d.shots && d.shots.length) { showDetect(id); return; }
-  startDetect(id);
+  const p = st.snap.find((x) => x.id === id);
+  openMonitorChart(id, p ? p.name : tr('打印机'));
 }
 
 /** 取帧诊断：只留最近 40 条，命名与其它 __printshelf* 诊断字段一致，不留无限增长的调试日志 */
@@ -890,73 +869,6 @@ function stopAllCams() {
   camMeta.clear();
   camErrors.clear();
   camLoading.clear();
-}
-
-function repaintDetect(id) {
-  const card = document.querySelector('.dev-card[data-id="' + id + '"]');
-  if (!card) return;
-  const btn = card.querySelector('[data-act="dev-detect"]');
-  if (!btn) return;
-  const d = detectState.get(id);
-  btn.disabled = !!(d && d.running);
-  btn.classList.toggle('is-loading', !!(d && d.running));
-  btn.textContent = detectLabel(id);
-}
-
-async function startDetect(id) {
-  // 别叫 st：模块顶部的 st 是设备面板的数据容器，遮蔽它以后改代码极易踩坑
-  const job = { running: true, left: 10, shots: [] };
-  detectState.set(id, job);
-  repaintDetect(id);
-  const tick = setInterval(() => {
-    job.left = Math.max(0, job.left - 1);
-    repaintDetect(id);
-  }, 1000);
-  try {
-    const r = await api.cameraDetect(id);
-    if (r && r.shots && r.shots.length) {
-      job.shots = r.shots;
-      job.staleSec = r.staleSec || 0;
-    } else emitToast('warn', tr('没有取到画面，检查打印机是否开机、访问码是否正确'));
-  } catch (e) {
-    emitToast('error', (e && e.message) || tr('检测失败'));
-  }
-  clearInterval(tick);
-  job.running = false;
-  repaintDetect(id);
-  // 检测完直接弹结果：按钮点下去就该看到画面，不该再要求点第二次
-  if (job.shots.length) {
-    emitToast('success', tr('检测完成'));
-    showDetect(id);
-  }
-}
-
-function showDetect(id) {
-  const d = detectState.get(id);
-  if (!d || !d.shots.length) return;
-  const imgs = d.shots
-    .map((b) => '<img src="data:image/jpeg;base64,' + b + tr('" alt="检测画面">'))
-    .join('');
-  const stale = Number(d.staleSec) > 120;
-  customDialog({
-    title: tr('打印机检测 · 两张间隔约 3 秒'),
-    body: '<div class="detect-grid">' + imgs + '</div>' +
-      (stale
-        ? tr('<p class="modal-detail dev-stale-warn">这两张来自打印机上的静态快照，画面停在 ') +
-          esc(agoText(d.staleSec)) + tr('，说明摄像头当前没有在出流（可能没插好或没启动）。</p>')
-        : '') +
-      tr('<p class="modal-detail">重点看：有没有拉丝成团（炒面）、喷头空走没出料（空打）、模型是否翘边脱落。</p>'),
-    foot: tr('<button type="button" class="btn btn-ghost" data-det-close>关闭</button>'),
-    width: '760px',
-    onMount(modal, close) {
-      const btn = modal.querySelector('[data-det-close]');
-      if (btn) btn.addEventListener('click', () => close(null));
-    },
-  })
-    // 关闭检测弹窗 = 结束这次检查：顺带把卡片上的实时画面也收起来。
-    // 用户的原话是「点击关闭后，那张图就应该消失」，三条关闭路径（按钮 / Esc / 遮罩）都要生效。
-    .then(() => stopCam(id))
-    .catch(() => {});
 }
 
 export function refreshDeviceBadge() {
