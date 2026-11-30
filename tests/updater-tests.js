@@ -37,6 +37,7 @@ function binResponse(buf, status = 200) {
 const PAYLOAD = Buffer.from('fake-setup-exe-content-'.repeat(200), 'utf8');
 const DIGEST = sha256(PAYLOAD);
 const ASSET_URL = 'https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/download/v1.2.4/3MF-Model-Manager-1.2.4-setup.exe';
+const API_ASSET_URL = 'https://api.github.com/repos/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/assets/123456';
 
 function makeRelease(overrides = {}) {
   return Object.assign({
@@ -49,6 +50,7 @@ function makeRelease(overrides = {}) {
       name: '3MF-Model-Manager-1.2.4-setup.exe',
       size: PAYLOAD.length,
       browser_download_url: ASSET_URL,
+      url: API_ASSET_URL,
       digest: 'sha256:' + DIGEST,
     }],
   }, overrides);
@@ -113,6 +115,22 @@ async function main() {
     const again = await up.download();
     ok('重复下载复用缓存', again.cached === true && fs.existsSync(again.path));
 
+    const fallbackDir = path.join(tmp, 'fallback');
+    const fallback = new Updater({
+      currentVersion: '1.2.3', cacheDir: fallbackDir, installDir: fallbackDir,
+      isInstalled: () => true,
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.endsWith('/releases/latest')) return jsonResponse(makeRelease());
+        if (u === ASSET_URL) throw new Error('github.com unreachable');
+        if (u === API_ASSET_URL) return binResponse(PAYLOAD);
+        throw new Error('unexpected fetch: ' + u);
+      },
+    });
+    await fallback.check();
+    const fb = await fallback.download();
+    ok('github.com 不通时走 API 资产地址', fs.readFileSync(fb.path).equals(PAYLOAD));
+
     const badDir = path.join(tmp, 'bad');
     const bad = new Updater({
       currentVersion: '1.2.3', cacheDir: badDir, installDir: badDir,
@@ -135,7 +153,15 @@ async function main() {
     try {
       assertSafeAsset({ name: '3MF-Model-Manager-1.2.4-setup.exe', url: 'https://evil.example/3MF-Model-Manager-1.2.4-setup.exe' });
     } catch (e) { unsafeErr = e; }
-    ok('拒绝非 GitHub 地址', !!unsafeErr && /不是来自 GitHub/.test(unsafeErr.message));
+    ok('拒绝非 GitHub 地址', !!unsafeErr && /不属于当前仓库/.test(unsafeErr.message));
+    let apiSafe = null;
+    try {
+      apiSafe = assertSafeAsset(
+        { name: '3MF-Model-Manager-1.2.4-setup.exe' },
+        'https://api.github.com/repos/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/assets/123456'
+      );
+    } catch (e) { apiSafe = e; }
+    ok('允许本仓库的 API 资产地址', apiSafe && apiSafe.hostname === 'api.github.com');
 
     console.log('\n[5] 安装前置条件');
     const portable = new Updater({

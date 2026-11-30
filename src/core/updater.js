@@ -23,7 +23,10 @@ const API_BASE = 'https://api.github.com';
 const APP_NAME = '3MF模型管理器';
 const CACHE_DIR = path.join(os.tmpdir(), 'PrintShelf-update');
 const ASSET_RE = /^3MF-Model-Manager-(\d+\.\d+\.\d+)-setup\.exe$/i;
-const REQUEST_TIMEOUT = 25000;
+const REQUEST_TIMEOUT = 20000;
+const REQUEST_RETRIES = 2;
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 function cleanVersion(v) {
   return String(v == null ? '' : v).trim().replace(/^v/i, '');
@@ -68,18 +71,19 @@ function hasUninstaller(dir) {
   try { return fs.existsSync(path.join(dir, 'uninstall.exe')); } catch (_) { return false; }
 }
 
-function assertSafeAsset(asset) {
-  if (!asset || !asset.name || !asset.url) throw new Error('更新包信息不完整');
+function assertSafeAsset(asset, rawUrl) {
+  if (!asset || !asset.name) throw new Error('更新包信息不完整');
   if (!ASSET_RE.test(asset.name)) throw new Error('更新包文件名不符合约定，已拒绝下载');
+  const target = rawUrl || asset.url || asset.browser_download_url || '';
   let u;
-  try { u = new URL(asset.url); } catch (_) { throw new Error('更新包地址无效'); }
-  if (u.protocol !== 'https:' || u.hostname !== 'github.com') {
-    throw new Error('更新包不是来自 GitHub，已拒绝下载');
-  }
-  if (!u.pathname.startsWith('/' + REPO + '/releases/download/')) {
-    throw new Error('更新包不属于当前仓库，已拒绝下载');
-  }
-  return u;
+  try { u = new URL(target); } catch (_) { throw new Error('更新包地址无效'); }
+  if (u.protocol !== 'https:') throw new Error('更新包不是 HTTPS 地址，已拒绝下载');
+  // 标准下载地址：github.com/<repo>/releases/download/...
+  if (u.hostname === 'github.com' && u.pathname.startsWith('/' + REPO + '/releases/download/')) return u;
+  // 备用下载地址：api.github.com/repos/<repo>/releases/assets/<id>
+  // 中国网络下 github.com 可能连不上，API 域名通常可用；仍然只允许本仓库。
+  if (u.hostname === 'api.github.com' && u.pathname.startsWith('/repos/' + REPO + '/releases/assets/')) return u;
+  throw new Error('更新包不属于当前仓库，已拒绝下载');
 }
 
 function buildHelperScript({ pid, installer, appExe, logFile }) {
@@ -146,18 +150,34 @@ class Updater extends EventEmitter {
 
   async _fetch(url, options = {}) {
     if (typeof this.fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
-    try {
-      return await this.fetchImpl(url, Object.assign({}, options, { signal: ctrl.signal }));
-    } catch (e) {
-      if (e && (e.name === 'AbortError' || /aborted/i.test(e.message || ''))) {
-        throw new Error('连接 GitHub 超时，请检查网络后重试');
+    let lastError = null;
+    for (let attempt = 0; attempt <= REQUEST_RETRIES; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
+      try {
+        const res = await this.fetchImpl(url, Object.assign({}, options, { signal: ctrl.signal }));
+        // 5xx 是服务端临时问题，退避重试；4xx 直接交给调用方判断。
+        if (res && res.status >= 500 && attempt < REQUEST_RETRIES) {
+          lastError = new Error('HTTP ' + res.status);
+          await sleep(600 * (attempt + 1));
+          continue;
+        }
+        return res;
+      } catch (e) {
+        lastError = e;
+        if (attempt < REQUEST_RETRIES) {
+          await sleep(600 * (attempt + 1));
+          continue;
+        }
+        if (e && (e.name === 'AbortError' || /aborted/i.test(e.message || ''))) {
+          throw new Error('连接 GitHub 超时，请检查网络后重试');
+        }
+        throw new Error('连接 GitHub 失败，请检查网络后重试（' + ((e && e.message) || '网络错误') + '）');
+      } finally {
+        clearTimeout(timer);
       }
-      throw new Error('连接 GitHub 失败，请检查网络后重试（' + ((e && e.message) || '网络错误') + '）');
-    } finally {
-      clearTimeout(timer);
     }
+    throw new Error('连接 GitHub 失败，请检查网络后重试（' + ((lastError && lastError.message) || '网络错误') + '）');
   }
 
   async check() {
@@ -212,6 +232,8 @@ class Updater extends EventEmitter {
         size: Number(asset.size) || 0,
         sizeText: formatBytes(asset.size),
         url: asset.browser_download_url || '',
+        apiUrl: asset.url || '',
+        id: asset.id || 0,
         digest,
       } : null,
       checkedAt: Date.now(),
@@ -233,7 +255,9 @@ class Updater extends EventEmitter {
     const latest = this._latest;
     if (!latest || !latest.hasUpdate) throw new Error('当前已经是最新版本');
     if (!latest.asset) throw new Error(latest.reason || '没有找到可下载的安装包');
-    assertSafeAsset(latest.asset);
+    const candidates = [latest.asset.url, latest.asset.apiUrl].filter(Boolean);
+    if (!candidates.length) throw new Error('更新包地址为空');
+    for (const candidate of candidates) assertSafeAsset(latest.asset, candidate);
     await fsp.mkdir(this.cacheDir, { recursive: true });
     const target = path.join(this.cacheDir, latest.asset.name);
     const part = target + '.part';
@@ -262,11 +286,21 @@ class Updater extends EventEmitter {
       }
     } catch (_) { /* 清不掉不影响下载 */ }
 
-    const res = await this._fetch(latest.asset.url, {
-      headers: { 'User-Agent': 'PrintShelf/' + this.currentVersion, Accept: 'application/octet-stream' },
-      redirect: 'follow',
-    });
-    if (!res || !res.ok) throw new Error('下载更新包失败（HTTP ' + (res ? res.status : 0) + '）');
+    let res = null;
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        const r = await this._fetch(candidate, {
+          headers: { 'User-Agent': 'PrintShelf/' + this.currentVersion, Accept: 'application/octet-stream' },
+          redirect: 'follow',
+        });
+        if (r && r.ok) { res = r; break; }
+        lastError = new Error('HTTP ' + (r ? r.status : 0));
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (!res) throw new Error('下载更新包失败：' + ((lastError && lastError.message) || '网络错误'));
     if (!res.body) throw new Error('下载更新包失败：服务器没有返回文件内容');
 
     const total = Number(res.headers.get('content-length')) || latest.asset.size || 0;
@@ -274,9 +308,20 @@ class Updater extends EventEmitter {
     let lastEmit = 0;
     const hash = crypto.createHash('sha256');
     const out = fs.createWriteStream(part);
+    let writeError = null;
+    out.on('error', (e) => { writeError = e; });
+    let stream = null;
+    let lastChunkAt = Date.now();
+    const idleTimer = setInterval(() => {
+      if (stream && Date.now() - lastChunkAt > 60000) {
+        stream.destroy(new Error('下载超时，请检查网络后重试'));
+      }
+    }, 5000);
     try {
-      const stream = Readable.fromWeb(res.body);
+      stream = Readable.fromWeb(res.body);
       for await (const chunk of stream) {
+        lastChunkAt = Date.now();
+        if (writeError) throw writeError;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         received += buf.length;
         hash.update(buf);
@@ -291,11 +336,19 @@ class Updater extends EventEmitter {
           });
         }
       }
-      await new Promise((resolve, reject) => out.end((err) => err ? reject(err) : resolve()));
+      if (writeError) throw writeError;
+      await new Promise((resolve, reject) => {
+        out.once('finish', resolve);
+        out.once('error', reject);
+        out.end();
+      });
     } catch (e) {
+      if (stream && typeof stream.destroy === 'function') stream.destroy();
       out.destroy();
       await fsp.rm(part, { force: true }).catch(() => {});
       throw new Error('下载更新包中断：' + ((e && e.message) || '网络错误'));
+    } finally {
+      clearInterval(idleTimer);
     }
 
     const actual = hash.digest('hex');
