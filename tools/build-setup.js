@@ -104,7 +104,7 @@ function writeScript() {
     '@@VERSION@@': VERSION,
     '@@APP_EXE@@': APP_EXE,
     '@@PUBLISHER@@': pkg.author || 'PrintShelf',
-    '@@APP_URL@@': 'https://github.com/tjh01a/3MF-Model-Manager',
+    '@@APP_URL@@': 'https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',
     '@@SRC_DIR@@': SRC_DIR,
     '@@ICON@@': path.join(ROOT, 'resources', 'app.ico'),
     '@@LICENSE@@': path.join(ROOT, 'LICENSE'),

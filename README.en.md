@@ -31,8 +31,8 @@ No upload, no sign-up. The index, thumbnails, notes and settings stay on your ma
 
 Get the latest build from [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest):
 
-- **Installer**: `3MF-Model-Manager-1.2.2-setup.exe` — run it and follow the wizard.
-- **Portable**: `3MF-Model-Manager-1.2.2-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
+- **Installer**: `3MF-Model-Manager-1.2.3-setup.exe` — run it and follow the wizard.
+- **Portable**: `3MF-Model-Manager-1.2.3-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
 
 > Release asset names are ASCII for GitHub compatibility. The app name, window title and shortcut remain Chinese.
 
