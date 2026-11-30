@@ -9,7 +9,7 @@ import { openDetail } from './detail.js';
 import { openLightbox } from './lightbox.js';
 import { openMenu } from '../components/menu.js';
 import { syncBulkbar } from '../components/bulkbar.js';
-import { confirmDialog } from '../components/modal.js';
+import { confirmDialog, promptDialog } from '../components/modal.js';
 import { chooseCategory } from '../components/assign.js';
 import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
@@ -677,6 +677,23 @@ async function trashModels(ids) {
   emitRefresh('trash');
 }
 
+async function renameModel(ids) {
+  if (ids.length !== 1) { emitToast('info', tr('请选中单个模型后重命名')); return; }
+  const m = findItem(ids[0]) || {};
+  const old = m.title || m.fileName || '';
+  let name;
+  try {
+    name = await promptDialog({ title: tr('重命名模型'), label: tr('名称'), value: old, confirmText: tr('保存') });
+  } catch (_) { return; }
+  if (name == null || !name.trim()) return;
+  try {
+    await api.rename(ids[0], name.trim());
+    emitRefresh('rename');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('重命名失败'));
+  }
+}
+
 function menuItemsFor(ids) {
   const one = ids.length === 1 ? findItem(ids[0]) : null;
   const allIds = visibleItems().map((m) => m.id);
@@ -691,6 +708,7 @@ function menuItemsFor(ids) {
     { label: tr('模型体检 / 优化…'), icon: 'i-sparkle', action: () => openMeshOpt(ids[0]) },
     { divider: true },
     { label: tr('添加到分类…'), icon: 'i-folder', action: () => chooseCategory(ids) },
+    ...(one ? [{ label: tr('重命名'), icon: 'i-edit', action: () => renameModel(ids) }] : []),
     { label: one && one.favorite ? tr('取消收藏') : tr('收藏'), icon: 'i-star',
       action: () => api.bulk(ids, { favorite: one ? !one.favorite : true }).then(() => emitRefresh('fav')).catch(() => {}) },
     { label: tr('设为已完成'), icon: 'i-check',
