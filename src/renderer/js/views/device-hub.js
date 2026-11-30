@@ -236,7 +236,7 @@ function paint() {
     <div class="dh-head">
       <div>
         <h1>设备中心</h1>
-        <p>同一个网段里自动找打印机：Bonjour/mDNS、SSDP、HTTP 指纹、端口与子网兜底扫描，识别品牌后可直接连接。未经过实机验证的品牌已标 BETA。</p>
+        <p>同一个网段里自动找打印机：Bonjour/mDNS、SSDP、HTTP 指纹、端口与子网兜底扫描，识别品牌后可直接连接。<br>未经过实机验证的品牌已标 BETA。</p>
       </div>
       <div class="dh-head-actions">
         <div class="dh-kpis">
