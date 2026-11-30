@@ -705,50 +705,44 @@
 }
 .card-color-more { flex: 0 0 auto; font-size: 10px; line-height: 1; color: var(--text-mute); }
 
-/* hover / 键盘焦点时从右上角淡入的动作簇。只保留 3 个按钮，
-   删除/定位/复制路径全部进“更多”菜单；状态徽标不再让位。 */
+/* hover / 键盘焦点时从卡片底部滑出的动作条：切片、来源、定位、删除、更多。
+   色板固定在右下角且层级更高，工具条不会把它盖住。 */
 .card-quick {
   position: absolute;
   z-index: 4;
-  top: 8px;
-  right: 40px;                 /* 右侧留给收藏星标 */
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0;
-  background: none;
+  justify-content: center;
+  gap: 3px;
+  padding: 14px 6px 6px;
+  background: linear-gradient(to top, rgba(15, 23, 42, .74), rgba(15, 23, 42, 0));
   opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity var(--t) var(--ease), transform var(--t) var(--ease), visibility var(--t) var(--ease);
+  transform: translateY(100%);
+  transition: transform var(--t) var(--ease), opacity var(--t) var(--ease);
 }
-.card:hover .card-quick,
-.card:focus-within .card-quick,
-.card.selected .card-quick {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-}
+.card:hover .card-quick, .card:focus-within .card-quick { opacity: 1; transform: translateY(0); }
+/* 5 个按钮也要塞进最小 140px 的卡片：弹性收缩 + 上限 28px */
 .card-quick button {
   display: grid;
-  flex: 0 0 28px;
+  flex: 1 1 22px;
   place-items: center;
-  width: 28px;
+  min-width: 0;
+  max-width: 28px;
   height: 28px;
-  color: var(--text-dim);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow-sm);
+  color: #fff;
+  background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 7px;
   cursor: pointer;
-  transition: background var(--t) var(--ease), border-color var(--t) var(--ease),
-              color var(--t) var(--ease);
+  transition: background var(--t) var(--ease), border-color var(--t) var(--ease);
 }
-.card-quick button:hover { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-.card-quick button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-quick button:hover { background: rgba(255, 255, 255, .3); }
 .card-quick button svg { width: 15px; height: 15px; }
+/* 删除：唯一的危险动作用红色区分，避免和「更多」混淆 */
+.card-quick button.q-del:hover { background: rgba(239, 68, 68, .88); border-color: rgba(239, 68, 68, .95); }
 /* 来源网页：有链接的地球按钮用语义绿底，白图标保证深浅主题都看得清；无链接保持原灰色 */
 .card-quick [data-act="source"].has-source {
   color: #fff;

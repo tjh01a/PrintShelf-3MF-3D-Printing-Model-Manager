@@ -34,7 +34,7 @@ out.cardCount = cards.length;
 // 2. 布局与顶部动作
 const content = q('#content');
 const top = content ? content.getBoundingClientRect().top : 9999;
-const visibleActions = ['#btn-quick-add', '#btn-scan', '#btn-devices', '#btn-app-more']
+const visibleActions = ['#btn-quick-add', '#btn-scan', '#btn-devices', '#btn-filaments', '#btn-roulette', '#btn-language', '#btn-theme', '#btn-settings']
   .filter((s) => { const el = q(s); return el && !el.hidden && getComputedStyle(el).display !== 'none'; }).length;
 out.layout = {
   contentTop: Math.round(top),
@@ -43,29 +43,15 @@ out.layout = {
   detailWidth: Math.round((q('#detail') || {}).getBoundingClientRect ? q('#detail').getBoundingClientRect().width : 0),
   statsActionsHidden: !!q('#stats-actions') && getComputedStyle(q('#stats-actions')).display === 'none',
 };
-out.checks.layout = out.layout.noHorizontalOverflow && out.layout.contentTop <= 270 && out.layout.visibleAppActions <= 4;
+out.checks.layout = out.layout.noHorizontalOverflow && out.layout.contentTop <= 270 && out.layout.visibleAppActions >= 7;
 
-// 3. 顶部“更多”菜单
-const moreBtn = q('#btn-app-more');
-const morePanel = q('#app-more-panel');
-if (moreBtn && morePanel) {
-  click(moreBtn);
-  await sleep(50);
-  const opened = !morePanel.hidden && moreBtn.getAttribute('aria-expanded') === 'true';
-  const items = morePanel.querySelectorAll('.app-more-item').length;
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await sleep(30);
-  out.more = {
-    opened,
-    items,
-    closedByEsc: morePanel.hidden,
-    expandedReset: moreBtn.getAttribute('aria-expanded') === 'false',
-  };
-  out.checks.more = opened && items === 5 && out.more.closedByEsc && out.more.expandedReset;
-} else {
-  out.more = { error: '没有更多按钮/面板' };
-  out.checks.more = false;
-}
+// 3. 顶部常驻动作直接可见，不再折进“更多”面板
+const topActions = ['btn-filaments', 'btn-roulette', 'btn-language', 'btn-theme', 'btn-settings'];
+out.more = {
+  appMoreExists: !!q('#btn-app-more'),
+  visibleTopActions: topActions.filter((id) => { const el = q('#' + id); return el && getComputedStyle(el).display !== 'none'; }).length,
+};
+out.checks.more = !out.more.appMoreExists && out.more.visibleTopActions === 5;
 
 // 4. 卡片初始可见性 + 键盘焦点
 if (cards.length) {
@@ -75,21 +61,20 @@ if (cards.length) {
   const quick = card.querySelectorAll('.card-quick button');
   const beforeFocus = getComputedStyle(card.querySelector('.card-quick'));
   card.focus();
-  await sleep(80);
+  await sleep(320);
   const afterFocus = getComputedStyle(card.querySelector('.card-quick'));
   out.card = {
     badgeOpacity: badge ? Number(getComputedStyle(badge).opacity) : 0,
     checkOpacity: check ? Number(getComputedStyle(check).opacity) : 0,
     quickButtonCount: quick.length,
     quickHasDanger: Array.from(quick).some((b) => b.dataset.act === 'trash'),
-    quickVisibilityBeforeFocus: beforeFocus.visibility,
-    quickVisibilityAfterFocus: afterFocus.visibility,
+    quickOpacityBeforeFocus: Number(beforeFocus.opacity),
     quickOpacityAfterFocus: Number(afterFocus.opacity),
     titleClamp: getComputedStyle(card.querySelector('.card-title')).webkitLineClamp,
   };
   out.checks.card = out.card.badgeOpacity >= 1 && out.card.checkOpacity >= 0.4
-    && out.card.quickButtonCount === 3 && !out.card.quickHasDanger
-    && out.card.quickVisibilityAfterFocus === 'visible';
+    && out.card.quickButtonCount === 5 && out.card.quickHasDanger
+    && out.card.quickOpacityAfterFocus >= 0.9;
 } else {
   out.card = { skipped: 'empty library' };
   out.checks.card = true;

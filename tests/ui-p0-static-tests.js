@@ -43,26 +43,15 @@ function notIncludes(haystack, needle, label) {
   if (haystack.includes(needle)) throw new Error('不应存在 ' + (label || needle));
 }
 
-console.log('\n[1] 顶部工具栏收敛');
-test('存在“更多”入口和面板', () => {
-  includes(files.index, 'id="btn-app-more"');
-  includes(files.index, 'id="app-more-panel"');
-  includes(files.index, 'aria-controls="app-more-panel"');
-});
-test('次要动作进入面板，id 没丢', () => {
-  const panel = files.index.slice(files.index.indexOf('id="app-more-panel"'));
+console.log('\n[1] 顶部工具栏常驻');
+test('耗材 / 轮盘 / 语言 / 主题 / 设置直接显示', () => {
   for (const id of ['btn-filaments', 'btn-roulette', 'btn-language', 'btn-theme', 'btn-settings']) {
-    includes(panel, 'id="' + id + '"', id);
+    includes(files.index, 'id="' + id + '"', id);
   }
 });
-test('面板有定位与键盘焦点样式', () => {
-  includes(files.layout, '.app-more-panel');
-  includes(files.layout, '.app-more-item:focus-visible');
-});
-test('代码绑定了展开 / 关闭 / Esc', () => {
-  includes(files.app, "bind('#btn-app-more', 'click'");
-  includes(files.app, 'setMoreOpen(false)');
-  includes(files.app, 'if (closeAppMore())');
+test('不再把次要动作折进“更多”面板', () => {
+  notIncludes(files.index, 'id="btn-app-more"', '顶部更多入口');
+  notIncludes(files.index, 'id="app-more-panel"', '顶部更多面板');
 });
 
 console.log('\n[2] 主区密度与详情宽度');
@@ -94,13 +83,11 @@ test('状态徽标 hover 不再隐藏', () => {
 test('复选常驻 45% 可见度', () => {
   includes(files.components, 'opacity: .45;');
 });
-test('卡片动作只保留打开 / 来源 / 更多', () => {
+test('卡片动作保留打开 / 来源 / 定位 / 删除 / 更多', () => {
   const cardHtml = files.grid.slice(files.grid.indexOf('function cardHtml(m)'), files.grid.indexOf('/** 卡片 DOM 指纹'));
-  includes(cardHtml, 'data-act="open"');
-  includes(cardHtml, 'data-act="source"');
-  includes(cardHtml, 'data-act="more"');
-  notIncludes(cardHtml, 'data-act="trash"', '卡片快捷删除');
-  notIncludes(cardHtml, 'data-act="reveal"', '卡片快捷定位');
+  for (const act of ['open', 'source', 'reveal', 'trash', 'more']) {
+    includes(cardHtml, 'data-act="' + act + '"', act);
+  }
 });
 test('卡片有 2 行标题与拖拽态', () => {
   includes(files.components, '-webkit-line-clamp: 2;');

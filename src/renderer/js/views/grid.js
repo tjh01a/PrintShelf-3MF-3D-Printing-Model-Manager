@@ -336,14 +336,16 @@ function cardHtml(m) {
         (m.favorite ? 'true' : 'false') + '">' + icon('i-star') + '</button>' +
       '<div class="card-badges">' + badges.join('') + '</div>' +
       colorsHtml(meta) +
-      // 可见动作只留三个：切片打开、来源网页、更多。删除/定位/复制路径全部进“更多”菜单，
-      // 避免 hover 时底部工具条盖住状态徽标，也减少误点删除。
+      // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。
+      // 色板在右下角、层级更高，不会被工具条挡住。
       '<div class="card-quick">' +
         '<span class="q-open-wrap">' +
           tr('<button data-act="open" class="q-open" title="用切片软件打开（悬停可选拓竹 / Orca）">') + icon('i-printer') + '</button>' +
         '</span>' +
         '<button data-act="source"' + sourceClass + sourceUrlAttr +
           ' title="' + (srcUrl ? tr('在浏览器打开来源网页') : tr('没有来源链接')) + '">' + icon('i-globe') + '</button>' +
+        tr('<button data-act="reveal" title="在资源管理器中显示">') + icon('i-folder-open') + '</button>' +
+        tr('<button data-act="trash" class="q-del" title="删除（移入系统回收站）">') + icon('i-trash') + '</button>' +
         tr('<button data-act="more" title="更多操作">') + icon('i-more') + '</button>' +
       '</div>' +
     '</div>' +
