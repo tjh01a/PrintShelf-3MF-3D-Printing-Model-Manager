@@ -46,6 +46,15 @@ let fileAssocLoading = false;
 // 打印监控历史统计（进入「打印监控」页时异步拉一次）
 let monitorStatus = null;
 
+// 软件内更新（只在「关于」页手动触发；检查结果不持久化）
+let updateInfo = null;
+let updateChecking = false;
+let updateError = '';
+let updateDownloading = false;
+let updateProgress = null;
+let updateDownloaded = null;
+let updateDownloadError = '';
+
 // ---------- 通用 HTML 构造 ----------
 function sec(title, inner) {
   return '<section class="settings-section"><h3 class="settings-section-title">' + esc(title) + '</h3>' + inner + '</section>';
@@ -559,6 +568,84 @@ function renderData() {
     );
 }
 
+function renderUpdateSection() {
+  const cur = (state.info && state.info.version) || (updateInfo && updateInfo.currentVersion) || '—';
+  const info = updateInfo;
+  const btn = (act, ico, label, cls, disabled) =>
+    '<button type="button" class="' + (cls || 'btn btn-ghost btn-sm') + '" data-act="' + act + '"' +
+    (disabled ? ' disabled' : '') + '>' + (ico ? icon(ico) : '') + '<span>' + esc(label) + '</span></button>';
+
+  let body = '<div class="update-card">' +
+    '<div class="update-head">' +
+      '<div class="update-current">' + icon('i-refresh') +
+        '<div><strong>' + tr('当前版本') + ' v' + esc(cur) + '</strong>' +
+          '<span class="muted">' + tr('安装版可直接在软件内覆盖更新；模型库 data 和你的原始 3MF 不会被删除。') + '</span></div>' +
+      '</div>' +
+      '<div class="update-actions">' + btn('update-check', 'i-refresh', updateChecking ? tr('检查中…') : tr('检查更新'), 'btn btn-ghost btn-sm', updateChecking) + '</div>' +
+    '</div>';
+
+  if (updateChecking) {
+    body += '<div class="update-line"><span class="update-spinner"></span>' + tr('正在连接 GitHub 查看最新版本…') + '</div>';
+  } else if (updateError) {
+    body += '<div class="update-error">' + icon('i-alert') + '<span>' + esc(updateError) + '</span></div>' +
+      '<div class="btn-row">' + btn('update-check', 'i-refresh', tr('重试')) + '</div>';
+  } else if (!info) {
+    body += '<div class="update-line muted">' + tr('点击「检查更新」查看 GitHub 上有没有新版本。检查时会访问 GitHub，模型库和打印数据不会上传。') + '</div>';
+  } else if (!info.hasUpdate) {
+    const latestNote = info.latestVersion
+      ? (info.latestVersion !== cur ? ' · ' + tr('GitHub 最新 v') + esc(info.latestVersion) : '（v' + esc(info.latestVersion) + '）')
+      : '';
+    body += '<div class="update-ok">' + icon('i-check-circle') +
+      '<span>' + tr('已是最新版本') + latestNote + '</span></div>';
+  } else {    const a = info.asset;
+    body += '<div class="update-result">' +
+      '<div class="update-version">' + icon('i-star') + '<strong>' + tr('发现新版本') + ' v' + esc(info.latestVersion) + '</strong></div>' +
+      '<div class="update-meta">' + tr('当前 v') + esc(info.currentVersion) +
+        (a ? ' · ' + tr('安装包 ') + esc(a.sizeText || '') : '') +
+        (info.publishedAt ? ' · ' + esc(fmtDate(info.publishedAt)) : '') + '</div>';
+
+    if (info.reason) body += '<div class="update-warn">' + icon('i-alert') + '<span>' + esc(tr(info.reason)) + '</span></div>';
+    if (info.installable === false) {
+      body += '<div class="update-warn">' + icon('i-alert') +
+        '<span>' + tr('当前是开发版或绿色版，自动覆盖安装只支持安装版。可以到 GitHub Releases 下载安装包手动安装，模型库 data 不会被删除。') + '</span></div>';
+    }
+
+    if (info.notes) {
+      body += '<details class="update-notes-wrap"><summary>' + tr('更新说明') + '</summary>' +
+        '<div class="update-notes">' + esc(info.notes) + '</div></details>';
+    }
+
+    if (updateDownloadError) {
+      body += '<div class="update-error">' + icon('i-alert') + '<span>' + esc(updateDownloadError) + '</span></div>';
+    }
+
+    body += '<div class="btn-row">';
+    if (a && info.installable !== false) {
+      if (updateDownloaded) body += btn('update-install', 'i-download', tr('重启并安装'), 'btn btn-primary btn-sm');
+      else body += btn('update-download', 'i-download', updateDownloading ? tr('下载中…') : tr('下载更新'), 'btn btn-primary btn-sm', updateDownloading);
+    }
+    body += btn('update-release', 'i-external', tr('打开 Release 页面'));
+    body += '</div>';
+
+    const showProgress = updateDownloading || updateDownloaded || (updateProgress && updateProgress.phase === 'done');
+    body += '<div class="update-progress" data-role="update-progress"' + (showProgress ? '' : ' hidden') + '>' +
+      '<div class="update-progress-track"><span data-role="update-progress-fill" style="width:' +
+        esc(updateProgress && updateProgress.percent ? updateProgress.percent : (updateDownloaded ? 100 : 0)) + '%"></span></div>' +
+      '<div class="update-progress-text" data-role="update-progress-text">' +
+        esc(updateDownloaded ? tr('更新包已下载并通过校验，可以重启安装。') : tr('准备下载…')) + '</div>' +
+    '</div>';
+
+    if (updateDownloaded) {
+      body += '<div class="update-ok small">' + icon('i-check-circle') +
+        '<span>' + tr('更新包已下载并通过 SHA-256 校验。点「重启并安装」后会自动覆盖安装并重新打开。') + '</span></div>';
+    }
+    body += '</div>';
+  }
+
+  body += '</div>';
+  return sec(tr('软件更新'), body);
+}
+
 function renderAbout() {
   const i = state.info || {};
   const kv = (k, v) => '<div class="meta-cell"><span class="meta-k">' + esc(k) +
@@ -568,7 +655,8 @@ function renderAbout() {
     ['Ctrl+O', tr('送切片软件')], ['Space', tr('大图预览')], ['Delete', tr('移出索引')], ['1~5', tr('评分')],
     ['Esc', tr('逐层关闭')], ['F5', tr('扫描')],
   ];
-  return sec(tr('关于 PrintShelf'),
+  return renderUpdateSection() +
+    sec(tr('关于 PrintShelf'),
       '<div class="about-logo">' + icon('i-layers') + '<strong>PrintShelf</strong>' +
         tr('<span>本地 3MF 模型库</span></div>') +
       '<div class="meta-grid">' +
@@ -576,7 +664,7 @@ function renderAbout() {
         kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir) +
       '</div>' +
       tr('<p class="hint">扫描、分类、预览、去重、一键送切片软件，全部功能离线可用。</p>') +
-      '<div class="privacy-note">' + icon('i-check-circle') + tr('所有数据仅保存在本机，不联网、不上传。</div>')
+      '<div class="privacy-note">' + icon('i-check-circle') + tr('模型库、缩略图和打印数据只保存在本机，不会上传；只有你打开「关于」页或点「检查更新」时才会访问 GitHub。</div>')
     ) +
     sec(tr('键盘快捷键'),
       '<div class="shortcut-list">' + keys.map((pair) =>
@@ -1030,6 +1118,96 @@ async function loadInfo() {
   } catch (_) { /* 保留已有 info */ }
 }
 
+// ---------- 软件更新 ----------
+function errText(e) {
+  const raw = (e && e.message) || String(e || '');
+  const m = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?([\s\S]*)$/.exec(raw);
+  return (m ? m[1] : raw).trim() || tr('操作失败');
+}
+
+function applyUpdateProgress(p) {
+  updateProgress = p || null;
+  const box = document.querySelector('[data-role="update-progress"]');
+  if (!box || !updateProgress) return;
+  box.hidden = false;
+  const fill = box.querySelector('[data-role="update-progress-fill"]');
+  const text = box.querySelector('[data-role="update-progress-text"]');
+  if (fill) fill.style.width = Math.max(0, Math.min(100, Number(updateProgress.percent) || 0)) + '%';
+  if (text) {
+    if (updateProgress.phase === 'done') {
+      text.textContent = tr('更新包已下载并通过校验，可以重启安装。');
+    } else {
+      const got = fmtBytes(updateProgress.received || 0);
+      const total = updateProgress.total ? ' / ' + fmtBytes(updateProgress.total) : '';
+      text.textContent = tr('正在下载更新包：') + (Number(updateProgress.percent) || 0) + '% · ' + got + total;
+    }
+  }
+}
+
+async function checkUpdate() {
+  if (updateChecking) return;
+  updateChecking = true;
+  updateError = '';
+  updateDownloadError = '';
+  updateDownloaded = null;
+  updateProgress = null;
+  updateInfo = null;
+  if (currentTab === 'about') renderContent();
+  try {
+    updateInfo = await api.updateCheck();
+    updateError = '';
+  } catch (e) {
+    updateError = errText(e);
+  } finally {
+    updateChecking = false;
+    if (currentTab === 'about') renderContent();
+  }
+}
+
+async function downloadUpdate() {
+  if (updateDownloading || updateDownloaded) return;
+  if (!updateInfo || !updateInfo.hasUpdate || !updateInfo.asset) return;
+  updateDownloading = true;
+  updateDownloadError = '';
+  updateProgress = { phase: 'download', received: 0, total: updateInfo.asset.size || 0, percent: 0 };
+  if (currentTab === 'about') renderContent();
+  try {
+    updateDownloaded = await api.updateDownload();
+    updateProgress = { phase: 'done', received: updateDownloaded.size || 0, total: updateDownloaded.size || 0, percent: 100 };
+  } catch (e) {
+    updateDownloadError = errText(e);
+  } finally {
+    updateDownloading = false;
+    if (currentTab === 'about') renderContent();
+  }
+}
+
+async function installUpdate() {
+  if (!updateDownloaded) return;
+  const ok = await confirmDialog({
+    title: tr('安装更新'),
+    message: tr('软件会先关闭，然后静默覆盖安装，安装完成后自动重新打开。\n') +
+      tr('安装时 Windows 可能弹一次管理员确认（UAC），点「是」即可。\n\n') +
+      tr('只覆盖程序文件：模型库 data、缩略图和你的原始 3MF 都不会被删除。'),
+    confirmText: tr('重启并安装'),
+  });
+  if (!ok) return;
+  try {
+    const r = await api.updateInstall();
+    emitToast('info', (r && r.message) || tr('正在关闭软件并安装更新…'));
+  } catch (e) {
+    updateDownloadError = errText(e);
+    if (currentTab === 'about') renderContent();
+  }
+}
+
+async function openUpdateRelease() {
+  const url = updateInfo && updateInfo.releaseUrl;
+  if (!url) return;
+  try { await api.openExternal(url); } catch (_) { /* api 已统一提示 */ }
+}
+
+
 async function backup() {
   try { const name = await api.backup(); emitToast('success', tr('备份完成：') + (name || '')); loadDataExtras(); }
   catch (e) { toastErr(e); }
@@ -1175,6 +1353,10 @@ async function dispatch(act, node) {
     case 'monitor-chart': return openMonitorChart('', '');
     case 'monitor-clear': return clearMonitorHistory();
     case 'notify-test': return api.notifyTest().then(() => emitToast('info', tr('已发送测试通知'))).catch(toastErr);
+    case 'update-check': return checkUpdate();
+    case 'update-download': return downloadUpdate();
+    case 'update-install': return installUpdate();
+    case 'update-release': return openUpdateRelease();
     default: return;                       // slicer-default 等由 change 事件处理
   }
 }
@@ -1359,6 +1541,9 @@ export function mountSettings() {
     c.addEventListener('change', onChange);
     c.addEventListener('input', onInput);
   }
+  window.addEventListener('shelf:updateprogress', (e) => {
+    if (e && e.detail) applyUpdateProgress(e.detail);
+  });
 }
 
 export function openSettings(tab) {
@@ -1378,7 +1563,11 @@ export function openSettings(tab) {
     enterView(el('settings-content'), { duration: 150, distance: 4 });
   }
   if (currentTab === 'data') loadDataExtras();
-  if (currentTab === 'about') loadInfo();
+  if (currentTab === 'about') {
+    loadInfo();
+    // 第一次打开「关于」时自动查一次；之后用「检查更新」按钮手动刷新。
+    if (!updateInfo && !updateChecking && !updateError) checkUpdate();
+  }
   if (currentTab === 'monitor') refreshMonitorStatus();
   // 首次打开这一页时把内置预设落成可编辑的规则，之后以用户编辑结果为准。
   // 同时拉一次最新设置：跳过名单等字段可能在别处被改（弹窗 / 另一窗口），

@@ -26,13 +26,14 @@ No upload, no sign-up. The index, thumbnails, notes and settings stay on your ma
 - **Find models faster**: natural-language search (“green box printed last month”) and search by image.
 - **LAN device center**: discover Bambu, Snapmaker, Anycubic, Creality, FlashForge, OctoPrint and Moonraker printers; monitor progress, set temperatures and send G-code.
 - **Optional extras**: model health check / optimization and Bambu-to-Snapmaker U1 3MF conversion, all local.
+- **In-app updates**: check, download and install a new version from Settings → About, then reopen automatically. Uninstalling removes only the program; the `data/` folder and your original 3MF files are left untouched.
 
 ## Download
 
 Get the latest build from [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest):
 
-- **Installer**: `3MF-Model-Manager-1.2.3-setup.exe` — run it and follow the wizard.
-- **Portable**: `3MF-Model-Manager-1.2.3-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
+- **Installer**: `3MF-Model-Manager-1.2.4-setup.exe` — run it and follow the wizard.
+- **Portable**: `3MF-Model-Manager-1.2.4-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
 
 > Release asset names are ASCII for GitHub compatibility. The app name, window title and shortcut remain Chinese.
 
@@ -47,7 +48,7 @@ The onboarding wizard has a **中 / EN** switch in the top-right corner. Choosin
 ## Where your data lives
 
 By default: `data/` next to the app. If installed in a read-only location such as `Program Files`, it falls back to the user data directory.
-To back up or move to another PC, copy the whole `data/` folder. Uninstalling the app does not delete your model files or index.
+To back up or move to another PC, copy the whole `data/` folder. Uninstalling removes only the program itself; the index, thumbnails in `data/`, and your original 3MF files are left untouched.
 
 ## Run from source
 
@@ -79,3 +80,4 @@ npm run setup:rebuild
 ## License
 
 [MIT](LICENSE)
+

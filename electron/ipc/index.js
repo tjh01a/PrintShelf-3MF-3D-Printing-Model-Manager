@@ -3,7 +3,7 @@
  * 全部 IPC handler。channel 统一为 'shelf:<方法名>'，与 preload 的 METHODS 表一一对应。
  * 约定：失败直接 throw（message 为可读中文），由渲染层 api.js 统一转成 Toast。
  */
-const { ipcMain, dialog, shell, clipboard, BrowserWindow } = require('electron');
+const { ipcMain, dialog, shell, clipboard, BrowserWindow, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const cpaths = require('../../src/core/paths');
@@ -425,6 +425,16 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     // ---------------- 设置 ----------------
     settings: () => store().getSettings(),
     settingsUpdate: (patch) => store().updateSettings(patch),
+
+    // ---------------- 软件更新 ----------------
+    updateCheck: () => services.updateCheck(),
+    updateDownload: () => services.updateDownload(),
+    updateInstall: async () => {
+      const r = await services.updateInstall();
+      // 助手已经在等这个 PID；给 IPC 响应/渲染层提示留一点时间再退出。
+      if (r && r.ok) setTimeout(() => { try { app.quit(); } catch (_) {} }, 1200);
+      return r;
+    },
 
     // ---------------- 系统对话框 ----------------
     pickFolder: async () => {

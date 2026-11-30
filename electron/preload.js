@@ -40,6 +40,7 @@ const METHODS = [
   'dupMergePreview', 'dupMergeApply', 'dupAliases', 'aliasDetach',
   'classifyRun', 'classifySkipUnmatched', 'classifyUndo', 'classifyPreset',
   'settings', 'settingsUpdate',
+  'updateCheck', 'updateDownload', 'updateInstall',
   'pickFolder', 'pickExe', 'pickJson', 'saveJson',
   'backups', 'backup', 'restore', 'exportData', 'importData',
   'meshInspect', 'meshBlender', 'meshBlenderSet', 'meshOptimize', 'meshCancel', 'meshAddToLibrary',
@@ -53,6 +54,7 @@ const EVENTS = [
   'u1:progress', 'u1:log', 'u1:cancelled',
   'printers:update', 'printers:changed', 'printers:notify',
   'receipts:changed', 'filaments:changed', 'stock:changed', 'img:progress', 'img:changed',
+  'update:progress',
 ];
 
 // 启动阶段信号早于渲染层模块加载是常态，缓存整段历史，订阅时按顺序补发，

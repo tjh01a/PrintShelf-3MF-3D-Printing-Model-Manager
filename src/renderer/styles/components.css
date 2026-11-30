@@ -2517,3 +2517,55 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
   margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
   color: var(--text-mute); font-size: 10px; line-height: 1.5;
 }
+
+/* ---------- 软件更新（设置 → 关于） ---------- */
+.update-card {
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+.update-head { display: flex; align-items: flex-start; gap: 12px; }
+.update-current { display: flex; gap: 10px; min-width: 0; }
+.update-current > .ico { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
+.update-current strong { display: block; font-size: 13px; color: var(--text); }
+.update-current .muted { display: block; margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-mute); }
+.update-actions { flex: 0 0 auto; margin-left: auto; }
+.update-actions .btn[disabled] { opacity: .55; cursor: default; }
+.update-line { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; line-height: 1.6; color: var(--text-mute); }
+.update-spinner {
+  width: 13px; height: 13px; border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  border-radius: 50%; animation: update-spin .8s linear infinite;
+}
+@keyframes update-spin { to { transform: rotate(360deg); } }
+.update-error, .update-ok, .update-warn {
+  display: flex; align-items: flex-start; gap: 8px; margin-top: 12px;
+  padding: 9px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+}
+.update-error { color: var(--danger); background: var(--danger-soft); }
+.update-ok { color: var(--success); background: var(--success-soft); }
+.update-ok.small { margin-top: 10px; }
+.update-warn { color: var(--warn); background: var(--warn-soft); }
+.update-error .ico, .update-ok .ico, .update-warn .ico { flex: 0 0 auto; margin-top: 1px; }
+.update-result { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--border); }
+.update-version { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.update-version .ico { color: var(--accent); }
+.update-meta { margin-top: 5px; font-size: 12px; color: var(--text-mute); }
+.update-notes-wrap { margin-top: 10px; font-size: 12px; color: var(--text-mute); }
+.update-notes-wrap summary { cursor: pointer; color: var(--text); }
+.update-notes {
+  margin-top: 7px; max-height: 170px; overflow: auto; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev);
+  white-space: pre-wrap; word-break: break-word; line-height: 1.6;
+}
+.update-progress { margin-top: 12px; }
+.update-progress-track {
+  height: 6px; overflow: hidden; border-radius: 99px; background: var(--border-strong);
+}
+.update-progress-track > span {
+  display: block; height: 100%; width: 0; border-radius: inherit;
+  background: var(--accent); transition: width .18s ease;
+}
+.update-progress-text { margin-top: 6px; font-size: 12px; color: var(--text-mute); }
+.update-card .btn-row { margin-top: 11px; }

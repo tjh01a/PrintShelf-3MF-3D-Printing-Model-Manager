@@ -81,12 +81,10 @@ SectionEnd
 Section "Uninstall"
   ExecWait 'taskkill /IM "${APP_EXE}" /F'
 
-  MessageBox MB_YESNO|MB_ICONQUESTION "是否保留模型库数据？$\r$\n$\r$\n「是」= 只删除程序，保留 data 文件夹里的模型索引、缩略图和耗材库。$\r$\n「否」= 连同数据一起删除，无法恢复。" IDYES keepdata
+  ; 用户明确要求：卸载只删本软件，data/ 和用户自己的 3MF 一个都不动。
+  ; 因此这里绝不使用 RMDir /r "$INSTDIR"，只逐项删程序文件。
+  DetailPrint "正在删除程序文件；模型库 data 文件夹和用户原来的 3MF 文件会保留。"
 
-  RMDir /r "$INSTDIR"
-  Goto cleanup
-
-  keepdata:
   Delete "$INSTDIR\*.exe"
   Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\*.pak"
@@ -96,6 +94,8 @@ Section "Uninstall"
   Delete "$INSTDIR\*.ico"
   Delete "$INSTDIR\*.txt"
   Delete "$INSTDIR\*.json"
+  Delete "$INSTDIR\*.log"
+  Delete "$INSTDIR\*.bat"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\version"
   RMDir /r "$INSTDIR\locales"
@@ -103,7 +103,9 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\node_modules"
   Delete "$INSTDIR\uninstall.exe"
 
-  cleanup:
+  ; 只有目录为空时才会成功，data 非空时自动保留
+  RMDir "$INSTDIR"
+
   Delete "$DESKTOP\${APP_NAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APP_NAME}"
   SetRegView 64

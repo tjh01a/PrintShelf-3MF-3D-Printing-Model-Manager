@@ -43,6 +43,8 @@ const { Achievements } = require('../src/core/achievements');
 const passport = require('../src/core/passport');
 const { parse3mf } = require('../src/core/model3mf');
 const duplicates = require('../src/core/duplicates');
+const { Updater } = require('../src/core/updater');
+const pkg = require('../package.json');
 
 class Services extends EventEmitter {
   constructor() {
@@ -54,6 +56,19 @@ class Services extends EventEmitter {
     this.meshopt = new MeshOptimizer();
     this._autoWatch = true;
     this._bgStarted = false;
+    // 软件内更新：只查固定 GitHub 仓库；下载/校验/覆盖安装的细节都在 core/updater.js
+    const updaterOptions = {
+      currentVersion: pkg.version,
+      cacheDir: path.join(require('os').tmpdir(), 'PrintShelf-update'),
+    };
+    // 仅本地 UI 走查用：普通启动/打包版不会读这两个变量。
+    if (process.env.PRINTSHELF_UPDATE_TEST === '1') {
+      if (process.env.PRINTSHELF_UPDATE_API) updaterOptions.apiBase = process.env.PRINTSHELF_UPDATE_API;
+      if (process.env.PRINTSHELF_UPDATE_VERSION) updaterOptions.currentVersion = process.env.PRINTSHELF_UPDATE_VERSION;
+      if (process.env.PRINTSHELF_UPDATE_INSTALLABLE === '1') updaterOptions.isInstalled = () => true;
+    }
+    this.updater = new Updater(updaterOptions);
+    this.updater.on('progress', (p) => this.emitToRenderer('update:progress', p));
   }
 
   /** 主进程 → 渲染层的统一事件出口 */
@@ -1995,6 +2010,21 @@ class Services extends EventEmitter {
       await this._annotateThumbVariants().catch(() => {});
     }
     return r;
+  }
+
+  /** 检查 GitHub 最新正式版；不发请求队列，重复点击复用同一个 Promise */
+  updateCheck() {
+    return this.updater.check();
+  }
+
+  /** 下载并校验当前检查到的安装包；进度通过 update:progress 事件推送 */
+  updateDownload() {
+    return this.updater.download();
+  }
+
+  /** 启动独立助手：等本进程退出 → NSIS /S 覆盖安装 → 重新打开应用 */
+  updateInstall() {
+    return this.updater.install();
   }
 
   /** 把优化结果纳入模型库：必要时登记它所在的目录并重扫一次 */

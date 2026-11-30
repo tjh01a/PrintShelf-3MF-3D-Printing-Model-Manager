@@ -37,6 +37,7 @@ const METHODS = [
   'dupMergePreview', 'dupMergeApply', 'dupAliases', 'aliasDetach',
   'classifyRun', 'classifySkipUnmatched', 'classifyUndo', 'classifyPreset',
   'settings', 'settingsUpdate',
+  'updateCheck', 'updateDownload', 'updateInstall',
   'pickFolder', 'pickExe', 'pickJson', 'saveJson',
   'backups', 'backup', 'restore', 'exportData', 'importData',
   'meshInspect', 'meshBlender', 'meshBlenderSet', 'meshOptimize', 'meshCancel', 'meshAddToLibrary',
@@ -206,6 +207,11 @@ on('lib:changed', (p) => {
 on('stock:changed', (p) => emitRefresh('stock:changed'));
 on('img:changed', (p) => emitRefresh('img:changed'));
 on('img:progress', () => {});   // 索引进度：目前没有常驻 UI，订阅只为契约与后续扩展
+on('update:progress', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shelf:updateprogress', { detail: p || {} }));
+  }
+});
 
 on('scan:progress', (p) => {
   window.dispatchEvent(new CustomEvent('shelf:scanprogress', { detail: p || {} }));

@@ -26,13 +26,14 @@ PrintShelf 把它们扫进一个图库：有缩略图、有分类、有搜索，
 - **找模型更省事**：支持自然语言搜索（“上个月打印过的绿色收纳盒”）和以图搜图。
 - **局域网设备中心**：自动发现拓竹、快造、纵维立方、创想三维、闪铸和 OctoPrint / Moonraker，连上后看进度、控温、发 G-code。
 - **可选工具**：模型体检 / 优化、拓竹 3MF 转快造 U1；都在本机完成。
+- **软件内更新**：设置 → 关于里检查、下载并覆盖安装新版本，装完自动重开；卸载只删程序本体，模型库 `data/` 和原始 3MF 一个都不动。
 
 ## 下载安装
 
 到 [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) 下载最新版：
 
-- **安装版**：`3MF-Model-Manager-1.2.3-setup.exe`，双击按向导安装。
-- **绿色版**：`3MF-Model-Manager-1.2.3-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
+- **安装版**：`3MF-Model-Manager-1.2.4-setup.exe`，双击按向导安装。
+- **绿色版**：`3MF-Model-Manager-1.2.4-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
 
 > 发布包文件名用英文，是为了兼容 GitHub；软件界面、窗口标题和快捷方式仍是中文。
 
@@ -47,7 +48,7 @@ PrintShelf 把它们扫进一个图库：有缩略图、有分类、有搜索，
 ## 数据放在哪
 
 默认在程序目录下的 `data/`。安装到 `Program Files` 等只读目录时，会自动回退到用户数据目录。
-想备份或换电脑，把整个 `data/` 复制走即可；卸载程序不会删模型文件，也不会主动删索引。
+想备份或换电脑，把整个 `data/` 复制走即可；卸载只删程序本体，`data/` 索引、缩略图和你的原始 3MF 文件一个都不会动。
 
 ## 从源码运行
 
@@ -79,3 +80,4 @@ npm run setup:rebuild
 ## License
 
 [MIT](LICENSE)
+
