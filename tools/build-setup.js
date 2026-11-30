@@ -96,6 +96,20 @@ async function ensureNsis() {
   return mk;
 }
 
+function archiveReleaseArtifacts() {
+  const dir = path.join(ROOT, 'release-upload');
+  fs.mkdirSync(dir, { recursive: true });
+  const setupDest = path.join(dir, `3MF-Model-Manager-${VERSION}-setup.exe`);
+  fs.copyFileSync(OUT_FILE, setupDest);
+  const portableSrc = path.join(DIST_ROOT, `${APP_NAME}-${VERSION}-portable.zip`);
+  let portableDest = null;
+  if (fs.existsSync(portableSrc)) {
+    portableDest = path.join(dir, `3MF-Model-Manager-${VERSION}-portable.zip`);
+    fs.copyFileSync(portableSrc, portableDest);
+  }
+  return { setupDest, portableDest };
+}
+
 function writeScript() {
   const tplPath = path.join(__dirname, 'setup-template.nsi');
   let tpl = fs.readFileSync(tplPath, 'utf8');
@@ -153,10 +167,15 @@ async function main() {
   if (!fs.existsSync(OUT_FILE)) throw new Error('编译完成但没找到输出文件：' + OUT_FILE);
 
   const size = fs.statSync(OUT_FILE).size;
+  const archived = archiveReleaseArtifacts();
   log('');
   log('[setup] 安装包已生成');
   log('        路径：' + OUT_FILE);
   log('        体积：' + humanSize(size));
+  log('');
+  log('[setup] 已另存一份到 release-upload（每次构建都保留，方便回溯）：');
+  log('        ' + archived.setupDest);
+  if (archived.portableDest) log('        ' + archived.portableDest);
   log('');
   log('提示：这个 exe 没有代码签名，首次运行会弹 SmartScreen，点「更多信息」→「仍要运行」即可。');
   log('      上传到 GitHub Release 时，文件名建议用英文：');
