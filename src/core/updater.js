@@ -56,6 +56,10 @@ function psQuote(v) {
   return String(v == null ? '' : v).replace(/'/g, "''");
 }
 
+function vbsQuote(v) {
+  return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+}
+
 function formatBytes(n) {
   const b = Number(n) || 0;
   if (b >= 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
@@ -86,37 +90,85 @@ function assertSafeAsset(asset, rawUrl) {
   throw new Error('更新包不属于当前仓库，已拒绝下载');
 }
 
-function buildHelperScript({ pid, installer, appExe, logFile }) {
+function buildHelperScript({ pid, installer, appExe, logFile, installDir, readyFile, expectedVersion }) {
   return `$ErrorActionPreference = 'Continue'
 $pidToWait = ${Math.max(0, Math.floor(Number(pid) || 0))}
 $installer = '${psQuote(installer)}'
 $appExe = '${psQuote(appExe)}'
+$installDir = '${psQuote(installDir)}'
 $logFile = '${psQuote(logFile)}'
+$readyFile = '${psQuote(readyFile)}'
+$expectedVersion = '${psQuote(expectedVersion)}'
 function Log([string]$m) {
   try { Add-Content -LiteralPath $logFile -Encoding UTF8 -Value (('[{0}] {1}' -f (Get-Date -Format o), $m)) } catch {}
 }
-Log 'update helper start'
+Log ('update helper start pid=' + $PID)
+try {
+  if ($readyFile) {
+    Set-Content -LiteralPath $readyFile -Value ([string]$PID) -Encoding UTF8 -Force
+    Log 'helper ready'
+  }
+} catch {
+  Log ('ready file error: ' + $_.Exception.Message)
+}
+$exitCode = -1
 try {
   if ($pidToWait -gt 0) {
     Wait-Process -Id $pidToWait -Timeout 90 -ErrorAction SilentlyContinue
     Log 'main process exited'
   }
   Start-Sleep -Milliseconds 700
-  Log 'run installer /S'
-  $p = Start-Process -FilePath $installer -ArgumentList @('/S') -Wait -PassThru
-  Log ('installer exit=' + $p.ExitCode)
+  $argLine = '/S'
+  if ($installDir) { $argLine = $argLine + ' /D=' + $installDir }
+  Log ('run installer ' + $argLine)
+  # ArgumentList 用单个字符串，避免 PowerShell 给 /D=... 自动加引号；
+  # NSIS 要求 /D 是最后一个参数，且路径里的空格不能被引号包住。
+  $p = Start-Process -FilePath $installer -ArgumentList $argLine -Wait -PassThru -ErrorAction Stop
+  if ($p) { $exitCode = [int]$p.ExitCode }
+  Log ('installer exit=' + $exitCode)
 } catch {
   Log ('installer error: ' + $_.Exception.Message)
 }
 Start-Sleep -Milliseconds 900
+$versionAfter = ''
+try {
+  if (Test-Path -LiteralPath $appExe) {
+    $versionAfter = [string](Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion
+  }
+} catch {}
+Log ('installed version=' + $versionAfter)
+$restarted = $false
 for ($i = 0; $i -lt 12; $i++) {
   if (Test-Path -LiteralPath $appExe) {
-    try { Start-Process -FilePath $appExe; Log 'app restarted'; break } catch { Log ('restart error: ' + $_.Exception.Message) }
+    try { Start-Process -FilePath $appExe; Log 'app restarted'; $restarted = $true; break } catch { Log ('restart error: ' + $_.Exception.Message) }
   }
   Start-Sleep -Seconds 1
 }
-try { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue } catch {}
+$versionOk = ($exitCode -eq 0)
+if ($versionOk -and $expectedVersion -and $versionAfter) {
+  $versionOk = ($versionAfter -eq $expectedVersion -or $versionAfter.StartsWith($expectedVersion + '.'))
+}
+if (-not $versionOk) {
+  Log ('update verification failed; kept installer: ' + $installer)
+} else {
+  try { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue; Log 'installer removed' } catch {}
+}
 Log 'update helper done'
+`;
+}
+
+/**
+ * Windows PowerShell 直接 detached 启动会立刻退出（DETACHED_PROCESS 下
+ * PowerShell 5.1 不执行 -File），表现为软件关闭后安装器根本没跑。
+ * 用 wscript.exe 作为 GUI 宿主，隐藏地拉起 PowerShell，才能跨过主进程退出。
+ */
+function buildLauncherScript({ scriptFile, powershell }) {
+  const exe = powershell || 'powershell.exe';
+  const command = `"${exe}" -NoProfile -ExecutionPolicy Bypass -File "${scriptFile}"`;
+  return `Option Explicit
+Dim sh
+Set sh = CreateObject("WScript.Shell")
+sh.Run ${vbsQuote(command)}, 0, False
 `;
 }
 
@@ -383,35 +435,76 @@ class Updater extends EventEmitter {
     if (!fs.existsSync(this.appExe)) throw new Error('找不到当前程序，无法自动安装');
 
     const logFile = path.join(this.cacheDir, 'update.log');
+    const readyFile = path.join(this.cacheDir, 'helper.ready');
     const scriptFile = path.join(this.cacheDir, 'run-update.ps1');
+    const launcherFile = path.join(this.cacheDir, 'run-update.vbs');
     const script = buildHelperScript({
       pid: process.pid,
       installer,
       appExe: this.appExe,
+      installDir: this.installDir,
       logFile,
+      readyFile,
+      expectedVersion: this._latest ? this._latest.latestVersion : '',
     });
+    const launcher = buildLauncherScript({
+      scriptFile,
+      powershell: process.env.SystemRoot
+        ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        : 'powershell.exe',
+    });
+    const wscript = process.env.SystemRoot
+      ? path.join(process.env.SystemRoot, 'System32', 'wscript.exe')
+      : 'wscript.exe';
+    if (!fs.existsSync(wscript)) throw new Error('找不到 Windows 脚本宿主 wscript.exe，无法启动更新助手');
+
     await fsp.mkdir(this.cacheDir, { recursive: true });
     await fsp.writeFile(scriptFile, '\uFEFF' + script, 'utf8');
+    // WSH 默认按 ANSI 读取 .vbs；安装路径/用户名可能含中文，必须写 UTF-16LE BOM。
+    await fsp.writeFile(launcherFile, '\uFEFF' + launcher, 'utf16le');
+    await fsp.writeFile(logFile, '', 'utf8').catch(() => {});
+    await fsp.rm(readyFile, { force: true }).catch(() => {});
 
-    const ps = process.env.SystemRoot
-      ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-      : 'powershell.exe';
-    const child = spawn(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptFile], {
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore',
-      cwd: this.cacheDir,
-    });
-    child.unref();
+    let child = null;
+    let launchError = null;
+    try {
+      child = spawn(wscript, ['//nologo', launcherFile], {
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+        cwd: this.cacheDir,
+      });
+    } catch (e) {
+      launchError = e;
+    }
+    if (child) {
+      child.once('error', (e) => { launchError = e; });
+      child.unref();
+    }
+    const ready = await waitForFile(readyFile, 10000);
+    if (!ready) {
+      const reason = launchError ? ('：' + launchError.message) : '';
+      throw new Error('更新助手没有启动，软件不会退出；请重试，或到 GitHub Releases 手动下载安装包' + reason);
+    }
     return {
       ok: true,
       version: this._latest ? this._latest.latestVersion : '',
       installer,
-      helperPid: child.pid,
+      helperPid: child ? child.pid : 0,
       logFile,
+      readyFile,
       message: '正在关闭软件并安装更新，安装完成后会自动重新打开',
     };
   }
+}
+
+async function waitForFile(file, timeoutMs) {
+  const deadline = Date.now() + Math.max(1000, Number(timeoutMs) || 1000);
+  while (Date.now() < deadline) {
+    if (fs.existsSync(file)) return true;
+    await sleep(100);
+  }
+  return fs.existsSync(file);
 }
 
 function sha256File(file) {
@@ -426,5 +519,5 @@ function sha256File(file) {
 
 module.exports = {
   Updater, REPO, APP_NAME, CACHE_DIR,
-  parseVersion, compareVersion, buildHelperScript, assertSafeAsset, formatBytes,
+  parseVersion, compareVersion, buildHelperScript, buildLauncherScript, assertSafeAsset, formatBytes,
 };

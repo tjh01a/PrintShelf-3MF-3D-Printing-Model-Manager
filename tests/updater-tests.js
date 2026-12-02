@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const {
-  Updater, compareVersion, buildHelperScript, assertSafeAsset,
+  Updater, compareVersion, buildHelperScript, buildLauncherScript, assertSafeAsset,
 } = require('../src/core/updater');
 
 let pass = 0, fail = 0;
@@ -178,12 +178,27 @@ async function main() {
       pid: 1234,
       installer: 'C:\\Temp\\3MF-Model-Manager-1.2.4-setup.exe',
       appExe: 'C:\\Program Files\\PrintShelf\\3MF模型管理器.exe',
+      installDir: 'C:\\Program Files\\PrintShelf',
       logFile: 'C:\\Temp\\update.log',
+      readyFile: 'C:\\Temp\\helper.ready',
+      expectedVersion: '1.2.5',
     });
     ok('助手等待主进程退出', /Wait-Process -Id \$pidToWait/.test(script));
-    ok('助手静默运行安装包', /ArgumentList @\('\/S'\)/.test(script));
+    ok('助手写入启动回执', /Set-Content -LiteralPath \$readyFile/.test(script));
+    ok('助手静默运行安装包', /ArgumentList \$argLine/.test(script) && /\/S/.test(script));
+    ok('助手指定当前安装目录', /\/D=/ .test(script) && /\$argLine = \$argLine \+ ' \/D='/.test(script));
+    ok('助手安装后校验版本', /installed version=/.test(script) && /expectedVersion/.test(script));
     ok('助手安装后重启应用', /Start-Process -FilePath \$appExe/.test(script));
+    ok('失败时保留安装包', /kept installer/.test(script));
     ok('助手不删除数据目录', !/RMDir|Remove-Item.*data/i.test(script));
+
+    const launcher = buildLauncherScript({
+      scriptFile: 'C:\\Temp\\run-update.ps1',
+      powershell: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    });
+    ok('用 WScript 脱离主进程启动助手', /WScript\.Shell/.test(launcher));
+    ok('WScript 隐藏运行 PowerShell', /sh\.Run .*0, False/.test(launcher));
+    ok('启动器传递 PowerShell 脚本', /run-update\.ps1/.test(launcher));
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   }
