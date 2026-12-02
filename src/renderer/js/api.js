@@ -12,6 +12,8 @@ const METHODS = [
   'views', 'viewSave', 'viewDelete',
   'scanStart', 'scanCancel', 'scanStatus',
   'folders', 'folderAdd', 'folderUpdate', 'folderRemove', 'watchRefresh',
+  'slicedList', 'slicedStats', 'slicedFolders', 'slicedFolderAdd', 'slicedFolderRemove',
+  'slicedScan', 'slicedScanStatus', 'slicedGet', 'slicedRemove', 'slicedReveal', 'slicedOpen',
   'drivesList',
   'thumbRegenerate', 'thumbStats', 'thumbPrune',
   'slicers', 'slicerDetect', 'slicerAdd', 'slicerUpdate', 'slicerRemove',
@@ -215,6 +217,17 @@ on('update:progress', (p) => {
 
 on('scan:progress', (p) => {
   window.dispatchEvent(new CustomEvent('shelf:scanprogress', { detail: p || {} }));
+});
+
+// 27 · 切片模型：扫描进度与索引变化。进度直接在切片视图里画，不冒用模型扫描条。
+on('sliced:progress', (p) => {
+  window.dispatchEvent(new CustomEvent('shelf:slicedprogress', { detail: p || {} }));
+});
+on('sliced:changed', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shelf:slicedchanged', { detail: p || {} }));
+  }
+  emitRefresh('sliced:changed');
 });
 
 on('scan:done', (report) => {

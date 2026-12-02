@@ -3,7 +3,7 @@ import { t as tr, setLanguage } from '../i18n.js';
 import { applyMakerWorldLinks } from '../components/site-links.js';
 
 /**
- * 设置页：目录 / 切片软件 / 外观 / 数据 / 关于 5 个 tab。
+ * 设置页：目录 / 切片软件 / 外观 / 打印监控 / 自动分类 / 数据管理 / 关于 7 个 tab。
  * 所有内容使用统一 .settings-section/.form-row/.field/.switch 结构；变更后立即应用并持久化。
  */
 import { api, emitRefresh, emitToast } from '../api.js';
@@ -46,7 +46,7 @@ let fileAssocLoading = false;
 // 打印监控历史统计（进入「打印监控」页时异步拉一次）
 let monitorStatus = null;
 
-// 软件内更新（只在「关于」页手动触发；检查结果不持久化）
+// 软件内更新（左下角「更新软件」按钮触发；检查结果不持久化）
 let updateInfo = null;
 let updateChecking = false;
 let updateError = '';
@@ -54,6 +54,7 @@ let updateDownloading = false;
 let updateProgress = null;
 let updateDownloaded = null;
 let updateDownloadError = '';
+let updateDialog = null;
 
 // ---------- 通用 HTML 构造 ----------
 function sec(title, inner) {
@@ -137,14 +138,20 @@ function renderFolders() {
 function slicerRow(s) {
   return '<div class="slicer-row">' +
     '<div class="slicer-head">' +
-      '<label class="switch"><input type="radio" name="slicer-default"' + (s.isDefault ? ' checked' : '') +
-        ' data-act="slicer-default" data-id="' + esc(s.id) + '"><span class="switch-label">' + esc(s.name) + tr('（设为默认）</span></label>') +
-      '<span class="badge">' + esc(s.detected ? tr('自动探测') : tr('手动添加')) + '</span>' +
+      '<div class="slicer-title">' +
+        '<span class="slicer-name">' + esc(s.name) + '</span>' +
+        '<span class="badge">' + esc(s.detected ? tr('自动探测') : tr('手动添加')) + '</span>' +
+      '</div>' +
+      '<label class="switch slicer-default-switch" title="' + esc(tr('设为默认')) + '">' +
+        '<input type="radio" name="slicer-default"' + (s.isDefault ? ' checked' : '') +
+          ' data-act="slicer-default" data-id="' + esc(s.id) + '">' +
+        '<span class="switch-track"></span><span class="switch-label">' + esc(tr('设为默认')) + '</span>' +
+      '</label>' +
     '</div>' +
-    '<div class="mono slicer-path">' + esc(s.exePath || '') + '</div>' +
-    '<div class="form-row">' +
+    '<div class="mono slicer-path" title="' + esc(s.exePath || '') + '">' + esc(s.exePath || '') + '</div>' +
+    '<div class="form-row slicer-args-row">' +
       field(tr('启动参数'), '<input class="input" data-slicer-args data-id="' + esc(s.id) + '" value="' +
-        esc(s.args || '') + tr('" placeholder="可选，如 --slice">')) +
+        esc(s.args || '') + '" placeholder="' + esc(tr('可选，如 --slice')) + '">') +
       sw(tr('启用'), s.enabled !== false, 'data-slicer-toggle="enabled" data-id="' + esc(s.id) + '"') +
     '</div>' +
     '<div class="btn-row">' +
@@ -568,6 +575,104 @@ function renderData() {
     );
 }
 
+function updateCurrentVersion() {
+  return (state.info && state.info.version) || (updateInfo && updateInfo.currentVersion) || '—';
+}
+
+/** 左下角常驻更新按钮：比普通 tab 更醒目，但不额外占一个设置页。 */
+function updateButtonHtml() {
+  const cur = updateCurrentVersion();
+  let title = tr('更新软件');
+  let sub = tr('当前 v') + cur;
+  let iconId = 'i-refresh';
+  let cls = '';
+  if (updateChecking) {
+    title = tr('正在检查更新…');
+    sub = tr('正在连接 GitHub');
+    cls = 'is-checking';
+  } else if (updateDownloading) {
+    title = tr('下载中…');
+    sub = (updateProgress && Number(updateProgress.percent) || 0) + '%';
+    iconId = 'i-download';
+    cls = 'is-checking';
+  } else if (updateDownloaded) {
+    title = tr('更新已下载');
+    sub = tr('点击重启安装');
+    iconId = 'i-download';
+    cls = 'is-update';
+  } else if (updateError) {
+    title = tr('检查更新失败');
+    sub = tr('点击重试');
+    iconId = 'i-alert';
+    cls = 'is-error';
+  } else if (updateInfo && updateInfo.hasUpdate) {
+    title = tr('发现新版本');
+    sub = 'v' + (updateInfo.latestVersion || '') + ' · ' + tr('点击查看');
+    iconId = 'i-download';
+    cls = 'is-update';
+  } else if (updateInfo) {
+    title = tr('已是最新版本');
+    sub = tr('当前 v') + cur;
+    iconId = 'i-check-circle';
+    cls = 'is-latest';
+  }
+  return '<button id="settings-update-btn" type="button" class="settings-update-btn ' + cls +
+    '" data-update-action="1" title="' + esc(title + ' · ' + sub) + '" aria-label="' + esc(title + ' · ' + sub) + '">' +
+      '<span class="settings-update-ico">' + icon(iconId) + '</span>' +
+      '<span class="settings-update-text"><strong>' + esc(title) + '</strong><small>' + esc(sub) + '</small></span>' +
+      (updateInfo && updateInfo.hasUpdate ? '<span class="settings-update-dot" aria-hidden="true"></span>' : '') +
+    '</button>';
+}
+
+function renderUpdateButton() {
+  const btn = el('settings-update-btn');
+  if (!btn) return;
+  const wasFocused = document.activeElement === btn;
+  const holder = document.createElement('div');
+  holder.innerHTML = updateButtonHtml();
+  const next = holder.firstElementChild;
+  if (!next) return;
+  btn.className = next.className;
+  btn.innerHTML = next.innerHTML;
+  btn.title = next.title;
+  btn.setAttribute('aria-label', next.getAttribute('aria-label') || next.title || '');
+  if (wasFocused) {
+    try { btn.focus(); } catch (_) {}
+  }
+}
+
+function renderUpdateSurface() {
+  renderUpdateButton();
+  if (!updateDialog) return;
+  const body = updateDialog.modal.querySelector('[data-role="update-dialog-body"]');
+  if (body) body.innerHTML = renderUpdateSection();
+}
+
+function openUpdateDialog() {
+  if (updateDialog) {
+    renderUpdateSurface();
+    return;
+  }
+  const promise = customDialog({
+    title: tr('软件更新'),
+    body: '<div data-role="update-dialog-body">' + renderUpdateSection() + '</div>',
+    foot: '<button type="button" class="btn btn-ghost" data-role="update-close">' + esc(tr('关闭')) + '</button>',
+    width: '600px',
+    onMount(modal, close) {
+      updateDialog = { modal, close };
+      modal.addEventListener('click', (e) => {
+        const node = e.target.closest ? e.target.closest('[data-act]') : null;
+        if (!node) return;
+        Promise.resolve(dispatch(node.dataset.act, node)).catch(toastErr);
+      });
+      const closeBtn = modal.querySelector('[data-role="update-close"]');
+      if (closeBtn) closeBtn.addEventListener('click', () => close());
+    },
+  });
+  promise.finally(() => { updateDialog = null; });
+  if (!updateInfo && !updateChecking && !updateError) checkUpdate();
+}
+
 function renderUpdateSection() {
   const cur = (state.info && state.info.version) || (updateInfo && updateInfo.currentVersion) || '—';
   const info = updateInfo;
@@ -597,7 +702,8 @@ function renderUpdateSection() {
       : '';
     body += '<div class="update-ok">' + icon('i-check-circle') +
       '<span>' + tr('已是最新版本') + latestNote + '</span></div>';
-  } else {    const a = info.asset;
+  } else {
+    const a = info.asset;
     body += '<div class="update-result">' +
       '<div class="update-version">' + icon('i-star') + '<strong>' + tr('发现新版本') + ' v' + esc(info.latestVersion) + '</strong></div>' +
       '<div class="update-meta">' + tr('当前 v') + esc(info.currentVersion) +
@@ -643,28 +749,27 @@ function renderUpdateSection() {
   }
 
   body += '</div>';
-  return sec(tr('软件更新'), body);
+  return body;
 }
 
 function renderAbout() {
   const i = state.info || {};
-  const kv = (k, v) => '<div class="meta-cell"><span class="meta-k">' + esc(k) +
-    '</span><span class="meta-v mono">' + esc(v || '—') + '</span></div>';
+  const kv = (k, v, wide) => '<div class="meta-cell' + (wide ? ' meta-wide' : '') + '"><span class="meta-k">' + esc(k) +
+    '</span><span class="meta-v mono" title="' + esc(v || '') + '">' + esc(v || '—') + '</span></div>';
   const keys = [
     [tr('/ 或 Ctrl+F'), tr('聚焦搜索')], ['Ctrl+A', tr('全选')], ['F2', tr('重命名')], ['Ctrl+D', tr('收藏')],
     ['Ctrl+O', tr('送切片软件')], ['Space', tr('大图预览')], ['Delete', tr('移出索引')], ['1~5', tr('评分')],
     ['Esc', tr('逐层关闭')], ['F5', tr('扫描')],
   ];
-  return renderUpdateSection() +
-    sec(tr('关于 PrintShelf'),
-      '<div class="about-logo">' + icon('i-layers') + '<strong>PrintShelf</strong>' +
-        tr('<span>本地 3MF 模型库</span></div>') +
+  return sec(tr('关于 PrintShelf'),
+      '<div class="about-logo">' + icon('i-layers') + '<div><strong>PrintShelf</strong>' +
+        '<span>' + esc(tr('本地 3MF 模型库')) + '</span></div></div>' +
       '<div class="meta-grid">' +
         kv(tr('应用版本'), i.version) + kv('Electron', i.electron) + kv('Node', i.node) +
-        kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir) +
+        kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir, true) +
       '</div>' +
       tr('<p class="hint">扫描、分类、预览、去重、一键送切片软件，全部功能离线可用。</p>') +
-      '<div class="privacy-note">' + icon('i-check-circle') + tr('模型库、缩略图和打印数据只保存在本机，不会上传；只有你打开「关于」页或点「检查更新」时才会访问 GitHub。</div>')
+      '<div class="privacy-note">' + icon('i-check-circle') + tr('模型库、缩略图和打印数据只保存在本机，不会上传；只有你点左下角「更新软件」时才会访问 GitHub。') + '</div>'
     ) +
     sec(tr('键盘快捷键'),
       '<div class="shortcut-list">' + keys.map((pair) =>
@@ -847,10 +952,11 @@ async function saveRuleKeywords(id, text) {
 function renderNav() {
   const nav = el('settings-nav');
   if (!nav) return;
-  nav.innerHTML = TABS.map((t) =>
+  nav.innerHTML = '<div class="settings-nav-items">' + TABS.map((t) =>
     '<button type="button" class="nav-item settings-nav-item' + (t.key === currentTab ? ' active' : '') +
     '" data-tab="' + esc(t.key) + '">' + icon(t.icon) + '<span>' + esc(t.label) + '</span></button>'
-  ).join('');
+  ).join('') + '</div>' +
+    '<div class="settings-nav-footer">' + updateButtonHtml() + '</div>';
 }
 
 function renderContent() {
@@ -1114,6 +1220,7 @@ async function loadInfo() {
     if (i) {
       state.info = Object.assign({}, state.info || {}, i);
       if (currentTab === 'about') renderContent();
+      renderUpdateSurface();
     }
   } catch (_) { /* 保留已有 info */ }
 }
@@ -1152,7 +1259,7 @@ async function checkUpdate() {
   updateDownloaded = null;
   updateProgress = null;
   updateInfo = null;
-  if (currentTab === 'about') renderContent();
+  renderUpdateSurface();
   try {
     updateInfo = await api.updateCheck();
     updateError = '';
@@ -1160,7 +1267,7 @@ async function checkUpdate() {
     updateError = errText(e);
   } finally {
     updateChecking = false;
-    if (currentTab === 'about') renderContent();
+    renderUpdateSurface();
   }
 }
 
@@ -1170,7 +1277,7 @@ async function downloadUpdate() {
   updateDownloading = true;
   updateDownloadError = '';
   updateProgress = { phase: 'download', received: 0, total: updateInfo.asset.size || 0, percent: 0 };
-  if (currentTab === 'about') renderContent();
+  renderUpdateSurface();
   try {
     updateDownloaded = await api.updateDownload();
     updateProgress = { phase: 'done', received: updateDownloaded.size || 0, total: updateDownloaded.size || 0, percent: 100 };
@@ -1178,7 +1285,7 @@ async function downloadUpdate() {
     updateDownloadError = errText(e);
   } finally {
     updateDownloading = false;
-    if (currentTab === 'about') renderContent();
+    renderUpdateSurface();
   }
 }
 
@@ -1197,7 +1304,7 @@ async function installUpdate() {
     emitToast('info', (r && r.message) || tr('正在关闭软件并安装更新…'));
   } catch (e) {
     updateDownloadError = errText(e);
-    if (currentTab === 'about') renderContent();
+    renderUpdateSurface();
   }
 }
 
@@ -1395,6 +1502,11 @@ function onInput(e) {
 function onNavClick(e) {
   const nav = el('settings-nav');
   if (!nav || !nav.contains(e.target)) return;
+  const update = e.target.closest ? e.target.closest('[data-update-action]') : null;
+  if (update) {
+    openUpdateDialog();
+    return;
+  }
   const node = e.target.closest ? e.target.closest('[data-tab]') : null;
   if (node) openSettings(node.dataset.tab);
 }
@@ -1563,11 +1675,7 @@ export function openSettings(tab) {
     enterView(el('settings-content'), { duration: 150, distance: 4 });
   }
   if (currentTab === 'data') loadDataExtras();
-  if (currentTab === 'about') {
-    loadInfo();
-    // 第一次打开「关于」时自动查一次；之后用「检查更新」按钮手动刷新。
-    if (!updateInfo && !updateChecking && !updateError) checkUpdate();
-  }
+  if (currentTab === 'about' || !state.info) loadInfo();
   if (currentTab === 'monitor') refreshMonitorStatus();
   // 首次打开这一页时把内置预设落成可编辑的规则，之后以用户编辑结果为准。
   // 同时拉一次最新设置：跳过名单等字段可能在别处被改（弹窗 / 另一窗口），

@@ -429,15 +429,19 @@
 .switch input:checked + .switch-label { background: none !important; }
 
 /* 表单排布 */
-.form-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.form-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; flex-wrap: wrap; }
 .form-row > label { flex: 0 0 130px; font-size: 12px; color: var(--text-dim); }
 .form-row > .field, .form-row > .input, .form-row > .textarea { flex: 1 1 auto; }
+.form-row > .switch { flex: 0 0 auto; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field-label { font-size: 12px; font-weight: 500; color: var(--text-dim); }
+.field-hint { font-size: 11.5px; line-height: 1.5; color: var(--text-mute); }
 .field > label { font-size: 12px; color: var(--text-dim); }
 .field .hint { font-size: 11px; color: var(--text-mute); }
 .settings-section { padding: 16px 0 20px; border-bottom: 1px solid var(--border); }
 .settings-section:last-child { border-bottom: 0; }
 .settings-section > h2, .settings-section > h3 { font-size: 14px; font-weight: 600; color: var(--text); }
+.settings-section-title { margin: 0; }
 .settings-section .section-desc { margin: 4px 0 12px; font-size: 12px; color: var(--text-mute); }
 
 /* ==========================================================================
@@ -680,7 +684,8 @@
   position: absolute;
   z-index: 5;
   right: 8px;
-  bottom: 8px;
+  /* 悬停时底部会滑出 48px 高的动作条，色板必须让开，否则会盖住“更多”等按钮 */
+  bottom: calc(48px + 8px);
   display: flex;
   align-items: center;
   gap: 3px;
@@ -706,7 +711,7 @@
 .card-color-more { flex: 0 0 auto; font-size: 10px; line-height: 1; color: var(--text-mute); }
 
 /* hover / 键盘焦点时从卡片底部滑出的动作条：切片、来源、定位、删除、更多。
-   色板固定在右下角且层级更高，工具条不会把它盖住。 */
+   动作条高度固定在底边；耗材色板在它上方，避免遮挡按钮。 */
 .card-quick {
   position: absolute;
   z-index: 4;
@@ -808,6 +813,10 @@ html[data-theme="dark"] .card-price:not(.is-unknown) { color: #a5b4fc; }
   align-items: center;
   gap: 12px;
   flex: 0 0 62px;              /* 关键：禁止 flex 收缩，否则 49 行会被压成十几像素后全部重叠 */
+  align-self: stretch;         /* 列表每行都占满可用宽度，不再按内容长短变宽 */
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   height: 62px;
   padding: 6px 12px;
   border-radius: var(--radius);
@@ -2337,10 +2346,11 @@ html[data-theme="dark"] .dev-cam-note { background: #3a2a14; color: #fbbf24; }
 
 /* 设置页：folder-row / folder-main / slicer-path / data-dir / btn-row 此前无通用样式 */
 .btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.settings-content .folder-list,
+.settings-content .slicer-list { display: flex; flex-direction: column; gap: 8px; }
 .settings-content .folder-row,
 .settings-content .slicer-row {
   display: flex;
-  align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
   background: var(--bg-soft);
@@ -2348,25 +2358,105 @@ html[data-theme="dark"] .dev-cam-note { background: #3a2a14; color: #fbbf24; }
   border-radius: var(--radius);
   min-width: 0;
 }
+.settings-content .folder-row { align-items: center; flex-wrap: wrap; }
 .settings-content .folder-main {
-  flex: 1 1 auto;
+  flex: 1 1 260px;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
   overflow-wrap: anywhere;
 }
-.settings-content .folder-main > .ico { color: var(--text-mute); }
-.settings-content .slicer-path,
-.settings-content .data-dir {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-mute);
+.settings-content .folder-main > .ico { flex: 0 0 auto; margin-top: 1px; color: var(--text-mute); }
+.settings-content .folder-main > div { flex: 1 1 auto; min-width: 0; }
+.settings-content .folder-main .mono {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
+.settings-content .folder-ctrls {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-left: auto;
+}
+.settings-content .slicer-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 12px 14px;
+}
+.settings-content .slicer-head { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; }
+.settings-content .slicer-title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.settings-content .slicer-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-content .slicer-head .badge { flex: 0 0 auto; }
+.settings-content .slicer-default-switch { flex: 0 0 auto; margin-left: auto; }
+.settings-content .slicer-path,
+.settings-content .data-dir {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-mute);
+}
+.settings-content .slicer-path {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-content .slicer-args-row {
+  width: 100%;
+  padding: 9px 0 0;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.settings-content .slicer-args-row .field { flex: 1 1 220px; }
+.settings-content .slicer-args-row > .switch { flex: 0 0 auto; align-self: center; }
+.settings-content .slicer-row .btn-row { width: 100%; }
+.settings-content .validate-result { min-width: 0; font-size: 11.5px; color: var(--text-mute); }
+.settings-content .data-dir { display: flex; align-items: center; gap: 10px; }
+.settings-content .data-dir .mono {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-content .data-dir .btn { flex: 0 0 auto; }
+.settings-content .backup-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.settings-content .backup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.settings-content .backup-row .mono {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-content .backup-row .muted { flex: 0 0 auto; font-size: 11px; color: var(--text-mute); }
 
 /* 菜单项长名称不该把快捷键列挤出去 */
 .menu-item .menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2526,8 +2616,10 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
   border-radius: 12px;
   background: var(--bg-soft);
 }
-.update-head { display: flex; align-items: flex-start; gap: 12px; }
-.update-current { display: flex; gap: 10px; min-width: 0; }
+.modal .update-card { margin-top: 0; }
+.update-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.update-current { display: flex; gap: 10px; min-width: 0; flex: 1 1 300px; }
+.update-current > div { min-width: 0; }
 .update-current > .ico { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
 .update-current strong { display: block; font-size: 13px; color: var(--text); }
 .update-current .muted { display: block; margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-mute); }

@@ -452,6 +452,11 @@ function group(name) { console.log('\n' + name); }
     eq(sorted.items[0].id, 'a', '按大小降序');
     eq(lib.query({ limit: 2 }).items.length, 2, '分页');
     eq(lib.query({ limit: 2 }).total, 3, 'total 应为分页前数量');
+    // 侧栏互斥复位曾把数值筛选写成 0 / null；它们必须等价于「没有筛选」，
+    // 否则「切片模型 → 全部模型」会变成 0 个模型。
+    eq(lib.query({ sizeMin: 0, sizeMax: 0, printedFrom: null, printedTo: null,
+      createdFrom: null, createdTo: null }).total, 3, 'null/0 的数值筛选不应过滤任何模型');
+    eq(lib.query({ sizeMax: 0 }).total, 3, 'sizeMax=0 应视为没设置上限');
   });
 
   await t('失效文件从普通视图消失，仅维护视图可见', async () => {

@@ -35,9 +35,12 @@ function getFilamentImagesDir() { return path.join(getDataDir(), 'filament-img')
 // 随程序分发的通用耗材（JSON + 图片），打包时在 resources/app/resources/builtin-filaments/
 function getBuiltinFilamentsDir() { return path.join(getProjectRoot(), 'resources', 'builtin-filaments'); }
 function getReceiptsPath() { return path.join(getDataDir(), 'receipts.json'); }
+// 27 · 切片模型：独立数据与缩略图，绝不混入 library.json / thumbs
+function getSlicedPath() { return path.join(getDataDir(), 'sliced.json'); }
+function getSlicedThumbsDir() { return path.join(getDataDir(), 'sliced-thumbs'); }
 
 function ensureDirs() {
-  for (const d of [getDataDir(), getThumbsDir(), getBackupDir(), getLogDir(), getFilamentImagesDir()]) {
+  for (const d of [getDataDir(), getThumbsDir(), getBackupDir(), getLogDir(), getFilamentImagesDir(), getSlicedThumbsDir()]) {
     try { fs.mkdirSync(d, { recursive: true }); } catch (_) { /* 只读环境忽略 */ }
   }
 }
@@ -46,4 +49,5 @@ module.exports = {
   getProjectRoot, getDataDir, setDataDir, ensureDirs,
   getLibraryPath, getSettingsPath, getThumbsDir, getBackupDir, getLogDir,
   getFilamentsPath, getFilamentImagesDir, getBuiltinFilamentsDir, getReceiptsPath,
+  getSlicedPath, getSlicedThumbsDir,
 };

@@ -26,6 +26,13 @@ export const state = {
   items: [],
   total: 0,
   facets: {},
+  // 27 · 切片模型：独立集合，绝不复用 items/total，避免模型库计数被污染
+  slicedItems: [],
+  slicedTotal: 0,
+  slicedStats: {},
+  slicedFolders: [],
+  slicedLoaded: false,
+  slicedAutoScanDone: false,
   // 卡片价格缓存（docs/14）：批量 modelsCosts 一次取回，卡片同步渲染时读这里，
   // 不写库、不进备份。改耗材价 / 分配耗材后由 app.js 重拉。
   costs: {},
@@ -34,7 +41,7 @@ export const state = {
   view: 'grid',
   cardSize: 220,
   theme: 'light',
-  contentMode: 'normal', // normal | duplicates | variants | broken | missing | receipts
+  contentMode: 'normal', // normal | duplicates | variants | broken | missing | receipts | sliced
   // 特殊视图的页头统计（重复/变体按「组 · 文件」显示，不能拿 state.total 当模型数）
   specialMeta: null,
   settingsOpen: false,

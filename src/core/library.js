@@ -186,6 +186,20 @@ class LibraryService {
     const printStatuses = Array.isArray(Q.printStatuses) ? Q.printStatuses : [];
     const statuses = Array.isArray(Q.statuses) ? Q.statuses : [];
     const ratingMin = Number(Q.ratingMin) || 0;
+    // 0 / null / '' 都是「没有这个筛选」，不是字面值 0。
+    // 旧侧栏切视图时曾把 sizeMax / printedFrom 清成 0 / null，若这里按数字处理，
+    // 会把所有文件都判成超出尺寸、或把所有未打印模型都筛掉，表现为「全部模型 0 个」。
+    const positiveNumber = (v) => {
+      if (v == null || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const printedFrom = positiveNumber(Q.printedFrom);
+    const printedTo = positiveNumber(Q.printedTo);
+    const createdFrom = positiveNumber(Q.createdFrom);
+    const createdTo = positiveNumber(Q.createdTo);
+    const sizeMin = positiveNumber(Q.sizeMin);
+    const sizeMax = positiveNumber(Q.sizeMax);
 
     // 文件被手动删掉的记录默认不再出现在任何普通视图里（用户要求「直接消失」），
     // 只有「失效文件」维护视图（smart=missing）或显式按 status=missing 筛选时才列出来，
@@ -219,16 +233,16 @@ class LibraryService {
       if (ratingMin > 0 && (Number(rec.rating) || 0) < ratingMin) continue;
 
       // F · 自然语言搜索解析出来的结构化条件
-      if (Number.isFinite(Number(Q.printedFrom)) || Number.isFinite(Number(Q.printedTo))) {
+      if (printedFrom != null || printedTo != null) {
         const at = Number(rec.lastPrintedAt) || 0;
         if (!at) continue;
-        if (Number.isFinite(Number(Q.printedFrom)) && at < Number(Q.printedFrom)) continue;
-        if (Number.isFinite(Number(Q.printedTo)) && at > Number(Q.printedTo)) continue;
+        if (printedFrom != null && at < printedFrom) continue;
+        if (printedTo != null && at > printedTo) continue;
       }
-      if (Number.isFinite(Number(Q.createdFrom)) || Number.isFinite(Number(Q.createdTo))) {
+      if (createdFrom != null || createdTo != null) {
         const at = Number(rec.createdAt) || 0;
-        if (Number.isFinite(Number(Q.createdFrom)) && at < Number(Q.createdFrom)) continue;
-        if (Number.isFinite(Number(Q.createdTo)) && at > Number(Q.createdTo)) continue;
+        if (createdFrom != null && at < createdFrom) continue;
+        if (createdTo != null && at > createdTo) continue;
       }
       if (Array.isArray(Q.colorHues) && Q.colorHues.length) {
         const colors = (rec.meta && Array.isArray(rec.meta.filamentColors)) ? rec.meta.filamentColors : [];
@@ -256,8 +270,8 @@ class LibraryService {
         const colors = (rec.meta && Array.isArray(rec.meta.filamentColors)) ? rec.meta.filamentColors : [];
         if (colors.length !== Number(Q.colorsCount)) continue;
       }
-      if (Number.isFinite(Number(Q.sizeMin)) && (Number(rec.size) || 0) < Number(Q.sizeMin)) continue;
-      if (Number.isFinite(Number(Q.sizeMax)) && (Number(rec.size) || 0) > Number(Q.sizeMax)) continue;
+      if (sizeMin != null && (Number(rec.size) || 0) < sizeMin) continue;
+      if (sizeMax != null && (Number(rec.size) || 0) > sizeMax) continue;
       if (Q.author) {
         const a = String(rec.author || (rec.meta && rec.meta.designer) || '').toLowerCase();
         if (!a.includes(String(Q.author).toLowerCase())) continue;
@@ -522,10 +536,17 @@ class LibraryService {
     return { removed };
   }
 
+  /** 旧版本把 .gcode.3mf 当模型扫进来了；这些记录应迁到切片模型，不在全部模型里露出。 */
+  findSlicedRecords() {
+    return this._all()
+      .filter((r) => r && U.isSlicedFile(r.fileName || r.path))
+      .map((r) => ({ id: r.id, path: r.path, fileName: r.fileName, aliasOf: r.aliasOf || null }));
+  }
+
   async relink(id, newPath) {
     const target = U.normalizePath(newPath);
-    if (U.extName(target) !== '.3mf') {
-      throw new Error('重新定位失败：目标文件不是 .3mf 格式：' + target);
+    if (!U.isModel3mf(target)) {
+      throw new Error('重新定位失败：目标文件不是普通 .3mf 模型：' + target);
     }
     let st;
     try { st = fs.statSync(target); }
@@ -612,7 +633,7 @@ class LibraryService {
           if (ignore.has(e.name.toLowerCase())) continue;
           await walk(full, depth + 1);
         } else if (e.isFile()) {
-          if (U.extName(e.name) !== '.3mf') continue;
+          if (!U.isModel3mf(e.name)) continue;
           let stat;
           try { stat = await fsp.stat(full); } catch (_) { continue; }
           consider(full, e.name, stat);

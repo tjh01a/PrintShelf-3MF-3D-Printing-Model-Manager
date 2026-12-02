@@ -11,6 +11,7 @@ import { openDetail } from './detail.js';
 
 const SMART_LABELS = {
   all: tr('全部模型'), favorites: tr('收藏'), recentOpened: tr('最近打开'),
+  sliced: tr('切片模型'),
   unprinted: tr('未打印'), uncategorized: tr('未分类'), untagged: tr('未打标签'),
   recent: tr('最近 7 天'), printed: tr('已完成打印'), rated: tr('已评分'),
   duplicates: tr('重复文件'), variants: tr('同款变体'), broken: tr('损坏文件'), missing: tr('失效文件'),
@@ -82,16 +83,34 @@ export function syncToolbar() {
     // 回执视图里 state.total 是「智能视图匹配到的模型数」，写成「个模型」会让人以为
     // 回执页在显示模型。这里按当前视图换成对应单位。
     const isReceipts = state.contentMode === 'receipts';
+    const isSliced = state.contentMode === 'sliced';
     const special = (state.contentMode === 'duplicates' || state.contentMode === 'variants')
       ? state.specialMeta : null;
-    const n = isReceipts ? receiptsCount() : state.total;
+    const n = isReceipts ? receiptsCount() : (isSliced ? state.slicedTotal : state.total);
     if (special) {
       sub.textContent = tr('共 ') + special.groups + tr(' 组 · ') + special.files + tr(' 个文件')
         + (hasFilters() ? tr(' · 已筛选') : '');
     } else {
-      sub.textContent = tr('共 ') + n + (isReceipts ? tr(' 条回执') : tr(' 个模型')) + (hasFilters() ? tr(' · 已筛选') : '');
+      const unit = isReceipts ? tr(' 条回执') : (isSliced ? tr(' 个切片') : tr(' 个模型'));
+      sub.textContent = tr('共 ') + n + unit + (hasFilters() ? tr(' · 已筛选') : '');
     }
   }
+
+  const isSlicedMode = state.contentMode === 'sliced';
+  const quickLabel = qs('#btn-quick-add span');
+  if (quickLabel) quickLabel.textContent = isSlicedMode ? tr('添加切片目录') : tr('添加目录');
+  const scanBtn = qs('#btn-scan');
+  if (scanBtn) scanBtn.title = isSlicedMode ? tr('重新扫描切片文件 (F5)') : tr('重新扫描 (F5)');
+  const searchInput = qs('#search-input');
+  if (searchInput) {
+    searchInput.placeholder = isSlicedMode
+      ? tr('搜索切片名称、打印机、耗材…')
+      : tr('搜索名称、备注、标签、作者…');
+  }
+  qsa('#sort-select [data-sliced-sort]').forEach((o) => { o.hidden = !isSlicedMode; });
+  qsa('#sort-select [data-model-sort]').forEach((o) => { o.hidden = isSlicedMode; });
+  const selAllBtn = qs('#btn-select-all');
+  if (selAllBtn) selAllBtn.hidden = isSlicedMode;
 
   const chips = qs('#filter-chips');
   if (chips) chips.innerHTML = filterChipsHtml();
@@ -110,8 +129,9 @@ export function syncToolbar() {
   if (slider && slider.value !== String(state.cardSize)) slider.value = String(state.cardSize);
 
   const input = qs('#search-input');
-  if (input && document.activeElement !== input && input.value !== state.query.keyword) {
-    input.value = state.query.keyword;
+  if (input && document.activeElement !== input) {
+    const kw = state.query.keyword || '';
+    if (input.value !== kw) input.value = kw;
   }
   const searchClear = qs('#search-clear');
   if (searchClear) searchClear.hidden = !state.query.keyword;
@@ -126,6 +146,14 @@ async function applyKeyword() {
   const kw = input ? input.value.trim() : '';
   const prevSigs = NL_KEYS.map((k) => state.query[k]).join('|') + '#' + state.query.keyword;
   if (kw === state.query.keyword && !kw) return;
+  // 切片模块没有模型字段，别把「红色 / 已打印」这类自然语言条件带进去。
+  if (state.contentMode === 'sliced') {
+    if (kw === state.query.keyword) return;
+    setState({ query: { ...state.query, keyword: kw } }, 'query');
+    syncToolbar();
+    emitRefresh('keyword');
+    return;
+  }
   const cfg = (state.settings && state.settings.search) || {};
   const useNL = cfg.naturalLanguage !== false;
 
@@ -152,6 +180,15 @@ async function applyKeyword() {
   emitRefresh('keyword');
 }
 function clearFilters() {
+  // 切片视图只有搜索词属于它自己；清除时不要顺手把 smart 切回「全部模型」。
+  if (state.contentMode === 'sliced') {
+    setState({ query: { ...state.query, keyword: '' } }, 'query');
+    const input = qs('#search-input');
+    if (input) input.value = '';
+    syncToolbar();
+    emitRefresh('clear');
+    return;
+  }
   setState({
     query: {
       ...state.query, keyword: '', categoryId: null, tagIds: [], printStatuses: [],

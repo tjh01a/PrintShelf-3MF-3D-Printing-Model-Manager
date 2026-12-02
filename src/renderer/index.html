@@ -80,6 +80,7 @@
   <link rel="stylesheet" href="styles/devices.css">
   <link rel="stylesheet" href="styles/device-hub.css">
   <link rel="stylesheet" href="styles/filaments.css">
+  <link rel="stylesheet" href="styles/sliced.css">
   <link rel="stylesheet" href="styles/onboarding.css">
   <!-- 最后加载：简洁化规则以 html[data-iconset] 为前缀、动效以 html[data-motion-effective]
        为前缀，两个设置项切到 legacy / off 即可一键回到改造前界面。详见 docs/11。 -->
@@ -153,6 +154,7 @@
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /> <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" /> <path d="M7 3v4a1 1 0 0 0 1 1h7" /></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+  <symbol id="i-slice" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z" /> <path d="m2 12 10 5 10-5" /> <path d="M2 17l10 5 10-5" /> <path d="m8 9.5 8 4.5" /></symbol>
   <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="m18 14 4 4-4 4" /> <path d="m18 2 4 4-4 4" /> <path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22" /> <path d="M2 6h1.972a4 4 0 0 1 3.6 2.2" /> <path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45" /></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
@@ -363,14 +365,16 @@
             <select id="sort-select" class="select" data-i18n-aria="排序字段" aria-label="排序字段">
               <option value="createdAt" data-i18n="添加时间">添加时间</option>
               <option value="name" data-i18n="名称">名称</option>
-              <option value="category" data-i18n="分类">分类</option>
+              <option value="category" data-model-sort data-i18n="分类">分类</option>
               <option value="size" data-i18n="文件大小">文件大小</option>
               <option value="mtime" data-i18n="文件修改时间">文件修改时间</option>
-              <option value="lastOpenedAt" data-i18n="最近打开">最近打开</option>
-              <option value="lastPrintedAt" data-i18n="最近打印">最近打印</option>
-              <option value="rating" data-i18n="评分">评分</option>
-              <option value="printCount" data-i18n="打印次数">打印次数</option>
-              <option value="openCount" data-i18n="打开次数">打开次数</option>
+              <option value="plates" data-sliced-sort hidden data-i18n="切片盘数">切片盘数</option>
+              <option value="weightG" data-sliced-sort hidden data-i18n="耗材重量">耗材重量</option>
+              <option value="lastOpenedAt" data-model-sort data-i18n="最近打开">最近打开</option>
+              <option value="lastPrintedAt" data-model-sort data-i18n="最近打印">最近打印</option>
+              <option value="rating" data-model-sort data-i18n="评分">评分</option>
+              <option value="printCount" data-model-sort data-i18n="打印次数">打印次数</option>
+              <option value="openCount" data-model-sort data-i18n="打开次数">打开次数</option>
             </select>
           </label>
           <button id="btn-sort-dir" class="icon-btn" data-i18n-title="切换升序/降序" title="切换升序/降序"><svg class="ico"><use href="#i-chevron-down"/></svg></button>

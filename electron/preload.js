@@ -15,6 +15,8 @@ const METHODS = [
   'views', 'viewSave', 'viewDelete',
   'scanStart', 'scanCancel', 'scanStatus',
   'folders', 'folderAdd', 'folderUpdate', 'folderRemove', 'watchRefresh',
+  'slicedList', 'slicedStats', 'slicedFolders', 'slicedFolderAdd', 'slicedFolderRemove',
+  'slicedScan', 'slicedScanStatus', 'slicedGet', 'slicedRemove', 'slicedReveal', 'slicedOpen',
   'drivesList',
   'thumbRegenerate', 'thumbStats', 'thumbPrune',
   'slicers', 'slicerDetect', 'slicerAdd', 'slicerUpdate', 'slicerRemove',
@@ -50,6 +52,7 @@ const METHODS = [
 const EVENTS = [
   'scan:progress', 'scan:done', 'lib:changed', 'watcher:changed',
   'app:toast', 'app:error', 'app:ready', 'boot:stage',
+  'sliced:progress', 'sliced:changed',
   'mesh:progress', 'mesh:log', 'mesh:done', 'mesh:error',
   'u1:progress', 'u1:log', 'u1:cancelled',
   'printers:update', 'printers:changed', 'printers:notify',

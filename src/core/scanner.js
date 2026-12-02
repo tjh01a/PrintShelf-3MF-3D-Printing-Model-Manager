@@ -227,7 +227,7 @@ class Scanner extends EventEmitter {
   async scanFiles(filePaths) {
     const list = (Array.isArray(filePaths) ? filePaths : [filePaths])
       .map((p) => utils.normalizePath(p))
-      .filter((p) => p && /\.3mf$/i.test(p));
+      .filter((p) => p && utils.isModel3mf(p));
     if (!list.length) return { added: 0, updated: 0, unchanged: 0, missing: 0, removed: 0, failed: 0, duration: 0, files: [] };
     const settings = (typeof this.store.getSettings === 'function' && this.store.getSettings()) || {};
     const folders = (settings.folders || []).filter((f) => f && f.enabled !== false);
@@ -321,7 +321,7 @@ class Scanner extends EventEmitter {
             continue;
           }
           if (!de.isFile()) continue;
-          if (!/\.3mf$/i.test(de.name)) continue;         // 只收 .3mf，大小写不敏感
+          if (!utils.isModel3mf(de.name)) continue;         // 只收普通 .3mf；.gcode.3mf 归切片模型
           diskFiles.push({ path: full, name: de.name });
         }
       };

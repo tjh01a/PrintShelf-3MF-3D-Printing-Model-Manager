@@ -22,6 +22,7 @@ import { mountMonitorBar } from './components/monitorbar.js';
 import { mountOnboarding, maybeStartOnboarding, isOnboardingOpen } from './components/onboarding.js';
 import { mountLightbox, openLightbox, closeLightbox, isLightboxOpen } from './views/lightbox.js';
 import { mountSpecialView, renderSpecialView, unmountSpecialView } from './views/duplicates.js';
+import { mountSliced, renderSliced, unmountSliced } from './views/sliced.js';
 import { mountReceipts, renderReceipts, receiptsCount, unmountReceipts } from './views/receipts.js';
 import { mountToast } from './components/toast.js';
 import { isModalOpen, confirmDialog, promptDialog } from './components/modal.js';
@@ -70,9 +71,11 @@ export function init() {
   try {
     mountToast();          // 尽早注册，避免早期提示丢失
     mountGrid();
+    mountSliced();
     // 与 mountGrid 对称：窗口关闭时解绑网格的委托、观察器与计时器
     window.addEventListener('pagehide', () => {
       unmountGrid();
+      unmountSliced();
       unmountReceipts();
       unmountSpecialView();
       unmountDetail();
@@ -210,6 +213,8 @@ async function bootstrap() {
     libraryVersion: Number(s.libraryVersion) || 0,
     stats: s.stats || {},
     smartCounts: s.smartCounts || {},
+    slicedStats: (s.sliced && s.sliced.stats) || {},
+    slicedFolders: (s.sliced && s.sliced.folders) || [],
     folders: s.folders || (s.settings && s.settings.folders) || [],
     slicers: s.slicers || [],
     backups: s.backups || [],
@@ -484,17 +489,27 @@ async function doRefresh(reason) {
   const smart = state.query.smart;
   // 「已完成打印」走打印回执视图（docs/13）；重复 / 同款变体 / 损坏 / 失效走各自特殊视图
   const SPECIAL_MODES = { duplicates: true, missing: true, variants: true, broken: true };
-  const mode = smart === 'printed' ? 'receipts'
-    : (SPECIAL_MODES[smart] ? smart : 'normal');
+  const mode = smart === 'sliced' ? 'sliced'
+    : (smart === 'printed' ? 'receipts'
+      : (SPECIAL_MODES[smart] ? smart : 'normal'));
   const prevMode = state.contentMode;
   state.contentMode = mode;
+  if (prevMode !== mode) {
+    // 统计条在模型/切片之间切换时必须强制重画，否则同签名会跳过、留下上一模块的数字。
+    lastStatsSig = '';
+    lastSlicedStatsSig = '';
+  }
   // 视图切换时退出长按编辑模式：回执 id 与模型 id 不能共用同一批勾选
   if (prevMode && prevMode !== mode && state.editMode) exitEditMode();
+  if (mode === 'sliced' && state.selection.size) state.selection.clear();
+  // 进入切片前把模型卡片摘下来，回到“全部模型”时可直接复用已解码的 DOM。
+  if (mode === 'sliced' && prevMode !== 'sliced') invalidateGridCache();
 
   if (!hasShelf) {
     // 浏览器直接打开调试：不反复发请求，仅用空数据渲染，不白屏
     setState({ items: [], total: 0, facets: {} }, 'refresh');
     if (mode === 'receipts') renderReceipts();
+    else if (mode === 'sliced') renderSliced();
     else if (mode !== 'normal') renderSpecialView(mode);
     else renderGrid();
     renderSidebar();
@@ -506,6 +521,47 @@ async function doRefresh(reason) {
   }
 
   let ok = false;
+  // 27 · 切片模型：走独立 IPC，绝不调用 query/stats/smartCounts/modelsCosts，
+  // 否则模型库的 175 个计数会被切片文件污染。
+  if (mode === 'sliced') {
+    const allowedSorts = new Set(['createdAt', 'name', 'size', 'mtime', 'plates', 'weightG']);
+    if (!allowedSorts.has(state.query.sortBy)) {
+      state.query.sortBy = 'createdAt';
+    }
+    let res = null;
+    try {
+      res = await api.slicedList({
+        keyword: state.query.keyword || '',
+        sortBy: state.query.sortBy,
+        sortDir: state.query.sortDir,
+      });
+    } catch (_) { /* api 层已统一提示 */ }
+    const data = res || { items: [], total: 0, stats: state.slicedStats, folders: state.slicedFolders };
+    const shouldAutoScan = !!(data.folders && data.folders.length) && !state.slicedAutoScanDone;
+    setState({
+      slicedItems: data.items || [],
+      slicedTotal: Number(data.total) || 0,
+      slicedStats: data.stats || state.slicedStats || {},
+      slicedFolders: data.folders || state.slicedFolders || [],
+      slicedLoaded: true,
+      slicedAutoScanDone: state.slicedAutoScanDone || shouldAutoScan,
+    }, 'refresh');
+    if (shouldAutoScan) {
+      // 首次进入切片模块时后台扫一次，不阻塞首屏；扫描完成会推 sliced:changed。
+      Promise.resolve(api.slicedScan({})).catch(() => {});
+    }
+    clearTimeout(skeletonTimer);
+    skeletonTimer = null;
+    renderSliced();
+    renderSidebar();
+    syncToolbar();
+    syncBulkbar();
+    renderStats();
+    updateEmptyState();
+    updateStatusBar();
+    return;
+  }
+
   // 空库首屏/慢查询：250ms 后还没有卡片才显示骨架，正常快路径不闪一下。
   // 已有内容的筛选刷新不替换卡片，避免打断滚动和缩略图缓存。
   if (!(state.items && state.items.length)) {
@@ -595,6 +651,7 @@ async function doRefresh(reason) {
 
 // ---------- 顶部统计条 ----------
 let lastStatsSig = '';
+let lastSlicedStatsSig = '';
 let lastStatValues = null;   // 上一轮各项数值，用于「变化才弹一下」
 
 /** 统计项是否正好对应当前筛选，用来给按钮一个轻量选中态。 */
@@ -655,6 +712,39 @@ function renderStats() {
   const cells = qs('#stats-cells');
   if (!bar || !cells) return;
   const ui = (state.settings && state.settings.ui) || {};
+
+  // 27 · 切片模型统计：全部静态展示，不能套用模型库的按状态筛选。
+  if (state.contentMode === 'sliced') {
+    const ss = state.slicedStats || {};
+    const sig = JSON.stringify([ui.showStats !== false, ss.total, ss.totalPlates,
+      ss.totalSize, ss.printers && ss.printers.length, ss.totalWeightG]);
+    if (sig === lastSlicedStatsSig) { syncBulkbar(); return; }
+    lastSlicedStatsSig = sig;
+    if (ui.showStats === false || !ss.total) {
+      cells.innerHTML = '';
+      cells.hidden = true;
+      bar.hidden = true;
+      syncBulkbar();
+      return;
+    }
+    const list = [
+      { value: ss.total || 0, label: tr('切片文件'), accent: true },
+      { value: ss.totalPlates || 0, label: tr('切片盘数') },
+      { value: fmtBytes(ss.totalSize || 0), label: tr('占用空间') },
+      { value: (ss.printers || []).length || 0, label: tr('适用打印机') },
+      { value: Number(ss.totalWeightG) > 0 ? Number(ss.totalWeightG).toFixed(1) + ' g' : '—', label: tr('耗材预估') },
+    ];
+    cells.innerHTML = list.map((c) =>
+      '<div class="stat' + (c.accent ? ' accent' : '') + ' is-static">' +
+        '<span class="stat-value">' + escapeHtml(String(c.value)) + '</span>' +
+        '<span class="stat-label">' + escapeHtml(c.label) + '</span>' +
+      '</div>').join('');
+    cells.hidden = false;
+    bar.hidden = false;
+    syncBulkbar();
+    return;
+  }
+
   const s = state.stats || {};
   // 统计条每次刷新都重建 7~9 个节点；数据没变就直接跳过（勾选态由 syncBulkbar 负责）
   const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize,
@@ -746,6 +836,67 @@ function updateEmptyState() {
   const empty = qs('#empty-state');
   if (!empty) return;
   const content = qs('#content');
+  const addBtn = qs('#empty-add');
+  const demoBtn = qs('#empty-demo');
+  const pickBtn = qs('#empty-models-add');
+  const setAddLabel = (text) => {
+    const span = addBtn && addBtn.querySelector('span');
+    if (span) span.textContent = text;
+    else if (addBtn) addBtn.textContent = text;
+  };
+  if (state.contentMode === 'sliced') {
+    const hasFolder = !!(state.slicedFolders && state.slicedFolders.length);
+    const isSearching = !!(state.query.keyword || '').trim();
+    const isEmpty = (state.slicedTotal || 0) === 0;
+    if (!isEmpty) {
+      empty.hidden = true;
+      if (content) content.hidden = false;
+      return;
+    }
+    empty.hidden = false;
+    if (content) content.hidden = false;
+    const title = qs('#empty-title');
+    const desc = qs('#empty-desc');
+    if (title) {
+      title.textContent = isSearching ? tr('没有符合条件的切片')
+        : (hasFolder ? tr('这个切片目录里还没有文件') : tr('还没有切片模型'));
+    }
+    if (desc) {
+      desc.textContent = isSearching
+        ? tr('试试清除搜索，或换一个文件名 / 打印机 / 耗材关键词。')
+        : (hasFolder
+          ? tr('目录里目前没有 .gcode 或 .gcode.3mf 文件；放入切片文件后点「重新扫描」。')
+          : tr('添加一个存放 .gcode / .gcode.3mf 的文件夹，PrintShelf 会索引它们，供后续直接发送到打印机。'));
+    }
+    if (addBtn) {
+      addBtn.hidden = false;
+      setAddLabel(tr('添加切片文件夹'));
+    }
+    if (demoBtn) {
+      demoBtn.hidden = !hasFolder;
+      demoBtn.textContent = tr('重新扫描');
+    }
+    if (pickBtn) pickBtn.hidden = true;
+    let clearBtn = qs('#empty-clear');
+    if (!clearBtn) {
+      const actions = qs('.empty-actions', empty);
+      if (actions) {
+        clearBtn = document.createElement('button');
+        clearBtn.id = 'empty-clear';
+        clearBtn.type = 'button';
+        clearBtn.className = 'btn btn-primary';
+        clearBtn.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:clearfilters')));
+        actions.appendChild(clearBtn);
+      }
+    }
+    if (clearBtn) {
+      clearBtn.hidden = !isSearching;
+      clearBtn.className = 'btn btn-primary';
+      clearBtn.textContent = tr('清除搜索');
+    }
+    return;
+  }
+
   const isEmpty = state.total === 0 && state.contentMode === 'normal';
   if (!isEmpty) {
     empty.hidden = true;
@@ -754,6 +905,9 @@ function updateEmptyState() {
   }
   empty.hidden = false;
   if (content) content.hidden = false;
+  // 从切片模块回来时，恢复空状态按钮的模型语义
+  if (addBtn) setAddLabel(tr('添加模型文件夹'));
+  if (demoBtn) demoBtn.textContent = tr('扫描工作区示例');
   const everAdded = (state.folders && state.folders.length > 0) ||
     (state.stats && (state.stats.total || 0) > 0);
   const never = !everAdded;
@@ -774,9 +928,6 @@ function updateEmptyState() {
         ? tr('点下面的按钮，在完整列表里勾选要加入的模型；也可以在「全部模型」里把卡片直接拖到这个分类上。')
         : tr('试试清除筛选条件，或更换搜索关键词。'));
   }
-  const addBtn = qs('#empty-add');
-  const demoBtn = qs('#empty-demo');
-  const pickBtn = qs('#empty-models-add');
   if (addBtn) addBtn.hidden = !never;
   if (demoBtn) demoBtn.hidden = !never;
   if (pickBtn) pickBtn.hidden = !catEmpty;
@@ -831,6 +982,11 @@ function updateStatusBar() {
     if (state.contentMode === 'receipts') {
       // 回执 id 和模型 id 是两套口径，底栏不能继续写「共 N 个模型」
       count.textContent = tr('共 ') + receiptsCount() + tr(' 条回执');
+      return;
+    }
+    if (state.contentMode === 'sliced') {
+      count.textContent = tr('共 ') + (state.slicedTotal || 0) + tr(' 个切片')
+        + (state.query.keyword ? tr(' · 已筛选') : '');
       return;
     }
     const special = (state.contentMode === 'duplicates' || state.contentMode === 'variants')
@@ -946,6 +1102,18 @@ async function quickAdd() {
   try {
     const dir = await api.pickFolder();
     if (!dir) return;
+    if (state.contentMode === 'sliced') {
+      const folder = await api.slicedFolderAdd(dir);
+      emitToast('success', tr('已添加切片目录：') + dir);
+      setState({
+        slicedFolders: folder && folder.id
+          ? [...(state.slicedFolders || []).filter((f) => f.id !== folder.id), folder]
+          : state.slicedFolders,
+      }, 'sliced-folders');
+      emitRefresh('sliced-folders');
+      await api.slicedScan({});
+      return;
+    }
     await api.folderAdd(dir);
     emitToast('success', tr('已添加目录：') + dir);
     await reloadFolders();
@@ -955,6 +1123,12 @@ async function quickAdd() {
 }
 async function addDemo() {
   try {
+    if (state.contentMode === 'sliced') {
+      await api.slicedScan({ force: true });
+      emitToast('success', tr('切片目录已重新扫描'));
+      emitRefresh('sliced-scan');
+      return;
+    }
     // 不再硬编码开发机路径：让用户自己选目录
     const dir = await api.pickFolder();
     if (!dir) return;
@@ -967,6 +1141,13 @@ async function addDemo() {
 }
 async function startScan(force) {
   try {
+    if (state.contentMode === 'sliced') {
+      // 切片扫描进度由 sliced 视图自己的进度条接收，不能复用模型扫描条；
+      // 模型扫描条没有对应的 sliced:done 事件，用过一次就会一直停在 100%。
+      await api.slicedScan({ force: !!force });
+      emitRefresh('sliced-scan');
+      return;
+    }
     state.scanning = true;
     showScanProgress(0, tr('正在扫描…'));
     updateStatusBar();
@@ -995,7 +1176,9 @@ function toggleTheme() {
 function bindScanProgress() {
   window.addEventListener('shelf:scanprogress', (e) => {
     const d = (e && e.detail) || {};
-    if (d.done) {
+    // scanner 的最后一帧是 phase='done'，而 scan:done 事件可能比它晚到；
+    // 只认 d.done 会让「扫描完成 100%」的进度条一直挂在页面上。
+    if (d.done || d.phase === 'done' || d.phase === 'cancelled') {
       state.scanning = false;
       hideScanProgress();
       updateStatusBar();

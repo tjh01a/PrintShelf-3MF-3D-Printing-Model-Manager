@@ -54,6 +54,16 @@ function safeFileName(name) {
 function baseName(p) { return path.basename(String(p), path.extname(String(p))); }
 function extName(p) { return path.extname(String(p)).toLowerCase(); }
 
+/** .gcode.3mf 也是 3MF，但它是切片容器，应该进「切片模型」而不是模型库。 */
+function isSlicedFile(p) {
+  return /\.gcode\.3mf$/i.test(String(p || '')) || /\.gcode$/i.test(String(p || ''));
+}
+/** 只有普通 .3mf 才是模型；.gcode.3mf 必须排除。 */
+function isModel3mf(p) {
+  return /\.3mf$/i.test(String(p || '')) && !isSlicedFile(p);
+}
+
+
 /** 归一化文件名，用于"疑似重复"判定 */
 function similarNameKey(name) {
   return String(name || '')
@@ -135,5 +145,6 @@ async function mapLimit(items, limit, worker) {
 module.exports = {
   sha1, sha1Buffer, hashFile, now, uid, normalizePath, pathKey,
   safeFileName, baseName, extName, similarNameKey, escapeRegExp, clamp,
+  isSlicedFile, isModel3mf,
   formatBytes, formatDate, formatRelative, debounce, withTimeout, mapLimit,
 };

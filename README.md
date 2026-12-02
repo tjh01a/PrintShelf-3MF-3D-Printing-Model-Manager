@@ -21,6 +21,7 @@ PrintShelf 把它们扫进一个图库：有缩略图、有分类、有搜索，
 - **拖一下就分类**：把卡片拖到左侧分类或标签，松手完成归类。
 - **重复和同款变体不刷屏**：内容相同的模型合并成「副本」；改色、缩放、换姿势导出的同款，也能按缩略图归到一起。
 - **一键送切片**：Bambu Studio、OrcaSlicer、快造 Orca 都能配；卡片上直接打开。
+- **切片模型单独归库**：`.gcode` / `.gcode.3mf` 只出现在「切片模型」，不会混进全部模型；自动识别 Bambu Studio、OrcaSlicer 等切片软件并显示标识。
 - **坏文件有地方管**：解析失败的 3MF 可以重试、尝试修复、移入隔离区或回收站，不会只留一张占位卡。
 - **打印完自动记账**：打印状态、耗时、用料、成本、回执和温度曲线都能回看；还能按回执自动扣耗材库存。
 - **找模型更省事**：支持自然语言搜索（“上个月打印过的绿色收纳盒”）和以图搜图。
@@ -32,8 +33,8 @@ PrintShelf 把它们扫进一个图库：有缩略图、有分类、有搜索，
 
 到 [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) 下载最新版：
 
-- **安装版**：`3MF-Model-Manager-1.2.4-setup.exe`，双击按向导安装。
-- **绿色版**：`3MF-Model-Manager-1.2.4-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
+- **安装版**：`3MF-Model-Manager-1.2.5-setup.exe`，双击按向导安装。
+- **绿色版**：`3MF-Model-Manager-1.2.5-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
 
 > 发布包文件名用英文，是为了兼容 GitHub；软件界面、窗口标题和快捷方式仍是中文。
 

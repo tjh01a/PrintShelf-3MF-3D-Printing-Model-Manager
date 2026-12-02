@@ -16,6 +16,7 @@ const Store = require('../src/core/store');
 const LibraryService = require('../src/core/library');
 const ThumbnailService = require('../src/core/thumbs');
 const Scanner = require('../src/core/scanner');
+const SlicedService = require('../src/core/sliced');
 const SlicerService = require('../src/core/slicer');
 const FolderWatcher = require('../src/core/watcher');
 const cpaths = require('../src/core/paths');
@@ -84,6 +85,24 @@ class Services extends EventEmitter {
     await this.store.init();
     stage('store', 34);
     this.library = new LibraryService({ store: this.store });
+    // 27 · 切片模型：独立数据文件，不写入 library.json，避免污染模型库统计
+    this.sliced = new SlicedService();
+    await this.sliced.init();
+    this.sliced.on('progress', (p) => this.emitToRenderer('sliced:progress', p));
+    this.sliced.on('changed', (p) => this.emitToRenderer('sliced:changed', p));
+    // 旧版本把 .gcode.3mf 当普通 3MF 扫进了模型库。启动时先补迁到切片索引，
+    // 再从模型库移除；源文件只读、不复制、不删除。
+    try {
+      this._gcodeMigration = await this.migrateGcodeFromLibrary();
+    } catch (e) {
+      this._gcodeMigration = { error: (e && e.message) || String(e) };
+    }
+    // 旧切片记录没有切片软件标识时补解析一次，卡片才能显示 Bambu / Orca 等 logo。
+    try {
+      this._slicerRefresh = await this.sliced.refreshSlicerInfo();
+    } catch (e) {
+      this._slicerRefresh = { error: (e && e.message) || String(e) };
+    }
     // I · 成就：独立文件，首次解锁写盘
     this.achievements = new Achievements(path.join(cpaths.getDataDir(), 'achievements.json'));
     // 耗材库 / 回执：独立文件，不进 library 备份机制（用户 2026-11-16 确认）
@@ -233,6 +252,7 @@ class Services extends EventEmitter {
     try { if (this.printers) this.printers.stop(); } catch (_) { /* 忽略 */ }
     try { if (this.watcher) await this.watcher.stop(); } catch (_) { /* 忽略 */ }
     try { if (this.scanner) this.scanner.dispose(); } catch (_) { /* 忽略 */ }
+    try { if (this.sliced) await this.sliced.flush(); } catch (_) { /* 忽略 */ }
     try { if (this.store) await this.store.saveLibrary(); } catch (_) { /* 忽略 */ }
   }
 
@@ -382,6 +402,22 @@ class Services extends EventEmitter {
     };
   }
 
+  /**
+   * 把旧模型库里的 .gcode / .gcode.3mf 记录迁入切片索引，再从模型库移除。
+   * 源文件不复制、不删除；迁不动的记录不动，避免误删用户入口。
+   */
+  async migrateGcodeFromLibrary() {
+    const recs = this.library.findSlicedRecords();
+    if (!recs.length) return { moved: 0, removed: 0, failed: [] };
+    const result = await this.sliced.importFiles(recs.map((r) => r.path));
+    const okCount = (result.added || 0) + (result.updated || 0) + (result.unchanged || 0);
+    if (!okCount) {
+      return { moved: 0, removed: 0, failed: result.failed, error: '切片索引导入失败，模型库记录保持不变' };
+    }
+    const removed = await this.library.remove(recs.map((r) => r.id));
+    return { moved: okCount, removed: removed.removed || 0, failed: result.failed };
+  }
+
   bootstrap() {
     const info = this.getInfo();
     return {
@@ -399,6 +435,11 @@ class Services extends EventEmitter {
       slicers: this.slicer.list(),
       backups: this.store.listBackups(),
       scanStatus: this.scanStatus(),
+      sliced: {
+        stats: this.sliced.stats(),
+        folders: this.sliced.folders(),
+        scanStatus: this.sliced.scanStatus(),
+      },
     };
   }
 

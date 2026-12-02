@@ -138,6 +138,78 @@
 .settings-nav .nav-item.active { background: var(--bg-elev); box-shadow: var(--shadow-sm); }
 .settings-nav .nav-item.active::before { left: -10px; }
 
+/* 左下角常驻更新按钮：独立于 tab 列表，固定在导航底部，比普通设置项更醒目 */
+.settings-nav-items { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-footer {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.settings-update-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 50px;
+  padding: 9px 10px;
+  text-align: left;
+  color: var(--accent-text);
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  border: 1px solid transparent;
+  border-radius: 10px;
+  box-shadow: 0 6px 14px rgba(79, 70, 229, .18);
+  cursor: pointer;
+  transition: filter var(--t) var(--ease), transform var(--t-fast) var(--ease),
+              box-shadow var(--t) var(--ease), background var(--t) var(--ease);
+}
+.settings-update-btn:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(79, 70, 229, .24);
+}
+.settings-update-btn:active { transform: translateY(0); }
+.settings-update-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-update-btn.is-latest { background: linear-gradient(135deg, var(--success), #059669); }
+.settings-update-btn.is-error { background: linear-gradient(135deg, var(--danger), #dc2626); }
+.settings-update-btn.is-checking .settings-update-ico .ico { animation: update-spin .8s linear infinite; }
+.settings-update-ico {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .18);
+}
+.settings-update-ico .ico { width: 16px; height: 16px; }
+.settings-update-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-update-text strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-update-text small {
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.2;
+  opacity: .78;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-update-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .22);
+}
+
 .settings-content {
   min-width: 0;
   min-height: 0;
@@ -497,6 +569,65 @@ img.detail-hero {
 .meta-grid .meta-value.mono, .meta-grid .meta-v.mono { font-size: 11px; }
 /* 跨整行的字段（完整路径） */
 .meta-grid .meta-wide { grid-column: 1 / -1; }
+
+/* 关于页：品牌头 / 隐私提示 / 快捷键，避免只有裸文字 */
+.about-logo { display: flex; align-items: center; gap: 10px; padding: 4px 0 14px; }
+.about-logo > .ico { flex: 0 0 auto; width: 34px; height: 34px; color: var(--accent); }
+.about-logo > div { min-width: 0; }
+.about-logo strong { display: block; font-size: 18px; line-height: 1.2; color: var(--text); }
+.about-logo span { display: block; margin-top: 2px; font-size: 12px; color: var(--text-mute); }
+.privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  background: var(--success-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.privacy-note .ico { flex: 0 0 auto; color: var(--success); margin-top: 1px; }
+.shortcut-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.shortcut kbd {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 2px 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text);
+  text-align: center;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--border);
+}
+.shortcut span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thumb-stats {
+  margin-top: 8px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-mute);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
 /* 路径 + 复制按钮：值可收缩省略，按钮永远留在面板内 */
 .meta-path {
   display: grid;
@@ -650,9 +781,17 @@ img.detail-hero {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
+  .settings-nav-items { flex-direction: row; flex-wrap: wrap; width: 100%; }
+  .settings-nav-footer {
+    flex: 1 0 100%;
+    margin-top: 0;
+    padding-top: 8px;
+    border-top: 0;
+  }
   .settings-nav .nav-item.active::before { left: 0; top: auto; bottom: 0; width: 100%; height: 2px; border-radius: 2px 2px 0 0; transform: none; }
   .settings-nav .nav-item { width: auto; }
   .meta-grid { grid-template-columns: 1fr; }
+  .shortcut-list { grid-template-columns: 1fr; }
   .dup-members { grid-template-columns: 1fr; }
   .lightbox-caption { max-width: 92vw; font-size: 12px; }
 }

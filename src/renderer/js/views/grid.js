@@ -337,7 +337,7 @@ function cardHtml(m) {
       '<div class="card-badges">' + badges.join('') + '</div>' +
       colorsHtml(meta) +
       // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。
-      // 色板在右下角、层级更高，不会被工具条挡住。
+      // 色板固定在动作条上方，避免挡住底部按钮。
       '<div class="card-quick">' +
         '<span class="q-open-wrap">' +
           tr('<button data-act="open" class="q-open" title="用切片软件打开（悬停可选拓竹 / Orca）">') + icon('i-printer') + '</button>' +
@@ -471,7 +471,10 @@ export function applyViewClass() {
   if (!content) return;
   // 回执 / 重复文件等特殊视图也走轻量刷新（切网格-列表、设置改动后的刷新），
   // 这里必须把 content-special 一起带上，否则特殊视图样式会被悄悄抹掉。
-  const special = state.contentMode && state.contentMode !== 'normal' ? ' content-special' : '';
+  // 27 · 切片模型是网格/列表视图，不是 content-special（那个是竖向特殊布局）。
+  const special = state.contentMode === 'sliced'
+    ? ' sliced-grid'
+    : (state.contentMode && state.contentMode !== 'normal' ? ' content-special' : '');
   const cls = gridCls() + special;
   if (content.className !== cls) content.className = cls;
   lastRender.cls = cls;
@@ -760,6 +763,9 @@ function handleAct(act, el, card, e) {
 }
 
 function onClick(e) {
+  // 27 · 切片视图复用 #content 和 .card，但卡片 id 来自 sliced.json；
+  // 不能让模型网格的委托把它当成模型去选中/开详情。
+  if (state.contentMode === 'sliced') return;
   // 长按刚进入编辑模式时，紧接着的这次 click 不应该再切换一次选中
   if (suppressClick) { suppressClick = false; return; }
   const actEl = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
@@ -786,12 +792,14 @@ function onClick(e) {
   else { selectOnly(id); Promise.resolve(openDetail(id)).catch(() => {}); }
 }
 function onDblClick(e) {
+  if (state.contentMode === 'sliced') return;
   if (isEditMode()) return;   // 编辑模式下双击只是"点了两次"，不该打开切片软件
   if (e.target && e.target.closest && e.target.closest('[data-act], .card-check, .card-cb')) return;
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (card) openModels([card.dataset.id]);
 }
 function onContextMenu(e) {
+  if (state.contentMode === 'sliced') return;
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
   e.preventDefault();
@@ -800,6 +808,7 @@ function onContextMenu(e) {
 }
 /** 卡片键盘契约：Enter 看详情，Space 勾选；避免焦点落在卡片后按 Space 误开灯箱。 */
 function onKeyDown(e) {
+  if (state.contentMode === 'sliced') return;
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
   if (e.target.closest('button, input, textarea, select, a, label')) return;
@@ -845,6 +854,7 @@ function cancelPress() {
   pressStart = null;
 }
 function onPointerDown(e) {
+  if (state.contentMode === 'sliced') return;
   if (e.button !== 0) return;                 // 只认左键
   suppressClick = false;
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
@@ -924,6 +934,7 @@ function clearDragMarks() {
   document.body.classList.remove('drag-holding-card');
 }
 function onDragStart(e) {
+  if (state.contentMode === 'sliced') { e.preventDefault(); return; }
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
   // 从按钮 / 复选框 / 星级上按下时不要触发拖拽，否则点选会变成拖动

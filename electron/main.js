@@ -537,6 +537,12 @@ function registerProtocols() {
       return fileResponse(path.join(cpaths.getFilamentImagesDir(), name),
         'public, max-age=31536000, immutable', true);
     }
+    // 27 · 切片模型缩略图：独立目录，和模型缩略图一样按内容/源版本哈希命名。
+    const isSliced = host === 'sliced' || /^\/?sliced\//i.test(rel);
+    if (isSliced) {
+      return fileResponse(path.join(cpaths.getSlicedThumbsDir(), name),
+        'public, max-age=31536000, immutable', true);
+    }
     // 缩略图文件名是内容哈希，内容不变路径就不变：声明为不可变资源。
     // 以前一律 no-cache，卡片每次重建都会重读并重新解码几百张 PNG，是明显的首屏/滚动瓶颈。
     return fileResponse(path.join(cpaths.getThumbsDir(), name),

@@ -1,0 +1,283 @@
+/* 27 · 切片模型：复用模型卡片骨架，只补切片专属的信息行与空状态微调。 */
+
+.sliced-grid .sliced-card {
+  /* 卡片底色不跟随分类色，保持与“全部模型”默认卡片一致 */
+  --cat-color: transparent;
+}
+
+/* 切片卡片同一行等高：标题固定预留两行，信息区补齐剩余高度。 */
+#content.sliced-grid {
+  align-items: stretch;
+}
+
+.sliced-grid .sliced-card {
+  align-self: stretch;
+}
+
+.sliced-card .card-info {
+  position: relative;
+  flex: 1 1 auto;
+}
+
+.sliced-card .card-title {
+  min-height: 2.8em;   /* 2 行 × line-height 1.4，短标题不再让整张卡变矮 */
+  font-weight: 600;
+}
+
+/* 右下角切片软件标识；给正文留出宽度，避免压住标题/参数。 */
+.sliced-card.has-slicer .card-info {
+  padding-right: 50px;
+}
+
+.slicer-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 9px;
+  background: var(--slicer-bg, #6b7280);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
+  cursor: default;
+}
+
+.slicer-badge svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+
+/* 项目里已有 Bambu Studio / OrcaSlicer / Snapmaker Orca 官方图标，优先用真 logo。 */
+.slicer-badge.has-logo {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.slicer-badge .slicer-logo-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.slicer-generic-mark {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.slicer-bambu { --slicer-bg: #00ae42; }
+.slicer-orca { --slicer-bg: #0b1220; color: #67e8f9; }
+.slicer-prusa { --slicer-bg: #fa6831; }
+.slicer-creality { --slicer-bg: #0b6ef7; }
+.slicer-cura { --slicer-bg: #0066cc; }
+.slicer-anycubic { --slicer-bg: #009fe3; }
+.slicer-elegoo { --slicer-bg: #e64b3c; }
+.slicer-idea { --slicer-bg: #7c3aed; }
+.slicer-simplify { --slicer-bg: #f59e0b; }
+.slicer-slic3r { --slicer-bg: #e85d04; }
+.slicer-generic { --slicer-bg: #6b7280; }
+
+/* 列表模式恢复单行，不预留两行标题，也不让 logo 绝对定位压住参数。 */
+.content-list .sliced-card .card-info {
+  padding-right: 0;
+}
+
+.content-list .sliced-card .card-title {
+  min-height: 0;
+}
+
+.content-list .sliced-card .slicer-badge {
+  position: static;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  border-radius: 7px;
+}
+
+.content-list .sliced-card .slicer-badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sliced-card .card-sub {
+  color: var(--text-dim);
+  font-size: 11px;
+  min-height: 16px;
+}
+
+.sliced-sub-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 切片卡片只有 3 个动作，不抢满整条；居中更接近“全部模型”的视觉重心。 */
+.sliced-card .card-quick {
+  justify-content: center;
+}
+
+.sliced-card .card-quick button {
+  flex: 0 0 28px;
+}
+
+/* 多盘徽标和“已切片”并排；长标题不把徽标挤出去。 */
+.sliced-card .card-badges {
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+}
+
+.sliced-colors {
+  /* 与 grid.js 的色板同位：动作条上方，不挡按钮 */
+  bottom: calc(48px + 8px);
+}
+
+/* 列表模式下色板是 .card 的直接 flex 项，沿用 components.css 的规则即可。 */
+.content-list .sliced-colors {
+  bottom: auto;
+}
+
+/* ---- 切片详情弹窗：复用卡片缩略图与项目元数据，不复制模型详情页 ---- */
+.sliced-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sliced-detail-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.sliced-detail-hero > img {
+  flex: 0 0 180px;
+  width: 180px;
+  height: 135px;
+  object-fit: contain;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sliced-detail-head {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sliced-detail-head h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.sliced-detail-head p {
+  margin: 0 0 10px;
+  color: var(--text-mute);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.sliced-detail-colors {
+  position: static;
+  display: inline-flex;
+  max-width: 100%;
+  padding: 4px 6px;
+  cursor: default;
+}
+
+.sliced-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sliced-detail-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 11px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sliced-detail-grid span {
+  color: var(--text-mute);
+  font-size: 10px;
+}
+
+.sliced-detail-grid b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sliced-detail-warn {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: var(--radius);
+  font-size: 11px;
+}
+
+.sliced-detail-table-wrap {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sliced-detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.sliced-detail-table th,
+.sliced-detail-table td {
+  padding: 7px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.sliced-detail-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--text-mute);
+  background: var(--bg-elev);
+  font-weight: 500;
+}
+
+.sliced-detail-table td:nth-child(2) {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sliced-detail-table tr:last-child td { border-bottom: 0; }
+
+@media (max-width: 620px) {
+  .sliced-detail-hero { flex-direction: column; }
+  .sliced-detail-hero > img { width: 100%; flex-basis: auto; }
+  .sliced-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

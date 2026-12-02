@@ -17,6 +17,9 @@ const SMART_VIEWS = [
   { key: 'all',           label: tr('全部模型'),   icon: 'i-grid',      group: 'library' },
   { key: 'favorites',     label: tr('收藏'),       icon: 'i-star',      group: 'library' },
   { key: 'recentOpened',  label: tr('最近打开'),   icon: 'i-clock',     group: 'library' },
+  // 27 · 切片模型：独立集合（sliced.json），不是 LibraryService 的 smart 视图。
+  // 这里只借侧栏入口和数量，绝不能让 library.query()/smartCounts() 去查它。
+  { key: 'sliced',        label: tr('切片模型'),   icon: 'i-slice',     group: 'library' },
   // 精简侧栏：未打印 / 未分类 / 未打标签 / 最近 7 天 / 已评分 五个入口已移除（2026-11-16）。
   // 底层 query 语义仍在（constants.SMART_VIEWS 与 library.query 未动），只是不再占侧栏位置。
   // docs/14：「已完成打印」本质是打印回执 / 成本账本，从 smart 组迁入 cost 组并改名。
@@ -41,6 +44,25 @@ const GROUPS = [
 const CATEGORY_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#14b8a6'];
 const DEFAULT_TAG_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444', '#64748b'];
 
+// 侧栏是「互斥导航」，不是筛选面板：
+// 切换全部模型 / 收藏 / 最近打开 / 切片 / 分类 / 标签时，必须把上一项留下的筛选清干净，
+// 否则会出现「全部模型显示 0 个」「全部模型和分类同时高亮」这种状态串味。
+const BROWSE_FILTER_KEYS = [
+  'keyword', 'categoryId', 'tagIds', 'tagMode', 'printStatuses', 'favoritesOnly', 'ratingMin',
+  'folderId', 'statuses', 'printedFrom', 'printedTo', 'createdFrom', 'createdTo',
+  'colorHues', 'filamentTypes', 'minColors', 'colorsCount', 'sizeMin', 'sizeMax', 'author',
+];
+function withoutBrowseFilters(q, keep = []) {
+  const next = { ...(q || {}) };
+  for (const key of BROWSE_FILTER_KEYS) {
+    if (!keep.includes(key)) delete next[key];
+  }
+  // keyword 是输入框的绑定值，必须是字符串；删成 undefined 会让搜索框显示字面量 "undefined"。
+  next.keyword = keep.includes('keyword') ? String(next.keyword || '') : '';
+  return next;
+}
+
+
 let mounted = false;
 let mountAbort = null;
 
@@ -48,6 +70,9 @@ function renderLibrary() {
   const nav = qs('#nav-library');
   if (!nav) return;
   const counts = state.smartCounts || {};
+  const q = state.query || {};
+  // 分类 / 标签是侧栏的另一种主选择，选中时不再把「全部模型」也点亮。
+  const hasNavFilter = !!(q.categoryId || (q.tagIds && q.tagIds.length));
   let html = '';
   for (const g of GROUPS) {
     const smarts = SMART_VIEWS.filter((x) => x.group === g.key);
@@ -55,8 +80,10 @@ function renderLibrary() {
     if (!smarts.length && !actions.length) continue;   // 空组不渲染（smart 组移除后）
     html += '<div class="nav-sub" data-group="' + g.key + '"><div class="nav-sub-label">' + g.label + '</div>';
     for (const v of smarts) {
-      const active = state.query.smart === v.key ? ' active' : '';
-      const n = v.key === 'all' ? state.total : counts[v.key];
+      const active = q.smart === v.key && !hasNavFilter ? ' active' : '';
+      const n = v.key === 'all'
+        ? (counts.all != null ? counts.all : (state.stats && state.stats.total))
+        : (v.key === 'sliced' ? (state.slicedStats && state.slicedStats.total) : counts[v.key]);
       const badge = (n != null && Number(n) > 0) ? '<span class="nav-count">' + Number(n) + '</span>' : '';
       html += '<button class="nav-item' + active + '" data-smart="' + escapeHtml(v.key) + '" title="' + escapeHtml(v.label) + '">' +
         icon(v.icon) + '<span class="nav-label">' + escapeHtml(v.label) + '</span>' + badge + '</button>';
@@ -122,7 +149,7 @@ export function renderSidebar() {
   const q = state.query || {};
   const s = state.stats || {};
   const sig = JSON.stringify([
-    state.total, state.smartCounts,
+    state.total, state.smartCounts, state.slicedStats && state.slicedStats.total,
     (state.categories || []).map((c) => [c.id, c.name, c.color]),
     (state.tags || []).map((t) => [t.id, t.name, t.color]),
     (state.views || []).map((v) => [v.id, v.name]),
@@ -150,18 +177,10 @@ function onClick(e) {
   const smart = t.closest('[data-smart]');
   if (smart) {
     const key = smart.dataset.smart;
-    const next = { ...state.query, smart: key };
-    // 这四个都是全库体检视图，侧栏徽标显示的也是全库数量。
-    // 如果带着上一次的分类/标签/关键词筛选进来，就会出现「左边写 79、列表 0 个」——
-    // 看起来像计数 bug，其实是筛选把结果挡掉了。进这些视图时把会隐藏结果的条件清掉。
-    if (key === 'duplicates' || key === 'missing' || key === 'broken' || key === 'variants') {
-      next.categoryId = null;
-      next.tagIds = [];
-      next.keyword = '';
-      next.favoritesOnly = false;
-      next.ratingMin = 0;
-      next.printStatuses = [];
-    }
+    // 侧栏导航互斥：进入任何主视图都清掉上一项留下的搜索/分类/标签/状态等条件。
+    // 不清理会在「切片 → 全部模型」时把 sliced 留下的 sizeMax=0、printedFrom=null
+    // 带进模型查询，表现为全部模型突然变成 0 个。
+    const next = withoutBrowseFilters({ ...state.query, smart: key });
     setState({ query: next }, 'query');
     renderSidebar();
     emitRefresh('smart');
@@ -170,7 +189,10 @@ function onClick(e) {
   const cat = t.closest('[data-cat]');
   if (cat) {
     const id = cat.dataset.cat;
-    setState({ query: { ...state.query, categoryId: state.query.categoryId === id ? null : id } }, 'query');
+    // 点分类 = 退出其它主视图；保留搜索词，但清掉其它筛选，避免分类和「全部模型」同时高亮。
+    const next = withoutBrowseFilters({ ...state.query, smart: 'all' }, ['keyword', 'categoryId']);
+    next.categoryId = state.query.categoryId === id ? null : id;
+    setState({ query: next }, 'query');
     renderSidebar();
     emitRefresh('category');
     return;
@@ -179,8 +201,9 @@ function onClick(e) {
   if (tag) {
     const id = tag.dataset.tag;
     const ids = state.query.tagIds || [];
-    const next = ids.includes(id) ? ids.filter((x) => x !== id) : ids.concat(id);
-    setState({ query: { ...state.query, tagIds: next } }, 'query');
+    const next = withoutBrowseFilters({ ...state.query, smart: 'all' }, ['keyword', 'tagIds']);
+    next.tagIds = ids.includes(id) ? ids.filter((x) => x !== id) : ids.concat(id);
+    setState({ query: next }, 'query');
     renderSidebar();
     emitRefresh('tag');
     return;
@@ -189,7 +212,10 @@ function onClick(e) {
   if (view) {
     const v = (state.views || []).find((x) => x.id === view.dataset.view);
     if (v) {
-      setState({ query: Object.assign({}, state.query, v.query || {}) }, 'query');
+      const base = withoutBrowseFilters({ ...state.query, smart: 'all' });
+      const next = Object.assign(base, v.query || {});
+      next.keyword = String(next.keyword || '');
+      setState({ query: next }, 'query');
       emitRefresh('view');
     }
     return;

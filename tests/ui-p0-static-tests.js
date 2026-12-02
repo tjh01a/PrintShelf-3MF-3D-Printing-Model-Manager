@@ -22,6 +22,12 @@ const files = {
   grid: read('src/renderer/js/views/grid.js'),
   detail: read('src/renderer/js/views/detail.js'),
   monitor: read('src/renderer/js/components/monitorbar.js'),
+  settings: read('src/renderer/js/views/settings.js'),
+  sliced: read('src/renderer/js/views/sliced.js'),
+  sidebar: read('src/renderer/js/views/sidebar.js'),
+  toolbar: read('src/renderer/js/views/toolbar.js'),
+  slicedCss: read('src/renderer/styles/sliced.css'),
+  library: read('src/core/library.js'),
 };
 
 let passed = 0;
@@ -99,6 +105,12 @@ test('Enter / Space 有卡片级键盘契约', () => {
   includes(files.grid, "e.key === ' '");
   includes(files.grid, "content.addEventListener('keydown', onKeyDown);");
 });
+test('耗材色板不遮挡底部动作条', () => {
+  const start = files.components.indexOf('.card-colors {');
+  const end = files.components.indexOf('.card-colors:focus-visible');
+  const block = start >= 0 && end > start ? files.components.slice(start, end) : '';
+  includes(block, 'bottom: calc(48px + 8px);', '色板让开 48px 动作条');
+});
 
 console.log('\n[4] 详情摘要前置');
 test('摘要位于大图之前', () => {
@@ -162,6 +174,78 @@ test('点击统计会清掉会挡住结果的条件', () => {
   includes(files.app, 'function applyStatFilter(key)');
   includes(files.app, 'printStatuses: [],');
   includes(files.app, 'state.query.printStatuses');
+});
+
+console.log('\n[8] 设置页更新入口与表单对齐');
+test('更新软件按钮在设置导航底部，不塞进关于页', () => {
+  includes(files.settings, 'settings-nav-footer', '导航底部容器');
+  includes(files.settings, 'data-update-action="1"', '更新按钮');
+  const about = files.settings.slice(files.settings.indexOf('function renderAbout()'), files.settings.indexOf('function renderClassify()') > 0 ? files.settings.indexOf('function renderClassify()') : undefined);
+  notIncludes(about, 'renderUpdateSection()', '关于页不再渲染更新卡');
+});
+test('切片软件条目纵向排列，参数行不再被挤成竖排', () => {
+  includes(files.components, '.settings-content .slicer-row {', '切片条目样式');
+  includes(files.components, 'flex-direction: column;', '切片条目纵向');
+  includes(files.components, '.settings-content .slicer-args-row', '启动参数行');
+  includes(files.components, '.form-row > .switch { flex: 0 0 auto; }', '开关不被固定宽度挤压');
+});
+test('更新弹窗复用检查/下载/安装事件', () => {
+  includes(files.settings, 'function openUpdateDialog()', '更新弹窗');
+  includes(files.settings, "data-role=\"update-dialog-body\"", '弹窗容器');
+  includes(files.settings, "btn('update-check'", '检查事件');
+});
+
+console.log('\n[9] 切片模型模块');
+test('侧栏模型库分组有切片模型入口', () => {
+  includes(files.sidebar, "{ key: 'sliced'", '侧栏切片入口');
+  includes(files.sidebar, "icon: 'i-slice'", '切片图标');
+  includes(files.index, 'id="i-slice"', '图标 symbol');
+});
+test('切片卡片复用模型卡片骨架与独立缩略图协议', () => {
+  includes(files.sliced, 'class="card sliced-card', '卡片骨架');
+  includes(files.sliced, 'shelf://sliced/', '切片缩略图协议');
+  includes(files.sliced, 'data-sliced-act="remove"', '移除索引动作');
+  includes(files.sliced, '不会删除磁盘上的切片文件', '只删索引提示');
+  includes(files.slicedCss, '.sliced-colors', '切片色板样式');
+});
+test('切片模式不走模型查询，标题数量独立', () => {
+  includes(files.app, "smart === 'sliced'", '切片模式路由');
+  includes(files.app, 'api.slicedList(', '切片独立查询');
+  includes(files.toolbar, "state.contentMode === 'sliced'", '工具栏切片模式');
+  includes(files.toolbar, 'sliced: tr(', '切片标题');
+  includes(files.app, 'state.slicedTotal', '切片独立计数');
+});
+test('网格委托在切片模式短路，避免按模型 id 开详情', () => {
+  includes(files.grid, "if (state.contentMode === 'sliced') return;", '网格切片短路');
+});
+test('切片卡片等高并显示切片软件 logo', () => {
+  includes(files.slicedCss, '#content.sliced-grid', '切片网格单列等高');
+  includes(files.slicedCss, 'min-height: 2.8em', '标题预留两行');
+  includes(files.slicedCss, '.slicer-badge', '切片软件标识样式');
+  includes(files.sliced, 'slicerBadgeHtml', '卡片切片软件标识');
+  includes(files.sliced, 'assets/slicers/bambu-studio.png', 'Bambu Studio 官方图标');
+  includes(files.sliced, 'assets/slicers/orcaslicer.png', 'OrcaSlicer 官方图标');
+});
+test('列表视图每行等宽', () => {
+  includes(files.components, 'align-self: stretch;         /* 列表每行都占满可用宽度', '列表行占满宽度');
+  includes(files.components, 'max-width: 100%;', '列表行等宽');
+});
+
+console.log('\n[10] 侧栏互斥导航与数值筛选复位');
+test('切换主视图会清掉上一视图的筛选', () => {
+  includes(files.sidebar, 'withoutBrowseFilters', '统一清理函数');
+  includes(files.sidebar, 'BROWSE_FILTER_KEYS', '筛选键清单');
+  includes(files.sidebar, "const next = withoutBrowseFilters({ ...state.query, smart: key })", '切换视图清理');
+});
+test('分类选中时不再同时点亮全部模型', () => {
+  includes(files.sidebar, 'const hasNavFilter', '导航互斥判断');
+  includes(files.sidebar, 'q.smart === v.key && !hasNavFilter', '激活态互斥');
+  includes(files.sidebar, "smart: 'all' }, ['keyword', 'categoryId']", '分类退出其它视图');
+});
+test('0 / null 不再被当成有效数值筛选', () => {
+  includes(files.library, 'const positiveNumber', '正数筛选归一化');
+  includes(files.library, 'if (sizeMax != null', 'sizeMax 空值判断');
+  includes(files.library, 'if (printedFrom != null', '打印日期空值判断');
 });
 
 const total = passed + failures.length;

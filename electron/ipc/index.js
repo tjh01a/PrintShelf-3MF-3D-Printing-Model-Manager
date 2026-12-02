@@ -252,6 +252,31 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     folderRemove: (id) => services.folderRemove(id),
     watchRefresh: () => { services.refreshWatch(); return { ok: true }; },
 
+    // ---------------- 27 · 切片模型（独立于模型库） ----------------
+    slicedList: (opts) => services.sliced.list(opts || {}),
+    slicedStats: () => services.sliced.stats(),
+    slicedFolders: () => services.sliced.folders(),
+    slicedFolderAdd: (p) => services.sliced.addFolder(p),
+    slicedFolderRemove: (id) => services.sliced.removeFolder(id),
+    slicedScan: (opts) => services.sliced.scan(opts || {}),
+    slicedScanStatus: () => services.sliced.scanStatus(),
+    slicedGet: (id) => services.sliced.get(id),
+    slicedRemove: (ids) => services.sliced.remove(ids),
+    slicedReveal: (id) => {
+      const rec = services.sliced.get(id);
+      if (!rec) throw new Error('切片记录不存在或已被移除');
+      if (!fs.existsSync(rec.path)) throw new Error('文件不存在：' + rec.path);
+      shell.showItemInFolder(rec.path);
+    },
+    slicedOpen: async (id) => {
+      const rec = services.sliced.get(id);
+      if (!rec) throw new Error('切片记录不存在或已被移除');
+      if (!fs.existsSync(rec.path)) throw new Error('文件不存在：' + rec.path);
+      const err = await shell.openPath(rec.path);
+      if (err) throw new Error('打开切片文件失败：' + err);
+      return { ok: true, path: rec.path };
+    },
+
     // ---------------- 缩略图 ----------------
     thumbRegenerate: (ids, force) => services.thumbRegenerate(ids, force),
     thumbStats: () => services.thumbs.stats(),
