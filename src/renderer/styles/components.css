@@ -463,14 +463,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 彩色圆点：可通过内联 style 设置 --chip-color 为分类/标签色，未设置时用主色 */
+/* 彩色圆点：优先跟随分类/标签色；侧栏标签用 --tag，详情/卡片用 --chip-color。
+   未设置时回落到主色。 */
 .chip::before {
   content: "";
   width: 6px;
   height: 6px;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: var(--chip-color, var(--accent));
+  background: var(--chip-color, var(--tag, var(--accent)));
 }
 .chip.no-dot::before { display: none; }
 .chip .chip-x, .chip .chip-close, .chip button {

@@ -304,9 +304,13 @@ function cardHtml(m) {
   // 卡片只保留大小 + 时间；对象数/盘数属于详情信息，不挤在卡片上（用户 2026-11-25 要求）
   const metaBits = [fmtBytes(m.size), fmtRelative(m.createdAt)];
   const cat = (state.categories || []).find((c) => c.id === m.categoryId);
-  const chip = cat ? '<span class="chip">' + escapeHtml(cat.name) + '</span>' : '';
-  // 卡片底色要用分类色：只接受安全的 #RRGGBB，非法值一律不写变量（color-mix 会回落到原底色）
+  // 卡片底色和分类圆点共用同一个安全色值：圆点必须跟侧栏分类色一致，
+  // 不能再用 .chip 默认的主色（否则「摆件装饰」会一直显示紫色）。
   const catColor = (cat && typeof cat.color === 'string' && SAFE_HEX.test(cat.color)) ? cat.color : '';
+  const chip = cat
+    ? '<span class="chip"' + (catColor ? ' style="--chip-color:' + catColor + '"' : '') + '>' +
+      escapeHtml(cat.name) + '</span>'
+    : '';
   const catStyle = catColor ? ' style="--cat-color:' + catColor + '"' : '';
   // 来源网页：只接受 http(s)，避免把奇怪协议塞进 data-url；没有就留空，点了无反应
   const srcUrl = (typeof m.sourceUrl === 'string' && /^https?:\/\//i.test(m.sourceUrl.trim()))
