@@ -66,7 +66,10 @@
 
 .dh-body {
   display: grid;
-  grid-template-columns: minmax(240px, .78fr) minmax(420px, 1.35fr);
+  /* 左栏是「已保存设备」列表，条目少时原来按 .78fr 分到近四成宽度，整片留白；
+     右栏（实时状态 / 摄像头 / 曲线）信息密度高，更需要宽度。
+     改成左栏固定在 220–300px 之间，右栏吃掉剩余空间。 */
+  grid-template-columns: minmax(220px, 300px) minmax(420px, 1fr);
   gap: 14px;
   flex: 1 1 auto;
   min-height: 0;

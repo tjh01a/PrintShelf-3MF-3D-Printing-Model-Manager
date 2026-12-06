@@ -564,7 +564,7 @@ function renderData() {
         actionBtn('achievements', 'i-star', tr('成就')) +
         actionBtn('passport-csv', 'i-download', tr('导出模型护照 CSV')) +
       '</div>' +
-      '<p class="hint">' + tr('护照 CSV 含作者、许可、来源与商用判断，方便核对素材能不能商用。打印周报在「打印回执 · 成本账本」页右上角打开。') + '</p>'
+      '<p class="hint">' + tr('护照 CSV 含作者、许可、来源与商用判断，方便核对素材能不能商用。打印周报在「打印回执」页右上角打开。') + '</p>'
     ) +
     sec(tr('缩略图缓存'),
       '<div class="btn-row">' +

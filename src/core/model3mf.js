@@ -448,6 +448,23 @@ function collectExtruderIndices(out, n) {
   out.push(v === 0 ? 1 : Math.round(v));
 }
 
+/**
+ * 盘数兜底：很多 3MF 没有 slice_info，但有 Metadata/plate_N.png（每盘一张预览图）。
+ * 只认 plate_ / plate_no_light_ 的编号，不把 top_ / pick_ 缩略图算成盘。
+ * 返回最大盘号；同一盘同时有 plate_1.png 和 plate_no_light_1.png 不会重复计数。
+ */
+function maxPlateIndexFromEntries(entries) {
+  let max = 0;
+  const re = /(?:^|\/)plate_(?:no_light_)?(\d+)\.(?:png|jpe?g|json|gcode)$/i;
+  for (const e of (Array.isArray(entries) ? entries : [])) {
+    const name = String((e && e.entryName) || '').replace(/\\/g, '/');
+    const m = re.exec(name);
+    const n = m ? Number(m[1]) : 0;
+    if (Number.isFinite(n) && n > max) max = Math.round(n);
+  }
+  return max;
+}
+
 function extractMeta(entries, opts, thumbnailName) {
   const maxTextBytes = Number(opts.maxTextBytes) > 0 ? Number(opts.maxTextBytes) : MAX_TEXT_BYTES;
   const meta = emptyMeta();
@@ -459,6 +476,9 @@ function extractMeta(entries, opts, thumbnailName) {
   let filamentTypeCount = 0;
   let seqLen = 0;
   let plateFromSeq = 0;
+  let plateFromBuild = 0;
+  let plateFromSlice = 0;
+  let plateFromSettings = 0;
   let multiColorHint = false;
   let objectNames = [];
   let allColors = [];       // 按槽位下标对齐的颜色数组（无效槽位为 null）
@@ -503,7 +523,7 @@ function extractMeta(entries, opts, thumbnailName) {
       // 作品页链接：Bambu Studio「项目信息」里那个可点的地址就来自这里
       const su = extractSourceUrl(xml);
       if (su) meta.sourceUrl = su;
-      if ((xml.match(/<build[\s/>]/gi) || []).length) meta.plateCount = 1;
+      if ((xml.match(/<build[\s/>]/gi) || []).length) plateFromBuild = 1;
     }
   } catch (_) { /* 单条目降级 */ }
 
@@ -529,6 +549,9 @@ function extractMeta(entries, opts, thumbnailName) {
     const txt = readEntryText(entries, 'Metadata/slice_info.config', maxTextBytes);
     if (txt != null) {
       meta.hasSliceInfo = true;
+      // 切片后的 3MF 会把每一盘写成 <plate>；未切片的项目文件通常没有这个条目。
+      const plateTags = txt.match(/<plate\b/gi);
+      if (plateTags && plateTags.length) plateFromSlice = plateTags.length;
       const tagM = /<header_item\b[^>]*X-BBL-Client-Version[^>]*>/i.exec(txt);
       if (tagM) {
         const v = attr(tagM[0], 'value');
@@ -541,6 +564,29 @@ function extractMeta(entries, opts, thumbnailName) {
   try {
     const txt = readEntryText(entries, 'Metadata/model_settings.config', maxTextBytes);
     if (txt != null) {
+      // 拓竹项目文件用 <plate> 描述每一盘；有的版本只在 metadata 里写 plater_id。
+      // 两个来源都读，取最大盘号，避免 JSON/XML 两种格式互相覆盖。
+      const plateTags = txt.match(/<plate\b/gi);
+      if (plateTags && plateTags.length) {
+        plateFromSettings = Math.max(plateFromSettings, plateTags.length);
+      }
+      const plateIds = new Set();
+      let maxPlateId = 0;
+      const pidRes = [
+        /<metadata\b[^>]*\bkey\s*=\s*["']plater_id["'][^>]*\bvalue\s*=\s*["'](\d+)["']/gi,
+        /<metadata\b[^>]*\bvalue\s*=\s*["'](\d+)["'][^>]*\bkey\s*=\s*["']plater_id["']/gi,
+      ];
+      for (const re of pidRes) {
+        let pm;
+        while ((pm = re.exec(txt)) !== null) {
+          const n = Number(pm[1]);
+          if (Number.isFinite(n) && n > 0) {
+            plateIds.add(n);
+            if (n > maxPlateId) maxPlateId = n;
+          }
+        }
+      }
+      if (plateIds.size) plateFromSettings = Math.max(plateFromSettings, plateIds.size, maxPlateId);
       const j = parseJsonLoose(txt);
       let handled = false;
       if (j && typeof j === 'object') {
@@ -615,7 +661,8 @@ function extractMeta(entries, opts, thumbnailName) {
   try {
     const j = parseJsonLoose(readEntryText(entries, 'Metadata/filament_sequence.json', maxTextBytes));
     if (j && typeof j === 'object') {
-      const plates = Object.keys(j);
+      // 只认 plate_N 键；同一个项目可能还有其它元数据键，不能全算成盘。
+      const plates = Object.keys(j).filter((k) => /^plate_\d+$/i.test(k));
       plateFromSeq = plates.length;
       for (const p of plates) {
         const v = j[p];
@@ -648,8 +695,12 @@ function extractMeta(entries, opts, thumbnailName) {
     meta.filamentFaceCounts = Array.from(byColor.values()).filter((x) => x.faces > 0);
   }
 
-  // 汇总
-  if (plateFromSeq > 0) meta.plateCount = plateFromSeq;
+  // 汇总：盘数取各来源最大值。单个 3MF 可能只带其中一种元数据，
+  // 例如未切片项目只有 model_settings 的 <plate>，切片文件只有 slice_info。
+  const plateFromFiles = maxPlateIndexFromEntries(entries);
+  meta.plateCount = Math.max(
+    plateFromBuild, plateFromSeq, plateFromSettings, plateFromSlice, plateFromFiles
+  );
   meta.filamentCount = seqLen > 0 ? seqLen : filamentTypeCount;
 
   // 色板：优先按零件实际使用的挤出机槽位取色；没有槽位信息才退回全部配置色。

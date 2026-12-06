@@ -23,7 +23,7 @@ const SMART_VIEWS = [
   // 精简侧栏：未打印 / 未分类 / 未打标签 / 最近 7 天 / 已评分 五个入口已移除（2026-11-16）。
   // 底层 query 语义仍在（constants.SMART_VIEWS 与 library.query 未动），只是不再占侧栏位置。
   // docs/14：「已完成打印」本质是打印回执 / 成本账本，从 smart 组迁入 cost 组并改名。
-  { key: 'printed',       label: tr('打印回执 · 成本账本'), icon: 'i-check', group: 'cost' },
+  { key: 'printed',       label: tr('打印回执'), icon: 'i-check', group: 'cost' },
   { key: 'duplicates',    label: tr('重复文件'),   icon: 'i-copy',      group: 'quality' },
   { key: 'variants',      label: tr('同款变体'),   icon: 'i-layers',    group: 'quality' },
   { key: 'broken',        label: tr('损坏文件'),   icon: 'i-wrench',    group: 'quality' },

@@ -56,7 +56,12 @@ const CARD_FIELDS = [
   'duplicateGroup', 'categoryId', 'sourceUrl', 'favorite', 'createdAt',
   'path', 'note', 'tagIds', 'rating',
 ];
-const CARD_META_FIELDS = ['filamentColors', 'filamentTypes', 'colorSource', 'hasMultiColor'];
+const CARD_META_FIELDS = [
+  'filamentColors', 'filamentTypes', 'colorSource', 'hasMultiColor',
+  // 色板浮层和卡片盘数标记要在普通视图直接用，不能等打开详情再取：
+  // 少了逐色面数，正常卡片会误显示「暂无数据」；少了 plateCount，卡片没有「N 盘」。
+  'filamentUsages', 'filamentFaceCounts', 'plateCount',
+];
 const SPECIAL_FIELDS = CARD_FIELDS.concat([
   'variantGroup', 'variantRole', 'variantScore', 'printCount', 'missingSince',
   'mtime', 'lastPrintedAt', 'parseError', 'parseErrorKind', 'quarantinedAt',

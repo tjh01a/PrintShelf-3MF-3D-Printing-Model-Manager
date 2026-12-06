@@ -64,6 +64,8 @@ async function backfillWeights(store, options = {}) {
   if (!store || typeof store.getLibrary !== 'function' || typeof store.updateLibrary !== 'function') {
     return out;
   }
+  // 允许注入解析器：应用里走 scan worker，避免启动后几十个 3MF 在主线程同步解析。
+  const parse = typeof options.parse === 'function' ? options.parse : parse3mf;
 
   let all;
   try { all = Object.values((store.getLibrary() || {}).models || {}); }
@@ -86,7 +88,7 @@ async function backfillWeights(store, options = {}) {
     const r = targets[i];
     let fresh = null;
     try {
-      const res = await parse3mf(r.path, { withThumbnail: false, withMeta: true });
+      const res = await parse(r.path, { withThumbnail: false, withMeta: true });
       if (res && res.ok && res.meta) fresh = res.meta;
     } catch (_) { /* 单文件失败只降级 */ }
     out.scanned++;

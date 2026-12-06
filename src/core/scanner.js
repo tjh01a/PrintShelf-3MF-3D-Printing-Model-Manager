@@ -125,6 +125,25 @@ class Scanner extends EventEmitter {
     return { parseResult, hash };
   }
 
+  /**
+   * 启动后的旧库回填专用：只解析 meta，不解缩略图、不算哈希，走同一个 worker。
+   * 回填一次要读几十上百个 3MF；留在主线程会把窗口拖到几秒无响应。
+   */
+  async parseForBackfill(file) {
+    try {
+      if (!this._parsePool) this._parsePool = new ScanWorkerPool({ size: 1 });
+      const r = await this._parsePool.run(file, {
+        withThumbnail: false,
+        withMeta: true,
+        hashEnabled: false,
+      });
+      return r && r.parseResult ? r.parseResult : null;
+    } catch (_) {
+      // worker 不可用（老环境 / 崩溃）才退回主线程；失败不写终态，下次重试。
+      return model3mf.parse3mf(file, { withThumbnail: false, withMeta: true });
+    }
+  }
+
   /** 关闭解析 worker（应用退出时调用；测试进程靠 unref 也能正常退出） */
   dispose() {
     if (this._parsePool) {

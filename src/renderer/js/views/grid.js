@@ -44,6 +44,14 @@ let gridAttached = false;
  * <img>，不再付一次 1000 张卡片的全量解析与图片解码。
  */
 let detachedCache = null; // { frag, items, sig, scrollTop }
+/**
+ * 大库分批渲染：首屏只画 PAGE_SIZE 张，滚到接近底部再追加一批。
+ * renderedCount 只增不减（换筛选后按新条数封顶），这样刷新不会把已经画出来的卡片
+ * 收回去、滚动位置也不会跳；但任何时候都至少保证一整页 —— 否则「筛成 20 条再切回
+ * 全部」会只剩 20 张卡，而且内容太短滚不动、追加永远触发不了，看起来像模型丢了。
+ */
+const PAGE_SIZE = 120;
+let renderedCount = 0;
 /** 缩略图懒加载：只给快进入视口的卡片设 src，避免一次性把整墙图片都交给解码器 */
 let thumbIO = null;
 /**
@@ -92,9 +100,25 @@ function findItem(id) {
  * 数据来自 meta.filamentColors（core/model3mf.js 按零件 extruder 映射槽位色得到），
  * colorSource='project' 表示没找到零件映射、展示的是切片配置里的全部 AMS 槽位色。
  */
-function colorShareData(meta) {
+function plateCountOf(meta) {
+  const n = Number(meta && meta.plateCount);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+/** 色板颜色：优先用零件映射色；旧记录没有颜色数组时，用逐色面数里的颜色兜底。 */
+function colorList(meta) {
   const raw = Array.isArray(meta.filamentColors) ? meta.filamentColors : [];
-  const colors = raw.filter((c) => typeof c === 'string' && SAFE_HEX.test(c)).map((c) => c.toLowerCase());
+  const colors = raw.filter((c) => typeof c === 'string' && SAFE_HEX.test(c));
+  if (colors.length) return Array.from(new Set(colors));
+  const faces = Array.isArray(meta.filamentFaceCounts) ? meta.filamentFaceCounts : [];
+  return Array.from(new Set(faces
+    .map((f) => (f && typeof f.color === 'string' ? f.color : ''))
+    .filter((c) => SAFE_HEX.test(c))));
+}
+
+function colorShareData(meta) {
+  const colors = colorList(meta).map((c) => c.toLowerCase());
+  const plateCount = plateCountOf(meta);
   const types = Array.isArray(meta.filamentTypes) ? meta.filamentTypes : [];
   const typeFor = (color, type) => {
     if (type) return String(type);
@@ -133,6 +157,7 @@ function colorShareData(meta) {
     return {
       basisLabel: tr('暂无数据'),
       note: tr('这个 3MF 没有逐色克数，也没有可用的对象面数；切片后重新导入可显示真实占比。'),
+      plateCount,
       rows: colors.map((c, i) => ({
         color: c, type: types[i] || '', pct: '—', amount: '',
       })),
@@ -154,6 +179,7 @@ function colorShareData(meta) {
     return {
       basisLabel: tr('暂无数据'),
       note: tr('这个 3MF 没有可用的逐色用量数据。'),
+      plateCount,
       rows: colors.map((c, i) => ({ color: c, type: types[i] || '', pct: '—', amount: '' })),
     };
   }
@@ -163,14 +189,14 @@ function colorShareData(meta) {
   if (pcts.length) pcts[pcts.length - 1] = Math.max(0, Math.round((pcts[pcts.length - 1] + diff) * 10) / 10);
   const fmtPct = (n) => {
     if (n > 0 && n < 0.1) return '<0.1%';
-    const s = n >= 10 ? n.toFixed(0) : n.toFixed(1);
-    return s.replace(/\.0$/, '') + '%';
+    return n.toFixed(1).replace(/\.0$/, '') + '%';
   };
   return {
     basisLabel: basis === 'usage' ? tr('按耗材用量') : tr('按三角面估算'),
     note: basis === 'usage'
       ? tr('按切片逐色克数计算。')
       : tr('未切片，按对象三角面数估算，仅用于比较各色大致比例。'),
+    plateCount,
     rows: ordered.map((v, i) => ({
       color: v.color,
       type: v.type || '',
@@ -183,24 +209,25 @@ function colorShareData(meta) {
 }
 
 function colorsHtml(meta) {
-  const shares = colorShareData(meta);
-  const raw = Array.isArray(meta.filamentColors) ? meta.filamentColors : [];
-  const colors = raw.filter((c) => typeof c === 'string' && SAFE_HEX.test(c));
+  const colors = colorList(meta);
   if (!colors.length) return '';
   const types = Array.isArray(meta.filamentTypes) ? meta.filamentTypes : [];
   const shown = colors.slice(0, MAX_SWATCHES);
   const more = colors.length - shown.length;
+  const plateCount = plateCountOf(meta);
   const desc = (meta.colorSource === 'project'
     ? tr('切片配置中的耗材颜色（未找到零件挤出机映射）')
     : tr('零件用到的耗材颜色')) + '：' +
     colors.map((c, i) => (types[i] ? types[i] + ' ' : '') + c).join('、') +
-    (more ? tr('，共 ') + colors.length + tr(' 色') : '') + tr('；悬停查看各色占比');
+    (more ? tr('，共 ') + colors.length + tr(' 色') : '') +
+    (plateCount > 1 ? tr('；分盘数 ') + plateCount : '') + tr('；悬停查看各色占比');
   const label = escapeHtml(desc);
-  const payload = escapeHtml(JSON.stringify(shares));
-  let html = '<div class="card-colors" role="group" tabindex="0" aria-label="' + label +
-    '" data-color-tip="' + payload + '">';
+  // 浮层数据不再内嵌成 data-color-tip：180 张卡就是 40 多 KB 的 JSON，
+  // 而且每张卡渲染时都要先算一遍占比。改成悬停时按卡片 id 现算（showColorTip）。
+  let html = '<div class="card-colors" role="group" tabindex="0" aria-label="' + label + '">';
   for (let i = 0; i < shown.length; i++) {
-    const tip = escapeHtml((types[i] ? types[i] + ' · ' : '') + shown[i]);
+    const type = types[i] || '';
+    const tip = escapeHtml((type ? type + ' · ' : '') + shown[i]);
     html += '<span class="card-color" style="background:' + shown[i] +
       '" title="' + tip + '"></span>';
   }
@@ -227,10 +254,17 @@ function hideColorTip() {
 }
 
 function showColorTip(el) {
-  if (!el || !el.dataset || !el.dataset.colorTip) return;
+  if (!el || !el.classList || !el.classList.contains('card-colors')) return;
   if (colorTipOwner === el && colorTipEl && colorTipEl.classList.contains('is-on')) return;
+  // 数据现算：优先按卡片 id 找模型；找不到（特殊视图里的卡片）再退回旧的内嵌 payload。
   let data = null;
-  try { data = JSON.parse(el.dataset.colorTip); } catch (_) { return; }
+  const card = el.closest ? el.closest('.card') : null;
+  const m = card ? findItem(card.dataset.id) : null;
+  if (m) {
+    data = colorShareData(m.meta || {});
+  } else if (el.dataset && el.dataset.colorTip) {
+    try { data = JSON.parse(el.dataset.colorTip); } catch (_) { return; }
+  }
   if (!data || !Array.isArray(data.rows) || !data.rows.length) return;
 
   const tip = ensureColorTip();
@@ -244,9 +278,15 @@ function showColorTip(el) {
       (r.amount ? '<small class="color-tip-amount">' + escapeHtml(r.amount) + '</small>' : '') +
       '</div>';
   }).join('');
+  const plates = Number(data.plateCount) || 0;
+  const plateText = plates === 1 ? tr('单盘') : (plates > 1 ? plates + ' ' + tr('盘') : '');
+  const plateLine = plates > 0
+    ? '<div class="color-tip-plates"><span>' + escapeHtml(tr('需打印盘数')) + '</span><b>' +
+      escapeHtml(plateText) + '</b></div>'
+    : '';
   tip.innerHTML = tr('<div class="color-tip-head"><span>耗材颜色占比</span>') +
     '<span class="color-tip-basis">' + escapeHtml(data.basisLabel || '') + '</span></div>' +
-    rows + (data.note ? '<div class="color-tip-note">' + escapeHtml(data.note) + '</div>' : '');
+    rows + plateLine + (data.note ? '<div class="color-tip-note">' + escapeHtml(data.note) + '</div>' : '');
   tip.classList.add('is-on');
   colorTipOwner = el;
 
@@ -270,7 +310,9 @@ function bindColorTip() {
 /**
  * 卡片价格徽标（docs/14）：从内存成本缓存读派生值，不逐卡发 IPC。
  * 缓存由 app.js 的批量 modelsCosts() 填充；算不出（无重量 / 无单价 / 未分配）
- * 就显示 ¥??，与用户"算不出则 ¥??"的要求一致。整数金额去掉 .00 省宽度。
+ * 就显示 ¥??，与用户"算不出则 ¥??"的要求一致（docs/14）。整数金额去掉 .00 省宽度。
+ * 注意：未知档位不要去掉——docs/14 与 tools/probe-card-price.js 都把它当成契约；
+ * 视觉上嫌脏只调样式（见 components.css 的 .card-price.is-unknown）。
  */
 function priceHtml(m) {
   const c = (state.costs || {})[m.id];
@@ -295,14 +337,57 @@ function priceHtml(m) {
     (known ? String(total) : (knownWeight ? 'w' + weightG : '??')) + '" title="' + escapeHtml(title) + '">' + text + '</span>';
 }
 
+/**
+ * 悬停动作条（切片打开 / 来源 / 定位 / 删除 / 更多）。
+ * 网格模式下这张卡平时根本看不到它：原来每张卡都常驻 5 个按钮，
+ * 180 张卡就是 900 个隐藏节点白占布局与样式计算。现在网格里不写进 HTML，
+ * 鼠标移上去（或键盘聚焦）时由 ensureQuickBar() 现插一次；列表模式按钮常显，仍随卡片一起输出。
+ */
+function quickHtml(m) {
+  const srcUrl = (typeof m.sourceUrl === 'string' && /^https?:\/\//i.test(m.sourceUrl.trim()))
+    ? m.sourceUrl.trim() : '';
+  // 有来源才给地球按钮加绿底 class；没来源保持原有灰色，视觉上就能区分是否可跳转
+  const sourceClass = srcUrl ? ' class="has-source"' : '';
+  const sourceUrlAttr = srcUrl ? ' data-url="' + escapeHtml(srcUrl) + '"' : '';
+  return '<div class="card-quick">' +
+      '<span class="q-open-wrap">' +
+        tr('<button data-act="open" class="q-open" title="用切片软件打开（悬停可选拓竹 / Orca）">') + icon('i-printer') + '</button>' +
+      '</span>' +
+      '<button data-act="source"' + sourceClass + sourceUrlAttr +
+        ' title="' + (srcUrl ? tr('在浏览器打开来源网页') : tr('没有来源链接')) + '">' + icon('i-globe') + '</button>' +
+      tr('<button data-act="reveal" title="在资源管理器中显示">') + icon('i-folder-open') + '</button>' +
+      tr('<button data-act="trash" class="q-del" title="删除（移入系统回收站）">') + icon('i-trash') + '</button>' +
+      tr('<button data-act="more" title="更多操作">') + icon('i-more') + '</button>' +
+    '</div>';
+}
+
+/** 给一张卡片补上动作条（幂等）。找不到模型就什么都不做，交给下一次渲染。 */
+function ensureQuickBar(card) {
+  if (!card || card.querySelector('.card-quick')) return;
+  const media = card.querySelector('.card-media');
+  const m = findItem(card.dataset.id);
+  if (!media || !m) return;
+  media.insertAdjacentHTML('beforeend', quickHtml(m));
+}
+
+/** 列表模式按钮常显：切视图时把所有卡片补齐（网格里是按需插的）。 */
+function ensureAllQuickBars(scope) {
+  const root = scope || qs('#content');
+  if (!root) return;
+  for (const card of qsa('.card', root)) ensureQuickBar(card);
+}
+
 function cardHtml(m) {
   const id = escapeHtml(m.id);
   const title = escapeHtml(m.title || m.fileName || tr('未命名'));
   const src = escapeHtml(m.thumbnail ? 'shelf://thumbs/' + m.thumbnail : 'assets/placeholder.svg');
   const st = PRINT_STATUS[m.printStatus] ? m.printStatus : 'unprinted';
   const meta = m.meta || {};
-  // 卡片只保留大小 + 时间；对象数/盘数属于详情信息，不挤在卡片上（用户 2026-11-25 要求）
+  // 卡片只保留大小 + 时间；盘数是作者在 3MF 里切好的打印盘数，多盘时才补一个短标记。
+  // 盘数单独成一个 span：列表模式下元信息会被省略号截断，混在一段文字里「N 盘」就被吃掉了。
   const metaBits = [fmtBytes(m.size), fmtRelative(m.createdAt)];
+  const plateCount = plateCountOf(meta);
+  const plateText = plateCount > 1 ? plateCount + ' ' + tr('盘') : '';
   const cat = (state.categories || []).find((c) => c.id === m.categoryId);
   // 卡片底色和分类圆点共用同一个安全色值：圆点必须跟侧栏分类色一致，
   // 不能再用 .chip 默认的主色（否则「摆件装饰」会一直显示紫色）。
@@ -312,12 +397,6 @@ function cardHtml(m) {
       escapeHtml(cat.name) + '</span>'
     : '';
   const catStyle = catColor ? ' style="--cat-color:' + catColor + '"' : '';
-  // 来源网页：只接受 http(s)，避免把奇怪协议塞进 data-url；没有就留空，点了无反应
-  const srcUrl = (typeof m.sourceUrl === 'string' && /^https?:\/\//i.test(m.sourceUrl.trim()))
-    ? m.sourceUrl.trim() : '';
-  // 有来源才给地球按钮加绿底 class；没来源保持原有灰色，视觉上就能区分是否可跳转
-  const sourceClass = srcUrl ? ' class="has-source"' : '';
-  const sourceUrlAttr = srcUrl ? ' data-url="' + escapeHtml(srcUrl) + '"' : '';
 
   const badges = ['<span class="badge status-' + st + tr('" data-act="status" title="点击切换打印状态">') +
     PRINT_STATUS[st].label + '</span>'];
@@ -341,21 +420,13 @@ function cardHtml(m) {
       '<div class="card-badges">' + badges.join('') + '</div>' +
       colorsHtml(meta) +
       // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。
-      // 色板固定在动作条上方，避免挡住底部按钮。
-      '<div class="card-quick">' +
-        '<span class="q-open-wrap">' +
-          tr('<button data-act="open" class="q-open" title="用切片软件打开（悬停可选拓竹 / Orca）">') + icon('i-printer') + '</button>' +
-        '</span>' +
-        '<button data-act="source"' + sourceClass + sourceUrlAttr +
-          ' title="' + (srcUrl ? tr('在浏览器打开来源网页') : tr('没有来源链接')) + '">' + icon('i-globe') + '</button>' +
-        tr('<button data-act="reveal" title="在资源管理器中显示">') + icon('i-folder-open') + '</button>' +
-        tr('<button data-act="trash" class="q-del" title="删除（移入系统回收站）">') + icon('i-trash') + '</button>' +
-        tr('<button data-act="more" title="更多操作">') + icon('i-more') + '</button>' +
-      '</div>' +
+      // 色板固定在动作条上方，避免挡住底部按钮。网格模式按需插入，列表模式常显。
+      (state.view === 'list' ? quickHtml(m) : '') +
     '</div>' +
     '<div class="card-info">' +
       '<div class="card-title" title="' + title + '">' + title + '</div>' +
       '<div class="card-meta"><span class="card-meta-text">' + escapeHtml(metaBits.join(' · ')) + '</span>' +
+        (plateText ? '<span class="card-meta-plates">' + escapeHtml(plateText) + '</span>' : '') +
         priceHtml(m) + '</div>' +
       (chip ? '<div class="card-sub">' + chip + '</div>' : '') +
     '</div>' +
@@ -383,7 +454,7 @@ function cardSig(m) {
     // 来源链接也要进指纹：填了/改了 URL，卡片上的浏览器按钮才会更新 data-url
     m.sourceUrl || '',
     m.favorite ? 1 : 0, m.createdAt, dupGroupSize(m),
-    colors, colorTypes, colorShares, meta.colorSource || '',
+    colors, colorTypes, colorShares, meta.colorSource || '', Number(meta.plateCount) || 0,
     // 价格是派生值但会显示：priceHtml 读到的每个字段都要进指纹——
     // 手填重量只改 weightG、切换来源只改 source，漏掉这两项卡片文本就不会更新（docs/14）
     (state.costs && state.costs[m.id] && state.costs[m.id].total) || 0,
@@ -482,6 +553,8 @@ export function applyViewClass() {
   const cls = gridCls() + special;
   if (content.className !== cls) content.className = cls;
   lastRender.cls = cls;
+  // 网格里动作条是按需插的，切到列表（按钮常显）时把还没插的补齐
+  if (state.view === 'list') ensureAllQuickBars(content);
 }
 
 // 轻量诊断计数：走查探针据此量化「全量重建 vs 增量替换」，常态开销只有一次 performance.now()
@@ -524,6 +597,58 @@ export function showSkeleton(count) {
   gridAttached = false;
 }
 
+/** 滚到接近底部时追加下一批卡片（只追加，不重排已有 DOM）。 */
+function appendMore() {
+  const content = qs('#content');
+  if (!content) return;
+  if (!content.classList.contains('content-grid') && !content.classList.contains('content-list')) return;
+  const all = visibleItems();
+  if (renderedCount >= all.length) return;
+  const next = all.slice(renderedCount, renderedCount + PAGE_SIZE);
+  if (!next.length) return;
+  const holder = document.createElement('div');
+  holder.innerHTML = next.map(cardHtml).join('');
+  const frag = document.createDocumentFragment();
+  while (holder.firstChild) frag.appendChild(holder.firstChild);
+  content.appendChild(frag);
+  renderedCount += next.length;
+  lastRender = {
+    cls: lastRender.cls,
+    items: lastRender.items.concat(next),
+    sig: lastRender.sig.concat(next.map(cardSig)),
+  };
+  gridAttached = true;
+  observeThumbs(content);
+  syncSelectionDom();
+  const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
+  if (diag) diag.appended = (diag.appended || 0) + next.length;
+}
+
+function onScroll() {
+  const content = qs('#content');
+  if (!content) return;
+  // 提前 900px 触发，滚起来感觉不到「加载中」的停顿
+  if (content.scrollTop + content.clientHeight < content.scrollHeight - 900) return;
+  appendMore();
+}
+
+/**
+ * 内容区比一屏短（或刚好一屏）时没有滚动事件，onScroll 永远不会触发。
+ * 这里主动补批，直到出现可滚动余量或全部画完，避免「看起来只有几十个模型」。
+ */
+function fillToScrollable() {
+  const content = qs('#content');
+  if (!content) return;
+  const total = visibleItems().length;
+  let guard = 0;
+  while (renderedCount < total && content.scrollHeight <= content.clientHeight + 900 && guard++ < 24) {
+    const before = renderedCount;
+    appendMore();
+    if (renderedCount === before) break;
+  }
+}
+function onResizeFill() { fillToScrollable(); }
+
 export function renderGrid() {
   const content = qs('#content');
   if (!content) return;
@@ -532,7 +657,13 @@ export function renderGrid() {
   const cls = gridCls();
   document.documentElement.style.setProperty('--card-w', state.cardSize + 'px');
 
-  const items = visibleItems();
+  // 大库分批渲染：只画前 renderedCount 张，滚到底再由 appendMore() 追加。
+  // 2000 个模型一次性 innerHTML 会产生十几万个节点，首屏明显卡；
+  // 分批后首屏只画 120 张，其余按滚动增量追加（缩略图本来就懒加载）。
+  const all = visibleItems();
+  // 下限一整页、上限当前条数：既不会把已经画出来的卡片收回去，也不会只剩零星几张。
+  renderedCount = Math.max(Math.min(all.length, PAGE_SIZE), Math.min(renderedCount, all.length));
+  const items = all.slice(0, renderedCount);
   const sig = items.map(cardSig);
   let reused = false;
 
@@ -594,6 +725,8 @@ export function renderGrid() {
   // 新插入的卡片补挂懒加载观察；复用回来的卡片只有未加载的那些还带 data-src
   observeThumbs(content);
   syncSelectionDom();
+  // 内容比一屏还短时滚不出滚动事件，追加永远触发不了 —— 直接补到「可滚动」为止。
+  fillToScrollable();
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) {
     diag.lastMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : t0) - t0) * 100) / 100;
@@ -887,6 +1020,9 @@ function onPointerUp() { cancelPress(); }
 
 // ---------- 切片软件打开：悬停弹出「拓竹 / Orca 快造 / Orca 官方」 ----------
 function onMouseOver(e) {
+  // 网格里动作条是按需插的：鼠标一进卡片就先补上，悬停动画照常播放
+  const hoverCard = e.target && e.target.closest ? e.target.closest('.card') : null;
+  if (hoverCard) ensureQuickBar(hoverCard);
   const colorEl = e.target && e.target.closest ? e.target.closest('.card-colors') : null;
   if (colorEl) { showColorTip(colorEl); return; }
   const btn = e.target && e.target.closest ? e.target.closest('.card-quick [data-act="open"]') : null;
@@ -1006,9 +1142,18 @@ export function mountGrid() {
   content.addEventListener('pointerup', onPointerUp);
   content.addEventListener('pointercancel', onPointerUp);
   content.addEventListener('pointerleave', onPointerUp);
+  // 大库分批：滚到接近底部时追加下一批卡片
+  content.addEventListener('scroll', onScroll, { passive: true });
+  // 窗口变大后一屏能装更多卡片：同样补到「可滚动」为止
+  window.addEventListener('resize', onResizeFill);
   // 「用切片软件打开」悬停菜单
   content.addEventListener('mouseover', onMouseOver);
   content.addEventListener('mouseout', onMouseOut);
+  // 键盘走查也要能拿到动作条：聚焦卡片时补上
+  content.addEventListener('focusin', (e) => {
+    const card = e.target && e.target.closest ? e.target.closest('.card') : null;
+    if (card) ensureQuickBar(card);
+  });
   window.addEventListener('shelf:editpick', onEditPick);
   window.addEventListener('shelf:selectall', onSelectAll);
   window.addEventListener('shelf:selectionclear', onSelectionClear);
@@ -1036,11 +1181,13 @@ export function unmountGrid() {
     content.removeEventListener('pointerup', onPointerUp);
     content.removeEventListener('pointercancel', onPointerUp);
     content.removeEventListener('pointerleave', onPointerUp);
+    content.removeEventListener('scroll', onScroll);
     content.removeEventListener('mouseover', onMouseOver);
     content.removeEventListener('mouseout', onMouseOut);
   }
   window.removeEventListener('scroll', hideColorTip, true);
   window.removeEventListener('resize', hideColorTip);
+  window.removeEventListener('resize', onResizeFill);
   window.removeEventListener('shelf:editpick', onEditPick);
   window.removeEventListener('shelf:selectall', onSelectAll);
   window.removeEventListener('shelf:selectionclear', onSelectionClear);

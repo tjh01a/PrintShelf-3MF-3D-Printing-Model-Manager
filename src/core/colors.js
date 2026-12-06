@@ -62,6 +62,8 @@ async function backfillFilamentColors(store, options = {}) {
   if (!store || typeof store.getLibrary !== 'function' || typeof store.updateLibrary !== 'function') {
     return out;
   }
+  // 同 weights.js：应用里注入 worker 解析器，避免启动回填阻塞主进程。
+  const parse = typeof options.parse === 'function' ? options.parse : parse3mf;
 
   let all;
   try { all = Object.values((store.getLibrary() || {}).models || {}); }
@@ -88,7 +90,7 @@ async function backfillFilamentColors(store, options = {}) {
     const r = targets[i];
     let fresh = null;
     try {
-      const res = await parse3mf(r.path, { withThumbnail: false, withMeta: true });
+      const res = await parse(r.path, { withThumbnail: false, withMeta: true });
       if (res && res.ok && res.meta) fresh = res.meta;
     } catch (_) { /* 单文件失败只降级 */ }
     out.scanned++;

@@ -9,7 +9,7 @@
   <!--
     启动动画：内联在 <head> 里，HTML 一解析就能画出来，不等 7 张外部样式表 / ES Modules。
     纯 CSS（transform + opacity），无图片、无 JS 定时器，不阻塞后端初始化。
-    12 秒后有一层纯 CSS 自动隐藏兜底：即便脚本整体加载失败，也不会留下挡住界面的遮罩。
+    16 秒后有一层纯 CSS 自动隐藏兜底：即便脚本整体加载失败，也不会留下挡住界面的遮罩。
   -->
   <style>
     #boot-splash {
@@ -20,7 +20,7 @@
       /* 纯视觉层：不拦截任何点击，启动流程与用户操作都不被它阻塞 */
       pointer-events: none;
       transition: opacity .28s ease, transform .28s ease;
-      animation: boot-autohide .01s linear 12s forwards;
+      animation: boot-autohide .01s linear 16s forwards;
     }
     html[data-theme="dark"] #boot-splash { background: #0f1420; color: #e7ecf6; }
     html[data-theme="dark"] #boot-splash .boot-sub,
@@ -255,10 +255,10 @@
   页面被导航走会把应用窗口变空白）。它跟随 #stats-bar 的显示开关（设置页「显示统计条」）。
 
   启动链路：本文件 <head> 内联 CSS 先画出 #boot-splash（首帧可见、pointer-events:none、
-  12s 纯 CSS 自动隐藏兜底）→ 主进程 services.init() + 注册 IPC 后推 app:ready
+  16s 纯 CSS 自动隐藏兜底）→ 主进程 services.init() + 首屏缩略图预热 + 注册 IPC 后推 app:ready
   → preload 的 shelf.whenReady() / api.js 的 whenBackendReady() 放行
-  → app.js 首轮刷新完成调 components/boot.js 的 finishBoot() 淡出并移除节点。
-  改动画时长要同时改 boot.js 的 HARD_TIMEOUT_MS 与本文件 boot-autohide 的 12s 延迟。
+  → app.js 首轮刷新完成、且首屏缩略图解码完成后调 components/boot.js 的 finishBoot() 淡出并移除节点。
+  改动画时长要同时改 boot.js 的 HARD_TIMEOUT_MS 与本文件 boot-autohide 的 16s 延迟。
 
   诊断字段（控制台可读，详见 docs/09-实现说明书.md 附录 A.4 / A.10）：
     window.__printshelfBoot / __printshelfBootApi   启动动画状态与收尾次数
@@ -322,6 +322,18 @@
       <button id="btn-language" class="icon-btn lang-btn" data-i18n-title="language.switchToEn" title="language.switchToEn" aria-label="Language"><span id="lang-label">中</span></button>
       <button id="btn-theme" class="icon-btn" data-i18n-title="切换深浅主题" title="切换深浅主题"><svg class="ico"><use href="#i-moon"/></svg></button>
       <button id="btn-settings" class="icon-btn" data-i18n-title="设置" title="设置"><svg class="ico"><use href="#i-settings"/></svg></button>
+      <!-- 窄屏收纳：窗口变窄时把次要动作收进这里，保证窗口按钮永远在可视区内。
+           面板里的条目只是转发点击（data-more-for 指向原按钮 id），不复制任何逻辑。 -->
+      <div class="app-more-wrap" id="app-more-wrap">
+        <button id="btn-app-more" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false"
+                data-i18n-title="更多" title="更多"><svg class="ico"><use href="#i-more"/></svg></button>
+        <div id="app-more-panel" class="app-more-panel" hidden>
+          <button type="button" class="app-more-item" data-more-for="btn-filaments"><svg class="ico"><use href="#i-box"/></svg><span class="app-more-label" data-i18n="耗材管理">耗材管理</span></button>
+          <button type="button" class="app-more-item" data-more-for="btn-roulette"><svg class="ico"><use href="#i-dice"/></svg><span class="app-more-label" id="app-more-roulette"></span></button>
+          <button type="button" class="app-more-item" data-more-for="btn-language"><span class="app-more-glyph">中</span><span class="app-more-label" data-i18n="language.label">语言</span></button>
+          <button type="button" class="app-more-item" data-more-for="btn-theme"><svg class="ico"><use href="#i-moon"/></svg><span class="app-more-label" data-i18n="主题">主题</span></button>
+        </div>
+      </div>
       <span class="tb-sep"></span>
       <button id="btn-win-min" class="win-btn" data-i18n-title="最小化" title="最小化"><svg class="ico"><use href="#i-minus"/></svg></button>
       <button id="btn-win-max" class="win-btn" data-i18n-title="最大化" title="最大化"><svg class="ico"><use href="#i-square"/></svg></button>

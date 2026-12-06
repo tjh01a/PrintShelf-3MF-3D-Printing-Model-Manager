@@ -47,8 +47,10 @@
 .tb-right { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 
 /* 顶部次要动作收进一个“更多”菜单：可见动作从 8 个降到 4 个，避免图标墙。
-   面板仍放在 titlebar 内，按钮 id 不变，原有绑定无需改。 */
-.app-more-wrap { position: relative; flex: 0 0 auto; }
+   面板仍放在 titlebar 内，按钮 id 不变，原有绑定无需改。
+   宽屏默认不显示这个入口（图标都还看得见），窗口变窄时才接管被隐藏的次要按钮，
+   保证三个窗口按钮永远留在可视区内（720px 下曾被挤出窗口外，点不到关闭）。 */
+.app-more-wrap { position: relative; flex: 0 0 auto; display: none; }
 .app-more-panel {
   position: absolute;
   top: calc(100% + 8px);
@@ -380,6 +382,12 @@ body.sidebar-collapsed #sidebar .tag-chip::before {
   .stats-links { padding-left: 8px; gap: 6px; }
   .stats-links .web-link { padding: 0 8px; }
   .stats-links .web-link .web-link-ext { display: none; }
+  /* 标题栏：次要动作收进「更多」，把宽度让给搜索框和窗口按钮 */
+  #btn-filaments,
+  #btn-roulette,
+  #btn-language,
+  #btn-theme { display: none; }
+  .app-more-wrap { display: block; }
 }
 
 /* 窄屏：侧栏变抽屉（靠 body.sidebar-collapsed 控制开合） */
@@ -399,10 +407,11 @@ body.sidebar-collapsed #sidebar .tag-chip::before {
     transition: left var(--t) var(--ease);
   }
   body.sidebar-collapsed #sidebar { left: -232px; }
-  /* 抽屉关闭时把切换按钮钉在窗口左缘，否则它会跟着抽屉一起滑出可视区、再也点不到 */
+  /* 抽屉关闭时把切换按钮钉在窗口左缘，否则它会跟着抽屉一起滑出可视区、再也点不到。
+     top 要让开标题栏：钉在 12px 会正好压在左上角的品牌图标上。 */
   body.sidebar-collapsed .sidebar-toggle {
     position: fixed;
-    top: 12px;
+    top: 52px;
     left: 4px;
     right: auto;
   }
@@ -411,4 +420,8 @@ body.sidebar-collapsed #sidebar .tag-chip::before {
   #btn-quick-add span { display: none; }
   #toolbar { flex-wrap: wrap; }
   .tb-title-wrap { flex: 1 1 100%; }
+  /* 统计条在窄屏允许折行：格子一行、网站导航一行，不再被裁切也不再出现横向滚动条 */
+  .stats-bar { flex-wrap: wrap; row-gap: 4px; }
+  .stats-cells { flex: 1 1 100%; }
+  .stats-links { border-left: 0; padding-left: 0; }
 }

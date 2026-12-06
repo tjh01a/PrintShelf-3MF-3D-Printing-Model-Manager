@@ -106,14 +106,33 @@ function makeColorSample(dir, name, opts = {}) {
   });
   zip.addFile('Metadata/project_settings.config', Buffer.from(project, 'utf8'));
   if (!opts.omitModelSettings) {
+    const plateTags = opts.plateCount
+      ? Array.from({ length: Number(opts.plateCount) || 0 }, (_, i) =>
+        '<plate><metadata key="plater_id" value="' + (i + 1) + '"/></plate>').join('')
+      : '';
     const xml = '<?xml version="1.0"?><config>' +
       (opts.extruders || []).map((n, i) => '<object id="' + (i + 1) +
         '"><metadata key="name" value="part' + (i + 1) + '"/>' +
         '<metadata key="extruder" value="' + n + '"/>' +
         (opts.faceCounts && opts.faceCounts[i] ? '<metadata face_count="' + opts.faceCounts[i] + '"/>' : '') +
-        '</object>').join('') +
+        '</object>').join('') + plateTags +
       '</config>';
     zip.addFile('Metadata/model_settings.config', Buffer.from(xml, 'utf8'));
+  }
+  if (opts.sequencePlates) {
+    const seq = {};
+    for (let i = 1; i <= Number(opts.sequencePlates); i++) seq['plate_' + i] = { sequence: [] };
+    zip.addFile('Metadata/filament_sequence.json', Buffer.from(JSON.stringify(seq), 'utf8'));
+  }
+  if (opts.slicePlates) {
+    const plates = Array.from({ length: Number(opts.slicePlates) }, () => '<plate/>').join('');
+    zip.addFile('Metadata/slice_info.config', Buffer.from(
+      '<?xml version="1.0"?><config><header/>' + plates + '</config>', 'utf8'));
+  }
+  if (opts.plateImages) {
+    for (let i = 1; i <= Number(opts.plateImages); i++) {
+      zip.addFile('Metadata/plate_' + i + '.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    }
   }
   const out = path.join(dir, name);
   zip.writeZip(out);
@@ -273,6 +292,46 @@ function group(name) { console.log('\n' + name); }
         { color: '#FFFFFF', type: 'PLA', faces: 100 },
         { color: '#000000', type: 'PLA', faces: 300 },
       ]));
+  });
+  await t('从 model_settings 的 plate 段识别作者分盘数', async () => {
+    const f = makeColorSample(path.join(tmp, 'colors'), 'plates-settings.3mf', {
+      colors: ['#FFFFFF'], types: ['PLA'], extruders: [1], plateCount: 10,
+    });
+    const r = await M.parse3mf(f, { withThumbnail: false });
+    ok(r.ok);
+    eq(r.meta.plateCount, 10);
+  });
+  await t('从 filament_sequence 识别分盘数', async () => {
+    const f = makeColorSample(path.join(tmp, 'colors'), 'plates-seq.3mf', {
+      omitModelSettings: true, sequencePlates: 4,
+    });
+    const r = await M.parse3mf(f, { withThumbnail: false });
+    ok(r.ok);
+    eq(r.meta.plateCount, 4);
+  });
+  await t('从 slice_info 的 plate 段识别分盘数', async () => {
+    const f = makeColorSample(path.join(tmp, 'colors'), 'plates-slice.3mf', {
+      omitModelSettings: true, slicePlates: 3,
+    });
+    const r = await M.parse3mf(f, { withThumbnail: false });
+    ok(r.ok);
+    eq(r.meta.plateCount, 3);
+  });
+  await t('没有配置元数据时用 plate_N 预览图兜底分盘数', async () => {
+    const f = makeColorSample(path.join(tmp, 'colors'), 'plates-files.3mf', {
+      omitModelSettings: true, plateImages: 7,
+    });
+    const r = await M.parse3mf(f, { withThumbnail: false });
+    ok(r.ok);
+    eq(r.meta.plateCount, 7);
+  });
+  await t('多来源分盘数取最大值而不是相加', async () => {
+    const f = makeColorSample(path.join(tmp, 'colors'), 'plates-max.3mf', {
+      colors: ['#FFFFFF'], types: ['PLA'], extruders: [1], plateCount: 3, sequencePlates: 5,
+    });
+    const r = await M.parse3mf(f, { withThumbnail: false });
+    ok(r.ok);
+    eq(r.meta.plateCount, 5);
   });
   await t('畸形 project_settings.config 不抛异常且色板为空', async () => {
     const f = makeColorSample(path.join(tmp, 'colors'), 'badmeta.3mf', { rawProject: '{not json' });
@@ -457,6 +516,33 @@ function group(name) { console.log('\n' + name); }
     eq(lib.query({ sizeMin: 0, sizeMax: 0, printedFrom: null, printedTo: null,
       createdFrom: null, createdTo: null }).total, 3, 'null/0 的数值筛选不应过滤任何模型');
     eq(lib.query({ sizeMax: 0 }).total, 3, 'sizeMax=0 应视为没设置上限');
+  });
+
+  await t('卡片投影保留分盘数和逐色面数（色板浮层数据源）', async () => {
+    let saved = null;
+    await store.updateLibrary((l) => {
+      saved = { ...l.models };
+      l.models = {};
+      l.models.a = mk('a', {
+        title: '多盘换甲台',
+        meta: {
+          plateCount: 4,
+          filamentColors: ['#FF0000', '#000000'],
+          filamentTypes: ['PLA', 'PLA'],
+          filamentFaceCounts: [
+            { color: '#FF0000', type: 'PLA', faces: 300 },
+            { color: '#000000', type: 'PLA', faces: 700 },
+          ],
+        },
+      });
+    });
+    try {
+      const q = lib.query({ project: 'card' });
+      eq(q.items[0].meta.plateCount, 4, '卡片投影应保留 plateCount');
+      eq(q.items[0].meta.filamentFaceCounts.length, 2, '卡片投影应保留逐色面数');
+    } finally {
+      await store.updateLibrary((l) => { l.models = saved || {}; });
+    }
   });
 
   await t('失效文件从普通视图消失，仅维护视图可见', async () => {

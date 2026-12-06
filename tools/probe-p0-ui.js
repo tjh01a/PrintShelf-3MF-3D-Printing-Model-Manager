@@ -45,34 +45,43 @@ out.layout = {
 };
 out.checks.layout = out.layout.noHorizontalOverflow && out.layout.contentTop <= 270 && out.layout.visibleAppActions >= 7;
 
-// 3. 顶部常驻动作直接可见，不再折进“更多”面板
+// 3. 宽屏：顶部动作直接可见；窄屏才把它们收进“更多”面板（本探针跑在 1440 宽）
 const topActions = ['btn-filaments', 'btn-roulette', 'btn-language', 'btn-theme', 'btn-settings'];
+const moreWrap = q('#app-more-wrap');
 out.more = {
   appMoreExists: !!q('#btn-app-more'),
+  appMoreHidden: !moreWrap || getComputedStyle(moreWrap).display === 'none',
   visibleTopActions: topActions.filter((id) => { const el = q('#' + id); return el && getComputedStyle(el).display !== 'none'; }).length,
 };
-out.checks.more = !out.more.appMoreExists && out.more.visibleTopActions === 5;
+out.checks.more = out.more.appMoreHidden && out.more.visibleTopActions === 5;
 
 // 4. 卡片初始可见性 + 键盘焦点
 if (cards.length) {
   const card = cards[0];
   const badge = card.querySelector('.card-badges');
   const check = card.querySelector('.card-check');
-  const quick = card.querySelectorAll('.card-quick button');
-  const beforeFocus = getComputedStyle(card.querySelector('.card-quick'));
+  // 空闲态：徽标必须完整可见；网格动作条按需注入，此时还不存在。
+  const badgeOpacityIdle = badge ? Number(getComputedStyle(badge).opacity) : 0;
+  const checkOpacity = check ? Number(getComputedStyle(check).opacity) : 0;
+  const quickBefore = card.querySelectorAll('.card-quick button').length;
+  card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
   card.focus();
   await sleep(320);
-  const afterFocus = getComputedStyle(card.querySelector('.card-quick'));
+  const quickBar = card.querySelector('.card-quick');
+  const quick = card.querySelectorAll('.card-quick button');
+  const afterFocus = quickBar ? getComputedStyle(quickBar) : null;
   out.card = {
-    badgeOpacity: badge ? Number(getComputedStyle(badge).opacity) : 0,
-    checkOpacity: check ? Number(getComputedStyle(check).opacity) : 0,
+    badgeOpacityIdle,
+    badgeOpacityAfterFocus: badge ? Number(getComputedStyle(badge).opacity) : 0,
+    checkOpacity,
+    quickButtonCountBefore: quickBefore,
     quickButtonCount: quick.length,
     quickHasDanger: Array.from(quick).some((b) => b.dataset.act === 'trash'),
-    quickOpacityBeforeFocus: Number(beforeFocus.opacity),
-    quickOpacityAfterFocus: Number(afterFocus.opacity),
+    quickOpacityAfterFocus: afterFocus ? Number(afterFocus.opacity) : 0,
     titleClamp: getComputedStyle(card.querySelector('.card-title')).webkitLineClamp,
   };
-  out.checks.card = out.card.badgeOpacity >= 1 && out.card.checkOpacity >= 0.4
+  out.checks.card = out.card.badgeOpacityIdle >= 1 && out.card.checkOpacity >= 0.4
+    && out.card.quickButtonCountBefore === 0
     && out.card.quickButtonCount === 5 && out.card.quickHasDanger
     && out.card.quickOpacityAfterFocus >= 0.9;
 } else {
@@ -230,26 +239,44 @@ if (window.__printshelfSetItems) {
   const contentEl = q('#content');
   const cardN = qa('#content .card').length;
   const lazyN = qa('#content .card-img[loading="lazy"]').length;
-  contentEl.scrollTop = contentEl.scrollHeight;
-  await sleep(120);
+  // 大库分批渲染：首屏只画第一批（PAGE_SIZE），滚到接近底部再追加。
+  const firstBatch = cardN;
+  let appended = 0;
+  for (let i = 0; i < 12 && qa('#content .card').length < 1000; i++) {
+    contentEl.scrollTop = contentEl.scrollHeight;
+    await sleep(120);
+    appended++;
+  }
+  const totalCards = qa('#content .card').length;
   const scrollTop = contentEl.scrollTop;
   const firstStyle = qa('#content .card')[0]
     ? getComputedStyle(qa('#content .card')[0].querySelector('.card-img')).contentVisibility : '';
   contentEl.scrollTop = 0;
   out.large = {
     requested: 1000,
-    cards: cardN,
+    firstBatch,
+    cards: totalCards,
     lazyImages: lazyN,
+    appendRounds: appended,
     renderMs: r && r.ms,
     mode: r && r.mode,
     scrollTop: Math.round(scrollTop),
     contentVisibility: firstStyle,
   };
-  out.checks.large = cardN === 1000 && lazyN === 1000 && r && r.ms < 3000 && scrollTop > 1000;
+  out.checks.large = firstBatch > 0 && firstBatch <= 200 && lazyN === firstBatch
+    && totalCards === 1000 && r && r.ms < 3000 && scrollTop > 1000;
   window.dispatchEvent(new CustomEvent('shelf:refresh', { detail: { reason: 'init' } }));
   await waitFor(() => qa('#content .card').length > 0 && qa('#content .card').length < 1000, 5000);
   out.large.restoredCards = qa('#content .card').length;
   out.checks.large = out.checks.large && out.large.restoredCards > 0;
+  // 等上一轮异步查询/渲染彻底落定，否则骨架会被在途的 renderGrid 冲掉（探针竞态，不是产品缺陷）。
+  const diag = window.__printshelfRender || {};
+  let lastFull = diag.full;
+  for (let i = 0; i < 10; i++) {
+    await sleep(150);
+    if (diag.full === lastFull) break;
+    lastFull = diag.full;
+  }
 } else {
   out.large = { skipped: '没有 __printshelfSetItems 钩子' };
   out.checks.large = false;

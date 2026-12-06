@@ -523,6 +523,7 @@ export default {
   "黑伤": "Black damage",
   "后端功能尚未注册，请稍后重试或重启应用": "Backend feature not yet registered. Please try again later or restart the app.",
   "后端就绪，正在绘制界面": "Backend ready, rendering interface",
+  "正在准备首屏缩略图": "Preparing first-screen thumbnails",
   "后端就绪状态无法识别": "Backend ready state cannot be recognized",
   "后端没有可撤销的操作": "No undoable actions in the backend",
   "后端启动失败": "Backend startup failed",
@@ -1228,6 +1229,8 @@ export default {
   " 面": " faces",
   "，共 ": ", ",
   " 色": " colors",
+  "；分盘数 ": "; plates: ",
+  "需打印盘数": "Plates to print",
   "；悬停查看各色占比": "; hover to see shares",
   "<div class=\"color-tip-head\"><span>耗材颜色占比</span>": "<div class=\"color-tip-head\"><span>Filament color shares</span>",
   "已识别切片重量 ": "Sliced weight detected: ",
@@ -2207,6 +2210,8 @@ export default {
   "大小": "Size",
   "预计时间": "Estimated time",
   "没有盘信息": "No plate information",
+  "打印回执": "Print receipts",
+  "护照 CSV 含作者、许可、来源与商用判断，方便核对素材能不能商用。打印周报在「打印回执」页右上角打开。": "The passport CSV includes author, license, source and a commercial-use verdict, so you can check whether an asset may be used commercially. Open the weekly print report from the top right of the \"Print receipts\" page.",
 };
 
 

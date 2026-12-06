@@ -4,12 +4,12 @@ import { t as tr } from './i18n.js';
 /** 应用入口：bootstrap、mount 全部模块、刷新调度、快捷键、拖拽、Undo、窗口事件。 */
 import { state, setState, subscribe } from './state.js';
 import { api, emitRefresh, emitToast, whenBackendReady } from './api.js';
-import { escapeHtml, clamp, qs, fmtBytes } from './utils.js';
+import { escapeHtml, clamp, qs, qsa, fmtBytes } from './utils.js';
 import { mountGrid, renderGrid, showSkeleton, unmountGrid } from './views/grid.js';
 import { mountSidebar, renderSidebar, unmountSidebar } from './views/sidebar.js';
-import { applySidebar, toggleSidebar } from './components/sidebar-state.js';
+import { applySidebar, toggleSidebar, initNarrowSidebar } from './components/sidebar-state.js';
 import { applyViewClass, invalidateGridCache } from './views/grid.js';
-import { finishBoot, bootFailed } from './components/boot.js';
+import { finishBoot, bootFailed, setStage as setBootStage } from './components/boot.js';
 import { applyIconSet } from './components/icon-set.js';
 import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled } from './components/motion.js';
 import { mountToolbar, syncToolbar, unmountToolbar } from './views/toolbar.js';
@@ -236,6 +236,8 @@ async function bootstrap() {
   applyTheme(ui.theme || 'light');
   applyCardSize(cardSize);
   applySidebar(!!ui.sidebarCollapsed);
+  // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
+  initNarrowSidebar();
   updateDataDir(s.dataDir || info.dataDir || '');
 }
 function applyTheme(theme) {
@@ -294,13 +296,84 @@ async function runRefresh() {
     } else doLightRefresh();
   } finally {
     refreshRunning = false;
-    // 启动动画在第一轮界面真正画完后收掉；异常路径由 bootFailed / 超时兜底
-    if (!bootDone) { bootDone = true; finishBoot('ready'); }
+    // 启动动画在第一轮界面真正画完后收掉；异常路径由 bootFailed / 超时兜底。
+    // 只有「首屏真的有卡片」或「库确实是空的」才收：早期空刷新（挂载阶段的
+    // 瞬时事件）不能把动画提前关掉，否则用户会看到先白屏、后慢慢长卡片。
+    const content = qs('#content');
+    const hasCards = !!(content && qsa('.card', content).length > 0);
+    const hasError = !!(content && content.classList && content.classList.contains('content-error'));
+    // state.total 是「本轮查询结果」，初始化时默认 0，不能拿它判断空库；
+    // 用 bootstrap 带回的 stats.total，避免第一轮还没查库就把动画关掉。
+    const libraryTotal = Number(state.stats && state.stats.total);
+    const emptyLibrary = !!(state.ready && Number.isFinite(libraryTotal) && libraryTotal === 0);
+    if (!bootDone && (hasCards || emptyLibrary || hasError)) {
+      bootDone = true;
+      try {
+        await preloadFirstScreenThumbs();
+      } catch (_) { /* 图片失败也让启动收尾 */ }
+      finishBoot('ready');
+    }
     if (refreshAgain) {
       refreshAgain = false;
       scheduleRefresh(pendingReason);
     }
   }
+}
+
+/** 启动动画期间真正预热首屏缩略图（不是假装转圈）。 */
+const BOOT_THUMB_LIMIT = 30;
+const BOOT_THUMB_WAIT_MS = 5000;
+function imageReady(img) {
+  if (!img) return Promise.resolve();
+  if (img.complete) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      img.removeEventListener('load', finish);
+      img.removeEventListener('error', finish);
+      resolve();
+    };
+    img.addEventListener('load', finish, { once: true });
+    img.addEventListener('error', finish, { once: true });
+    // decode() 把「文件读到 + 解码完成」都等掉；不支持 decode 的内核靠 load 兜底。
+    if (typeof img.decode === 'function') {
+      Promise.resolve(img.decode()).then(finish, finish);
+    }
+  });
+}
+
+async function preloadFirstScreenThumbs() {
+  const content = qs('#content');
+  if (!content) return { requested: 0, ms: 0 };
+  const imgs = qsa('.card .card-img', content).slice(0, BOOT_THUMB_LIMIT);
+  if (!imgs.length) return { requested: 0, ms: 0 };
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  setBootStage('thumbs', 96);
+  const waits = [];
+  for (const img of imgs) {
+    // 首屏卡片不等 IntersectionObserver：直接把前 30 张的 src 点上，
+    // 让磁盘读取和图片解码在启动动画还盖着的时候完成。
+    const dataSrc = img.getAttribute('data-src');
+    if (dataSrc) {
+      img.removeAttribute('data-src');
+      // 首屏预热改成 eager：启动遮罩还在，应该现在就把图读进来，而不是等滚动。
+      img.loading = 'eager';
+      img.src = dataSrc;
+    }
+    if (img.currentSrc || img.getAttribute('src')) waits.push(imageReady(img));
+  }
+  if (waits.length) {
+    await Promise.race([
+      Promise.all(waits),
+      new Promise((resolve) => setTimeout(resolve, BOOT_THUMB_WAIT_MS)),
+    ]);
+  }
+  const ms = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0) * 10) / 10;
+  const out = { requested: imgs.length, loaded: waits.length, ms };
+  if (typeof window !== 'undefined') window.__printshelfBootThumbs = out;
+  return out;
 }
 
 /** 纯 UI 刷新：不查库、不重建卡片，只把已有状态同步到 DOM */
@@ -706,12 +779,49 @@ function bindStatsFilters() {
     e.preventDefault();
     applyStatFilter(btn.dataset.statFilter);
   });
+  // 统计条不画滚动条了，改成滚轮横向滚动（竖向滚轮直接当横向用），
+  // 并在真的溢出时才加边缘渐隐，否则右侧会一直糊一块。
+  cells.addEventListener('wheel', (e) => {
+    if (cells.scrollWidth <= cells.clientWidth + 1) return;
+    const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!dx) return;
+    cells.scrollLeft += dx;
+    e.preventDefault();
+  }, { passive: false });
+  cells.addEventListener('scroll', syncStatsOverflow, { passive: true });
+  window.addEventListener('resize', syncStatsOverflow);
+  // 详情抽屉开合会改变主区宽度（不触发 window resize），这里补一个尺寸观察
+  if (typeof ResizeObserver === 'function') {
+    try { new ResizeObserver(syncStatsOverflow).observe(cells); } catch (_) { /* 老环境忽略 */ }
+  }
+  syncStatsOverflow();
+}
+/** 统计格子真的溢出时才加右侧渐隐；内容重画后都要重新量一次 */
+function syncStatsOverflow() {
+  const cells = qs('#stats-cells');
+  if (!cells) return;
+  cells.classList.toggle('is-overflowing', cells.scrollWidth > cells.clientWidth + 1);
 }
 function renderStats() {
   const bar = qs('#stats-bar');
   const cells = qs('#stats-cells');
   if (!bar || !cells) return;
   const ui = (state.settings && state.settings.ui) || {};
+
+  // 非模型库视图（打印回执 / 重复文件 / 同款变体 / 损坏文件）不显示模型库统计条：
+  // 这些格子是模型库的筛选器，在别的视图里点了没有任何效果，数字也和当前内容对不上。
+  // 签名一并清空，回到模型库时要重新画一遍，不能因为「数据没变」而留着空白。
+  if (state.contentMode !== 'normal' && state.contentMode !== 'sliced') {
+    if (!bar.hidden || cells.innerHTML) {
+      cells.innerHTML = '';
+      cells.hidden = true;
+      bar.hidden = true;
+    }
+    lastStatsSig = '';
+    lastSlicedStatsSig = '';
+    syncBulkbar();
+    return;
+  }
 
   // 27 · 切片模型统计：全部静态展示，不能套用模型库的按状态筛选。
   if (state.contentMode === 'sliced') {
@@ -741,6 +851,7 @@ function renderStats() {
       '</div>').join('');
     cells.hidden = false;
     bar.hidden = false;
+    syncStatsOverflow();
     syncBulkbar();
     return;
   }
@@ -797,6 +908,7 @@ function renderStats() {
   lastStatValues = nextValues;
   cells.hidden = false;
   bar.hidden = false;
+  syncStatsOverflow();
   syncBulkbar();            // 勾选状态可能已变：刷新右上角「删除勾选」
 }
 
@@ -1037,19 +1149,8 @@ async function toggleLanguage() {
 
 function bindTitlebar() {
   bind('#btn-language', 'click', toggleLanguage);
-  // 更多菜单里的可见文字也要跟语言走：标题栏只有图标，菜单里是文字标签。
-  const relabelMore = (id, key, cut) => {
-    const el = qs('#' + id + ' .app-more-label');
-    if (!el) return;
-    const text = tr(key);
-    el.textContent = cut ? text.split(/[：:]/)[0].trim() : text;
-  };
-  relabelMore('btn-filaments', '耗材管理');
-  relabelMore('btn-roulette', '打印轮盘：随机挑一个未打印模型', true);
-  relabelMore('btn-language', 'language.label');
-  relabelMore('btn-theme', '主题');
-  relabelMore('btn-settings', '设置');
-  // 次要动作收进“更多”菜单；按钮 id 全部保留，原有面板绑定不变。
+  // 更多菜单（窄屏才出现）：面板里的条目只是转发点击，逻辑仍在原按钮上。
+  // 文字标签要跟语言走：标题栏只有图标，菜单里是文字。
   const moreBtn = qs('#btn-app-more');
   const morePanel = qs('#app-more-panel');
   const setMoreOpen = (open) => {
@@ -1057,19 +1158,33 @@ function bindTitlebar() {
     morePanel.hidden = !open;
     moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
+  const rouletteLabel = qs('#app-more-roulette');
+  if (rouletteLabel) rouletteLabel.textContent = tr('打印轮盘：随机挑一个未打印模型').split(/[：:]/)[0].trim();
   if (moreBtn && morePanel) {
     bind('#btn-app-more', 'click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       setMoreOpen(morePanel.hidden);
     });
-    morePanel.addEventListener('click', () => setMoreOpen(false));
+    morePanel.addEventListener('click', (e) => {
+      const item = e.target && e.target.closest ? e.target.closest('[data-more-for]') : null;
+      if (!item) return;
+      const target = document.getElementById(item.dataset.moreFor);
+      setMoreOpen(false);
+      // 被隐藏的原按钮照样能收到 click：display:none 的元素点击事件不会被触发，
+      // 所以这里直接调用它的监听逻辑——用 dispatchEvent 走一遍，保证绑定生效。
+      if (target) target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
     document.addEventListener('click', (e) => {
       if (morePanel.hidden) return;
-      if (e.target === moreBtn || moreBtn.contains(e.target)) return;
-      if (morePanel.contains(e.target)) return;
+      if (moreBtn.contains(e.target) || morePanel.contains(e.target)) return;
       setMoreOpen(false);
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !morePanel.hidden) setMoreOpen(false);
+    });
+    // 窗口变宽后这个入口会被 CSS 藏起来，面板不能留着悬空
+    window.addEventListener('resize', () => { if (!morePanel.hidden) setMoreOpen(false); });
   }
   bind('#btn-quick-add', 'click', quickAdd);
   bind('#empty-add', 'click', quickAdd);

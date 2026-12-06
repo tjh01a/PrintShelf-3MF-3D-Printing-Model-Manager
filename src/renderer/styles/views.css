@@ -314,8 +314,13 @@
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--text-mute);
-  word-break: break-all;
+  /* 路径太长要换行，但不要把扩展名拆开：break-all 会把 .3mf 断成「.3 / mf」。
+     overflow-wrap:anywhere 只在整行放不下时才在任意位置断开，
+     配合下面把扩展名包成不换行的小段，文件名尾巴保持完整。 */
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
+.dup-path .path-ext { white-space: nowrap; }
 .dup-member .dup-actions, .dup-item .dup-actions, .dup-group-title .dup-actions, .dup-group-head .dup-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .content-special .path {

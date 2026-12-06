@@ -82,6 +82,7 @@ class ScanWorkerPool {
     w.postMessage({
       id: job.id,
       filePath: job.filePath,
+      withThumbnail: job.opts.withThumbnail !== false,
       withMeta: job.opts.withMeta !== false,
       hashEnabled: job.opts.hashEnabled !== false,
     });

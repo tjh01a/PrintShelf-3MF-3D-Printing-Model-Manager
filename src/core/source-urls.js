@@ -10,8 +10,10 @@ const { parse3mf, isModelPage } = require('./model3mf');
 
 const CONCURRENCY = 4;
 
-async function backfillSourceUrls(store) {
+async function backfillSourceUrls(store, options = {}) {
   if (!store || typeof store.getLibrary !== 'function') return { scanned: 0, updated: 0 };
+  // 应用里注入 scan worker 解析器：84 个旧模型逐个解 3MF 不能压在主线程上。
+  const parse = typeof options.parse === 'function' ? options.parse : parse3mf;
 
   // 只清理「自动填的、而且不是作品页」的值（早年没有校验时写进去的图片 CDN、
   // 作者主页、工具页）。用户手填的链接没有 sourceUrlAuto 标记，一律不碰。
@@ -44,7 +46,7 @@ async function backfillSourceUrls(store) {
     while (cursor < todo.length) {
       const m = todo[cursor++];
       try {
-        const r = await parse3mf(m.path, { withThumbnail: false, withMeta: true });
+        const r = await parse(m.path, { withThumbnail: false, withMeta: true });
         const meta = (r && r.meta) || {};
         let url = meta.sourceUrl || null;
         // 描述里没有链接时，用 DesignModelId 反查作品页（两站各自有独立 ID）。

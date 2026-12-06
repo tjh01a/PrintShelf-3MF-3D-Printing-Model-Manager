@@ -71,13 +71,22 @@ if (isSmoke && !process.env.PRINTSHELF_DATA_DIR) {
 // 只在显式开启时写文件（--smoke / --capture / PRINTSHELF_STARTUP_LOG=1），平时不产生垃圾文件。
 const STARTUP_LOG_ON = argv.includes('--smoke')
   || argv.some((a) => a.startsWith('--capture=')) || process.env.PRINTSHELF_STARTUP_LOG === '1';
+const STARTUP_LOG_MAX_BYTES = 4 * 1024 * 1024;
 function startupLog(line) {
   if (!STARTUP_LOG_ON) return;
   try {
     const dir = process.defaultApp
       ? path.resolve(__dirname, '..')
       : path.dirname(process.execPath);
-    fs.appendFileSync(path.join(dir, 'startup.log'),
+    const file = path.join(dir, 'startup.log');
+    // 以前只 append 不轮转，反复跑 capture 后单文件涨到 18GB，会拖慢机械盘。
+    // 超过 4MB 直接保留本次启动的新日志，旧日志没有长期保留价值。
+    try {
+      if (fs.existsSync(file) && fs.statSync(file).size > STARTUP_LOG_MAX_BYTES) {
+        fs.truncateSync(file, 0);
+      }
+    } catch (_) { /* 截断失败就继续追加 */ }
+    fs.appendFileSync(file,
       new Date().toISOString() + ' [pid ' + process.pid + '] ' + line + '\n', 'utf8');
   } catch (_) { /* 日志失败不能影响启动 */ }
 }
@@ -322,13 +331,18 @@ function schedulePresetCheck() {
  * 旧库耗材颜色回填：解析层升级后，已入库的记录还没有 meta.filamentColors。
  * 放在 app:ready 之后且不 await —— 启动动画与首屏刷新都不等它。
  * 回填内部一次性写库，只触发一次 lib:changed，所以色板会在后台自然出现。
+ *
+ * 注意：解析走 scanner 的 worker，不在主线程同步解包 3MF；否则旧库几十条
+ * 「缺重量 / 缺来源」的记录会在进软件后把窗口卡住几秒（2026-12-06 实测）。
  */
 function scheduleColorBackfill() {
-  if (!services || !services.initialized || !services.store) return;
+  if (!services || !services.initialized || !services.store || !services.scanner) return;
   setTimeout(() => {
-    if (!services || !services.initialized || !services.store) return;
-    try { Promise.resolve(backfillFilamentColors(services.store)).catch(() => {}); }
-    catch (_) { /* 回填失败不影响启动 */ }
+    if (!services || !services.initialized || !services.store || !services.scanner) return;
+    try {
+      const parse = (file) => services.scanner.parseForBackfill(file);
+      Promise.resolve(backfillFilamentColors(services.store, { parse })).catch(() => {});
+    } catch (_) { /* 回填失败不影响启动 */ }
   }, 1200);
 }
 
@@ -338,11 +352,13 @@ function scheduleColorBackfill() {
  * 只重解析没重量且没标记 checked 的记录，整批写一次库。
  */
 function scheduleWeightBackfill() {
-  if (!services || !services.initialized || !services.store) return;
+  if (!services || !services.initialized || !services.store || !services.scanner) return;
+  // 延后到首屏已经稳定之后：解析在 worker 里做，但磁盘读仍在，避免和首屏缩略图抢 I/O。
   setTimeout(() => {
-    if (!services || !services.initialized || !services.store) return;
+    if (!services || !services.initialized || !services.store || !services.scanner) return;
     try {
-      Promise.resolve(backfillWeights(services.store))
+      const parse = (file) => services.scanner.parseForBackfill(file);
+      Promise.resolve(backfillWeights(services.store, { parse }))
         .then((r) => {
           if (r && r.updated > 0) {
             process.stdout.write('[weights] 回填 ' + r.updated + ' 条模型重量（识别到重量的 ' +
@@ -351,7 +367,7 @@ function scheduleWeightBackfill() {
         })
         .catch(() => {});
     } catch (_) { /* 回填失败不影响启动 */ }
-  }, 1800);
+  }, 8000);
 }
 
 /**
@@ -359,11 +375,12 @@ function scheduleWeightBackfill() {
  * 只处理 sourceUrl 为空的记录，整批写一次库；已经有链接的一条都不碰。
  */
 function scheduleSourceUrlBackfill() {
-  if (!services || !services.initialized || !services.store) return;
+  if (!services || !services.initialized || !services.store || !services.scanner) return;
   setTimeout(() => {
-    if (!services || !services.initialized || !services.store) return;
+    if (!services || !services.initialized || !services.store || !services.scanner) return;
     try {
-      Promise.resolve(backfillSourceUrls(services.store))
+      const parse = (file) => services.scanner.parseForBackfill(file);
+      Promise.resolve(backfillSourceUrls(services.store, { parse }))
         .then((r) => {
           if (r && r.updated > 0) {
             process.stdout.write('[source-url] 回填 ' + r.updated + ' 条来源链接\n');
@@ -371,7 +388,7 @@ function scheduleSourceUrlBackfill() {
         })
         .catch(() => {});
     } catch (_) { /* 回填失败不影响启动 */ }
-  }, 2400);
+  }, 10000);
 }
 
 /**
@@ -482,6 +499,58 @@ function thumbCacheSet(file, st, buf) {
     thumbCache.delete(first);
     thumbCacheBytes -= e.buf.length;
   }
+}
+
+/**
+ * 启动动画期间预热首屏缩略图：按用户当前排序取前 N 条，把文件读进 32MB LRU。
+ * 机械硬盘冷启动时，这一步能把「进软件后一张张读图」提前到动画遮罩期间；
+ * 读取失败（文件被删/权限）直接跳过，不影响启动。
+ */
+const BOOT_THUMB_PREWARM = 30;
+const BOOT_THUMB_PREWARM_WAIT_MS = 1200;
+async function prewarmFirstScreenThumbs(limit = BOOT_THUMB_PREWARM) {
+  if (!services || !services.store) return { count: 0 };
+  let models = [];
+  try {
+    const lib = services.store.getLibrary() || {};
+    const ui = (services.store.getSettings() || {}).ui || {};
+    const sortBy = ['createdAt', 'mtime', 'name', 'size', 'lastOpenedAt', 'lastPrintedAt', 'rating', 'printCount']
+      .includes(ui.sortBy) ? ui.sortBy : 'createdAt';
+    const dir = ui.sortDir === 'asc' ? 1 : ui.sortDir === 'desc' ? -1 : (sortBy === 'name' ? 1 : -1);
+    const value = (m) => {
+      if (sortBy === 'name') return String(m.title || m.fileName || '');
+      if (sortBy === 'size') return Number(m.size) || 0;
+      if (sortBy === 'mtime') return Number(m.mtime) || 0;
+      if (sortBy === 'lastOpenedAt') return Number(m.lastOpenedAt) || 0;
+      if (sortBy === 'lastPrintedAt') return Number(m.lastPrintedAt) || 0;
+      if (sortBy === 'rating') return Number(m.rating) || 0;
+      if (sortBy === 'printCount') return Number(m.printCount) || 0;
+      return Number(m.createdAt) || 0;
+    };
+    models = Object.values(lib.models || {})
+      .filter((m) => m && m.thumbnail && m.status !== 'missing')
+      .sort((a, b) => {
+        const va = value(a);
+        const vb = value(b);
+        if (typeof va === 'string' || typeof vb === 'string') {
+          return String(va).localeCompare(String(vb), undefined, { numeric: true }) * dir;
+        }
+        return (va - vb) * dir;
+      })
+      .slice(0, Math.max(0, limit));
+  } catch (_) { return { count: 0 }; }
+  let count = 0;
+  for (const rec of models) {
+    try {
+      const file = path.join(cpaths.getThumbsDir(), path.basename(String(rec.thumbnail)));
+      const st = await fsp.stat(file);
+      if (!st.isFile()) continue;
+      const buf = await fsp.readFile(file);
+      thumbCacheSet(file, st, buf);
+      count++;
+    } catch (_) { /* 单张失败不影响其余 */ }
+  }
+  return { count };
 }
 
 async function fileResponse(file, cacheControl = 'no-cache', useThumbCache = false) {
@@ -986,6 +1055,14 @@ if (!gotLock) {
       systemLocale: app.getLocale(),
       onStage: (name, percent) => bootStage(name, percent),
     });
+    // 真正预热首屏缩略图（不是只改文案）：最多等 1.2 秒，剩下的后台继续读。
+    bootStage('thumbs', 74);
+    try {
+      await Promise.race([
+        prewarmFirstScreenThumbs(),
+        new Promise((resolve) => setTimeout(resolve, BOOT_THUMB_PREWARM_WAIT_MS)),
+      ]);
+    } catch (_) { /* 预热失败不影响启动 */ }
     ipcMethods = registerIpc(services, { getWindow: () => mainWindow });
     bridgeEvents();
     bootStage('ipc', 78);
@@ -997,9 +1074,10 @@ if (!gotLock) {
     // 旧库回填只处理已有记录，空库上是 no-op，保持原样执行。
     if (capturePath) {
       if (argv.includes('--seed')) await ensureSeedData();
-      try { await backfillFilamentColors(services.store); } catch (_) { /* 色板失败不影响截图 */ }
-      try { await backfillSourceUrls(services.store); } catch (_) { /* 来源链接失败不影响截图 */ }
-      try { await backfillWeights(services.store); } catch (_) { /* 重量失败不影响截图 */ }
+      const parse = (file) => services.scanner.parseForBackfill(file);
+      try { await backfillFilamentColors(services.store, { parse }); } catch (_) { /* 色板失败不影响截图 */ }
+      try { await backfillSourceUrls(services.store, { parse }); } catch (_) { /* 来源链接失败不影响截图 */ }
+      try { await backfillWeights(services.store, { parse }); } catch (_) { /* 重量失败不影响截图 */ }
     }
     bootStage('backend', 92);
     signalRendererReady();

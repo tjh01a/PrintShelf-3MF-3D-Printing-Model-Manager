@@ -194,15 +194,27 @@ html[data-motion-effective="off"] #view-title { animation: none !important; }
 
 /* --------------------------------------------------------------------------
    5. 卡片分类底色
-   卡片的白色底子上混入所属分类的颜料（浅色 8% / 深色 14%），像纸张自带的
-   一点色温，很淡，不抢缩略图，但一排看过去能分出归属。
-   未分类卡片没有 --cat-color，color-mix 的回落值就是原来的 --bg-elev，
-   外观与改造前完全一致。
+   分类色原来整张混进卡片底子（浅色 8% / 深色 14%）。粉色分类有几十张模型时，
+   整个网格会发粉发灰，缩略图也跟着显脏。现在改成：
+     · 底色只混 3%（深色 6%），保留「一排看过去能分出归属」的色温，但不再染脏画面；
+     · 归属感交给左侧 3px 色条 —— 颜色在哪张卡上一目了然，又不占用大面积像素。
+   未分类卡片没有 --cat-color，色条透明、底色回落成 --bg-elev，外观与改造前一致。
    用 :not(.selected) 让选中态继续走 --accent-soft，不被这里覆盖。
    网格 hover 只抬起 + 换阴影，底色不变；列表每行很窄，hover 才加深一档。
    -------------------------------------------------------------------------- */
 html[data-iconset="lucide"] .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 8%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 3%, var(--bg-elev));
+}
+html[data-iconset="lucide"] .card:not(.selected)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  z-index: 2;
+  background: var(--cat-color, transparent);
+  pointer-events: none;
 }
 html[data-iconset="lucide"] .content-grid .card:not(.selected) {
   border-color: color-mix(in srgb, var(--cat-color, var(--border)) 14%, var(--border));
@@ -211,19 +223,19 @@ html[data-iconset="lucide"] .content-grid .card:not(.selected):hover {
   border-color: color-mix(in srgb, var(--cat-color, var(--border-strong)) 26%, var(--border-strong));
 }
 html[data-iconset="lucide"] .content-list .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 7%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 3%, var(--bg-elev));
 }
 html[data-iconset="lucide"] .content-list .card:not(.selected):hover {
-  background: color-mix(in srgb, var(--cat-color, var(--hover)) 16%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--hover)) 12%, var(--bg-elev));
 }
 html[data-theme="dark"][data-iconset="lucide"] .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 14%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 6%, var(--bg-elev));
 }
 html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 12%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 6%, var(--bg-elev));
 }
 html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected):hover {
-  background: color-mix(in srgb, var(--cat-color, var(--hover)) 22%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--hover)) 16%, var(--bg-elev));
 }
 
 /* --------------------------------------------------------------------------

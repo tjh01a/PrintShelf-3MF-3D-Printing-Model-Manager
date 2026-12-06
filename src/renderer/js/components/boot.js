@@ -8,7 +8,7 @@ import { t as tr } from '../i18n.js';
  * 「展示哪些阶段、什么时候结束」。三条收尾路径，互不冲突、且只生效一次：
  *   1. 首轮界面渲染完成 → finishBoot('ready')，淡出后移除节点；
  *   2. 挂载 / bootstrap 抛错 → bootFailed(...)，先给一句人话再淡出；
- *   3. 12 秒硬超时 → finishBoot('timeout')，绝不让遮罩盖住界面；
+ *   3. 16 秒硬超时 → finishBoot('timeout')，绝不让遮罩盖住界面；
  *   4. 连脚本都没加载成功 → index.html 里还有一层纯 CSS 自动隐藏兜底。
  *
  * 分阶段：主进程在启动链上推 boot:stage（api.js 转成 window 的 shelf:bootstage），
@@ -16,7 +16,8 @@ import { t as tr } from '../i18n.js';
  * 看得见；阶段本身不阻塞任何真实工作，纯视觉节奏。
  */
 const FADE_MS = 280;
-const HARD_TIMEOUT_MS = 12000;
+// 首屏缩略图在动画期间最多等 5 秒（app.js），启动链本身再留余量；超时才让动画自己退场。
+const HARD_TIMEOUT_MS = 16000;
 // 库小的时候首屏 300ms 就能画完，直接淡出会变成一次刺眼的闪白；给个很短的最小展示时长
 const MIN_VISIBLE_MS = 460;
 // 每个阶段至少展示这么久，避免几毫秒一闪而过；总时长另有上限兜底
@@ -30,6 +31,7 @@ const STAGE_LABELS = {
   data: tr('正在加载耗材与记录'),
   services: tr('正在准备转换与设备服务'),
   ipc: tr('正在连接应用功能'),
+  thumbs: tr('正在准备首屏缩略图'),
   backend: tr('后端就绪，正在绘制界面'),
   paint: tr('界面准备完成'),
 };

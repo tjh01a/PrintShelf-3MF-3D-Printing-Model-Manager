@@ -14,6 +14,19 @@ import { confirmDialog, promptDialog, selectDialog } from '../components/modal.j
 import { renderBroken, onBrokenClick, leaveBroken } from './quarantine.js';
 
 const esc = (v) => escapeHtml(v == null ? '' : String(v));
+
+/**
+ * 路径 HTML：把扩展名单独包成不换行的小段。
+ * 之前整条路径用 word-break: break-all，超长路径会把「.3mf」断成「.3 / mf」两行，
+ * 看起来像文件被拆了。扩展名单独 nowrap 之后，优先在目录分隔处换行，尾巴保持完整。
+ */
+function pathHtml(p) {
+  const raw = p == null ? '' : String(p);
+  if (!raw) return '—';
+  const m = /^(.*?)(\.[A-Za-z0-9]{1,8})$/.exec(raw);
+  if (!m) return esc(raw);
+  return esc(m[1]) + '<span class="path-ext">' + esc(m[2]) + '</span>';
+}
 const el = (id) => document.getElementById(id);
 const itemById = (id) => (state.items || []).find((m) => m && m.id === id) || null;
 const toastErr = (e) => emitToast('error', (e && e.message) || tr('操作失败'));
@@ -90,7 +103,7 @@ function memberRow(g, m, isKeeper) {
       '<div class="dup-name">' + esc(shortName(m)) + role +
         (isKeeper ? tr('<span class="badge badge-dup">保留</span>') : '') +
         (trashed ? tr('<span class="badge">文件已进回收站</span>') : '') + '</div>' +
-      '<div class="mono dup-path" title="' + esc(m.path || '') + '">' + esc(m.path || '—') + '</div>' +
+      '<div class="mono dup-path" title="' + esc(m.path || '') + '">' + pathHtml(m.path) + '</div>' +
       '<div class="muted">' + (m.size != null ? fmtBytes(m.size) : '—') +
         (m.printCount ? tr(' · 打印过 ') + m.printCount + tr(' 次') : '') +
         (m.note ? tr(' · 有备注') : '') +
@@ -307,7 +320,7 @@ function missingCard(m) {
       '<div class="dup-name">' + esc(m.fileName || m.title || tr('未命名')) +
         '<span class="badge ' + (m.status === 'error' ? 'warn' : 'danger') + '">' +
         esc(m.status === 'error' ? tr('解析错误') : tr('已失效')) + '</span></div>' +
-      '<div class="mono dup-path" title="' + esc(m.path || '') + '">' + esc(m.path || '—') + '</div>' +
+      '<div class="mono dup-path" title="' + esc(m.path || '') + '">' + pathHtml(m.path) + '</div>' +
       tr('<div class="muted">失效时间：') + (m.missingSince ? fmtDate(m.missingSince) : '—') + '</div>' +
       (kept.length ? '<div class="kept-fields">' + kept.map((k) => '<span class="chip">' + esc(k) + '</span>').join('') + '</div>' : '') +
     '</div>' +

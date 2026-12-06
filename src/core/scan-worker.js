@@ -12,7 +12,8 @@ parentPort.on('message', async (msg) => {
   const filePath = msg && msg.filePath;
   try {
     const parseResult = await model3mf.parse3mf(filePath, {
-      withThumbnail: true,
+      // 扫描需要缩略图；后台回填只要 meta，传 withThumbnail:false 可少解压一张 PNG。
+      withThumbnail: msg.withThumbnail !== false,
       withMeta: msg.withMeta !== false,
     });
     let hash = null;

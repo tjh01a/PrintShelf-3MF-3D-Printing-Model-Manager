@@ -527,7 +527,9 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
   grid-auto-rows: max-content;   /* 行高严格按卡片内容，避免被容器可用高度压扁 */
-  align-items: start;
+  /* 同行卡片等高：之前 align-items:start + .card{align-self:start} 让每张卡各按内容取高，
+     多一行分类标签的卡片会比同排高 20 多像素，一排看过去参差不齐。 */
+  align-items: stretch;
   align-content: start;
   gap: 16px;
   padding: 20px 24px 40px;
@@ -537,7 +539,11 @@
 #content.content-grid > .card {
   content-visibility: auto;
   contain-intrinsic-size: auto 320px;
+  align-self: stretch;           /* 覆盖 .card 的 align-self:start，网格里要等高 */
 }
+/* 等高之后信息区吃掉多余高度，把「大小 · 时间 · 价格」压到卡片底部对齐 */
+.content-grid .card-info { flex: 1 1 auto; }
+.content-grid .card-meta { margin-top: auto; }
 #content.content-list {
   display: flex;
   flex-direction: column;
@@ -668,7 +674,7 @@
 .card.is-fav .card-fav, .card-fav.active, .card-fav[aria-pressed="true"] { color: var(--star); }
 .card-fav svg { width: 15px; height: 15px; }
 
-/* 左下角状态徽标：始终可见。hover 时动作出现在右上角，不再从底部盖住状态。 */
+/* 左下角状态徽标：平时始终可见。 */
 .card-badges {
   position: absolute;
   z-index: 3;
@@ -678,7 +684,12 @@
   flex-wrap: wrap;
   gap: 4px;
   max-width: 48%;              /* 给右下角色板留出空间，窄卡片也不会撞在一起 */
+  transition: opacity var(--t) var(--ease);
 }
+/* 网格 hover / 键盘焦点时底部会滑出动作条，正好压在左下角徽标上：
+   半露半藏比不显示更难看，所以动作条出现时徽标整块淡出（状态在详情里看得到）。 */
+.content-grid .card:hover .card-badges,
+.content-grid .card:focus-within .card-badges { opacity: 0; }
 
 /* ---- 右下角耗材色板：不点进详情就能看到这个模型用了几色 ---- */
 .card-colors {
@@ -780,6 +791,8 @@
 }
 .card-meta  { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-mute); overflow: hidden; }
 .card-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 盘数不进省略号：空间不够时先让「大小 · 时间」收缩，「N 盘」始终看得见 */
+.card-meta-plates { flex: 0 0 auto; white-space: nowrap; }
 /* 网格卡片允许信息行换行：文件大小 / 对象数 / 尺寸等信息不再被省略号吃掉 */
 .content-grid .card-meta { align-items: flex-start; overflow: visible; }
 .content-grid .card-meta-text {
@@ -803,7 +816,16 @@
   border-radius: 999px;
   white-space: nowrap;
 }
-.card-price.is-unknown { color: var(--text-mute); background: var(--bg-soft); font-weight: 500; font-size: 10px; padding: 1px 5px; }
+/* 未知价格（¥??）：行为按 docs/14 保留，但视觉上要退到背景里——
+   原来带一块灰底药丸，未切片模型一多就像满屏坏数据。现在只留一行很淡的字。 */
+.card-price.is-unknown {
+  color: var(--text-mute);
+  background: transparent;
+  font-weight: 500;
+  font-size: 10px;
+  padding: 1px 2px;
+  opacity: .6;
+}
 /* 深色下 #818cf8 落在低亮度紫底上只有约 4.3:1，价格/主色小字提亮一档。 */
 html[data-theme="dark"] .card-price:not(.is-unknown) { color: #a5b4fc; }
 .card-sub   { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
@@ -858,7 +880,7 @@ html[data-theme="dark"] .card-price:not(.is-unknown) { color: #a5b4fc; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.content-list .card-meta { flex: 0 0 130px; width: 130px; }
+.content-list .card-meta { flex: 0 1 auto; width: auto; min-width: 130px; max-width: 210px; }
 .content-list .card-sub { flex: 0 0 172px; width: 172px; }
 .content-list .card-badges {
   order: 3;
@@ -1145,7 +1167,17 @@ html[data-theme="dark"] .nav-item.active { color: #a5b4fc; }
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  /* 不画滚动条：主区变窄（详情抽屉打开、窄窗口）时曾经冒出一条横向滚动条，
+     看着像布局坏了。改成「边缘渐隐 + 滚轮横向滚动」，空间不够时一眼看出还能往右看。 */
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+          mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+}
+.stats-cells::-webkit-scrollbar { display: none; }
+/* 内容没溢出时不需要渐隐 */
+.stats-cells:not(.is-overflowing) {
+  -webkit-mask-image: none;
+          mask-image: none;
 }
 /* 批量动作只保留底部一条；旧的统计条右侧操作区在 DOM 里留着，但不再显示。 */
 .stats-actions { display: none !important; }
@@ -2261,6 +2293,13 @@ html[data-theme="dark"] .dev-cam-note { background: #3a2a14; color: #fbbf24; }
 /* P0：监控默认折叠成一行，展开按钮常驻；列表只在展开时占高度。 */
 .monitor-bar.is-collapsed .mon-list { display: none; }
 .monitor-bar.is-collapsed .mon-headbar { border-bottom: 0; }
+/* 折叠态就是一条摘要：把上下留白收紧、底色并进页面底色，
+   避免「工具栏 + 统计条 + 监控条」三条横带各带一条分隔线，把首屏挤成三段。 */
+.monitor-bar.is-collapsed {
+  gap: 0;
+  padding: 4px 20px;
+  background: var(--bg);
+}
 .mon-collapse {
   border: 0; background: transparent; padding: 2px 6px;
   color: var(--accent); font-size: 11.5px; cursor: pointer;
@@ -2604,6 +2643,13 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
   grid-column: 2 / -1; margin-top: -2px;
   color: var(--text-mute); font-size: 10px; line-height: 1.35;
 }
+.color-tip-plates {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 5px; padding-top: 5px;
+  border-top: 1px solid var(--border);
+  color: var(--text-mute); font-size: 10px; line-height: 1.4;
+}
+.color-tip-plates b { color: var(--text); font-size: 11px; font-weight: 700; }
 .color-tip-note {
   margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
   color: var(--text-mute); font-size: 10px; line-height: 1.5;

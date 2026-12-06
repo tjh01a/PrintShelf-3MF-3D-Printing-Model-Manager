@@ -17,6 +17,7 @@ module.exports = {
   '已添加目录：': 'Added folder: ',
   '已添加示例目录': 'Added sample folders',
   '无法识别拖入的路径，请在桌面应用中拖入文件夹或 .3mf 文件': 'Could not read the dropped path. Please drop a folder or .3mf files in the desktop app.',
+  '正在准备首屏缩略图': 'Preparing first-screen thumbnails',
   '已添加 ': 'Added ',
   ' 个目录': ' folders',
   '重命名模型': 'Rename model',
@@ -59,6 +60,8 @@ module.exports = {
   ' 面': ' faces',
   '，共 ': ', ',
   ' 色': ' colors',
+  '；分盘数 ': '; plates: ',
+  '需打印盘数': 'Plates to print',
   '；悬停查看各色占比': '; hover to see shares',
   '<div class="color-tip-head"><span>耗材颜色占比</span>': '<div class="color-tip-head"><span>Filament color shares</span>',
   '已识别切片重量 ': 'Sliced weight detected: ',
@@ -138,4 +141,7 @@ module.exports = {
   '例如：https://www.crealitycloud.cn': 'e.g. https://www.crealitycloud.com',
   '添加 / 管理常用模型网站（例如创想云）': 'Add / manage model sites',
   '在浏览器打开 MakerWorld 国际站': 'Open MakerWorld Global in your browser',
+  // ---- 打印回执命名统一（侧栏与页头都叫「打印回执」）----
+  '打印回执': 'Print receipts',
+  '护照 CSV 含作者、许可、来源与商用判断，方便核对素材能不能商用。打印周报在「打印回执」页右上角打开。': 'The passport CSV includes author, license, source and a commercial-use verdict, so you can check whether an asset may be used commercially. Open the weekly print report from the top right of the "Print receipts" page.',
 };

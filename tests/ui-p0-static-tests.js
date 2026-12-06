@@ -55,9 +55,17 @@ test('耗材 / 轮盘 / 语言 / 主题 / 设置直接显示', () => {
     includes(files.index, 'id="' + id + '"', id);
   }
 });
-test('不再把次要动作折进“更多”面板', () => {
-  notIncludes(files.index, 'id="btn-app-more"', '顶部更多入口');
-  notIncludes(files.index, 'id="app-more-panel"', '顶部更多面板');
+test('宽屏不折进“更多”，窄屏才收纳次要动作', () => {
+  // 宽屏：五个按钮都直接写在标题栏里（见上一条），更多入口默认 display:none。
+  includes(files.layout, '.app-more-wrap { position: relative; flex: 0 0 auto; display: none; }', '更多入口默认隐藏');
+  // 窄屏（≤999px）才把耗材 / 轮盘 / 语言 / 主题收进面板，窗口按钮永远留在可视区内。
+  includes(files.layout, '#btn-filaments,', '窄屏收纳耗材');
+  includes(files.layout, '.app-more-wrap { display: block; }', '窄屏显示更多入口');
+  // 面板里的每个条目都必须转发到一个真实存在的按钮，不能自己实现一套逻辑。
+  for (const id of ['btn-filaments', 'btn-roulette', 'btn-language', 'btn-theme']) {
+    includes(files.index, 'data-more-for="' + id + '"', '更多条目 ' + id);
+    includes(files.index, 'id="' + id + '"', '原按钮 ' + id);
+  }
 });
 
 console.log('\n[2] 主区密度与详情宽度');
@@ -90,10 +98,16 @@ test('复选常驻 45% 可见度', () => {
   includes(files.components, 'opacity: .45;');
 });
 test('卡片动作保留打开 / 来源 / 定位 / 删除 / 更多', () => {
-  const cardHtml = files.grid.slice(files.grid.indexOf('function cardHtml(m)'), files.grid.indexOf('/** 卡片 DOM 指纹'));
+  // 动作条现在由 quickHtml() 产出：网格模式悬停/聚焦时按需插入（省掉每卡 5 个隐藏按钮），
+  // 列表模式随卡片一起输出。五个动作一个都不能少。
+  const start = files.grid.indexOf('function quickHtml(m)');
+  const end = files.grid.indexOf('/** 卡片 DOM 指纹');
+  const cardHtml = files.grid.slice(start, end);
   for (const act of ['open', 'source', 'reveal', 'trash', 'more']) {
     includes(cardHtml, 'data-act="' + act + '"', act);
   }
+  includes(files.grid, 'function ensureQuickBar(card)', '按需插入动作条');
+  includes(files.grid, "state.view === 'list' ? quickHtml(m) : ''", '列表模式常显动作条');
 });
 test('卡片有 2 行标题与拖拽态', () => {
   includes(files.components, '-webkit-line-clamp: 2;');
