@@ -62,6 +62,12 @@ class Services extends EventEmitter {
       currentVersion: pkg.version,
       cacheDir: path.join(require('os').tmpdir(), 'PrintShelf-update'),
     };
+    // 走 Chromium 网络栈：自动继承系统代理 / VPN 系统代理设置，
+    // 纯 Node fetch 是直连，开了代理也照样慢甚至连不上。
+    try {
+      const { net } = require('electron');
+      if (net && typeof net.fetch === 'function') updaterOptions.fetchImpl = (url, opts) => net.fetch(url, opts);
+    } catch (_) { /* 非 Electron 环境（单测）用全局 fetch */ }
     // 仅本地 UI 走查用：普通启动/打包版不会读这两个变量。
     if (process.env.PRINTSHELF_UPDATE_TEST === '1') {
       if (process.env.PRINTSHELF_UPDATE_API) updaterOptions.apiBase = process.env.PRINTSHELF_UPDATE_API;
@@ -2066,6 +2072,42 @@ class Services extends EventEmitter {
   /** 启动独立助手：等本进程退出 → NSIS /S 覆盖安装 → 重新打开应用 */
   updateInstall() {
     return this.updater.install();
+  }
+
+  /**
+   * 内置下载在部分网络下很慢，允许用户用浏览器/下载器下好安装包后直接指进来。
+   * 仍然校验文件名、版本、大小与 GitHub 返回的 SHA-256。
+   */
+  updateUseLocalInstaller(filePath) {
+    return this.updater.useLocalInstaller(filePath);
+  }
+
+  /** 在当前用户桌面创建快捷方式（绿色版、或快捷方式被误删时都能用） */
+  async createDesktopShortcut() {
+    const { app, shell } = require('electron');
+    if (!app || !shell || typeof shell.writeShortcutLink !== 'function') {
+      throw new Error('当前环境不支持创建快捷方式（仅 Windows 安装版/绿色版可用）');
+    }
+    const exePath = process.execPath;
+    if (!fs.existsSync(exePath)) throw new Error('找不到当前程序文件，无法创建快捷方式');
+    const name = (pkg.productName || '3MF模型管理器') + '.lnk';
+    const desktop = app.getPath('desktop');
+    const lnk = path.join(desktop, name);
+    const opts = {
+      target: exePath,
+      cwd: path.dirname(exePath),
+      description: 'PrintShelf · 本地 3MF 模型库',
+      icon: exePath,
+      iconIndex: 0,
+    };
+    // 开发模式（electron.exe 直接跑源码）时把应用目录作为参数带上，否则打开是空白壳
+    if (process.defaultApp && process.argv[1]) {
+      opts.args = '"' + path.resolve(process.argv[1]) + '"';
+      opts.cwd = path.dirname(path.resolve(process.argv[1]));
+    }
+    const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', opts);
+    if (!ok) throw new Error('创建桌面快捷方式失败，请检查桌面目录的写入权限');
+    return { ok: true, path: lnk, dir: desktop };
   }
 
   /** 把优化结果纳入模型库：必要时登记它所在的目录并重扫一次 */

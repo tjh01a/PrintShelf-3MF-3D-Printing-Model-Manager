@@ -33,8 +33,8 @@ PrintShelf 把它们扫进一个图库：有缩略图、有分类、有搜索，
 
 到 [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) 下载最新版：
 
-- **安装版**：`3MF-Model-Manager-1.2.8-setup.exe`，双击按向导安装。
-- **绿色版**：`3MF-Model-Manager-1.2.8-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
+- **安装版**：`3MF-Model-Manager-1.2.9-setup.exe`，双击按向导安装。
+- **绿色版**：`3MF-Model-Manager-1.2.9-portable.zip`，解压到固定文件夹，双击 `3MF模型管理器.exe`。
 
 > 发布包文件名用英文，是为了兼容 GitHub；软件界面、窗口标题和快捷方式仍是中文。
 

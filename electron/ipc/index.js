@@ -460,6 +460,21 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       if (r && r.ok) setTimeout(() => { try { app.quit(); } catch (_) {} }, 1200);
       return r;
     },
+    // 内置下载太慢时的替代路径：用户自己用浏览器/下载器下好的安装包，选进来直接装
+    updatePickLocal: async () => {
+      const r = await dialog.showOpenDialog(win(), {
+        title: '选择已下载的 PrintShelf 安装包',
+        properties: ['openFile'],
+        filters: [{ name: '安装包', extensions: ['exe'] }],
+      });
+      const file = (r && !r.canceled && r.filePaths && r.filePaths[0]) || null;
+      if (!file) return { ok: false, canceled: true };
+      const info = await services.updateUseLocalInstaller(file);
+      return { ok: true, file, info };
+    },
+    updateUseLocalInstaller: (p) => services.updateUseLocalInstaller(p),
+    // 绿色版/免安装用户也能一键放一个桌面快捷方式
+    createDesktopShortcut: () => services.createDesktopShortcut(),
 
     // ---------------- 系统对话框 ----------------
     pickFolder: async () => {

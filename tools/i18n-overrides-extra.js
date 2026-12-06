@@ -144,4 +144,13 @@ module.exports = {
   // ---- 打印回执命名统一（侧栏与页头都叫「打印回执」）----
   '打印回执': 'Print receipts',
   '护照 CSV 含作者、许可、来源与商用判断，方便核对素材能不能商用。打印周报在「打印回执」页右上角打开。': 'The passport CSV includes author, license, source and a commercial-use verdict, so you can check whether an asset may be used commercially. Open the weekly print report from the top right of the "Print receipts" page.',
+  // ---- 更新下载与桌面快捷方式（1.2.9）----
+  '选择本地安装包': 'Choose local installer',
+  '下载慢？可以用浏览器或下载器打开 Release 页面下好安装包，再点「选择本地安装包」直接安装。下载支持断点续传，中断后重试会从断点继续。': 'Slow download? Open the Release page in a browser or download manager, then use "Choose local installer." The built-in download also resumes from where it stopped after an interruption.',
+  '在桌面创建快捷方式': 'Create desktop shortcut',
+  '已在桌面创建快捷方式：': 'Desktop shortcut created: ',
+  '安装包校验通过，可以重启安装': 'Installer verified — you can restart to install',
+  '已选择本地安装包并通过校验，可以重启安装。': 'The local installer has been verified. You can restart to install.',
+  '剩余 ': 'Remaining ',
+  '已续传': 'resumed',
 };

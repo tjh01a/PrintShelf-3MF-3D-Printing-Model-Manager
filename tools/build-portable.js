@@ -194,6 +194,26 @@ function copyTree(src, dest, opts) {
   }
 }
 
+/**
+ * 只复制界面真正会用到的语言包。
+ * Electron 找不到匹配的 .pak 会回退到 en-US，不会白屏，所以裁掉是安全的。
+ */
+const KEEP_LOCALES = ['en-US.pak', 'zh-CN.pak', 'zh-TW.pak'];
+function copyLocales(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  let kept = 0;
+  let dropped = 0;
+  for (const name of fs.readdirSync(srcDir)) {
+    if (!KEEP_LOCALES.includes(name)) { dropped++; continue; }
+    fs.copyFileSync(path.join(srcDir, name), path.join(destDir, name));
+    kept++;
+  }
+  if (!fs.existsSync(path.join(destDir, 'en-US.pak'))) {
+    throw new Error('locales 裁剪后缺少 en-US.pak，Electron 会没有界面语言包');
+  }
+  process.stdout.write(`[build] locales 裁剪：保留 ${kept} 个，丢弃 ${dropped} 个\n`);
+}
+
 // ---------------------------------------------------------------- 运行期依赖
 
 /**
@@ -426,6 +446,12 @@ function main() {
       // 开发版可能把本机模型库/缩略图写进 electron/dist/data，绝不能打进发布包。
       if (name === 'data' || name === 'debug.log') continue;
       if (name === 'resources') continue;
+      // locales 共 55 个语言包、40MB，占安装包体积近一半。
+      // 界面只提供简体中文和英文，其余语言包永远用不到，直接裁掉。
+      if (name === 'locales') {
+        copyLocales(src, path.join(OUT_DIR, name));
+        continue;
+      }
       copyTree(src, path.join(OUT_DIR, name), { skipRoot: true });
     }
     // resources 目录单独处理：只要运行时需要的文件，别把 default_app.asar 带进来

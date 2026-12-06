@@ -731,7 +731,16 @@ function renderUpdateSection() {
       else body += btn('update-download', 'i-download', updateDownloading ? tr('下载中…') : tr('下载更新'), 'btn btn-primary btn-sm', updateDownloading);
     }
     body += btn('update-release', 'i-external', tr('打开 Release 页面'));
+    // 慢网替代路径：用浏览器/下载器下好安装包，选进来直接装（仍做 SHA-256 校验）
+    if (info.installable !== false && !updateDownloaded) {
+      body += btn('update-pick-local', 'i-folder', tr('选择本地安装包'), 'btn btn-ghost btn-sm');
+    }
     body += '</div>';
+
+    if (info.installable !== false && !updateDownloaded && !updateDownloading) {
+      body += '<div class="update-hint muted">' + icon('i-info') +
+        '<span>' + tr('下载慢？可以用浏览器或下载器打开 Release 页面下好安装包，再点「选择本地安装包」直接安装。下载支持断点续传，中断后重试会从断点继续。') + '</span></div>';
+    }
 
     const showProgress = updateDownloading || updateDownloaded || (updateProgress && updateProgress.phase === 'done');
     body += '<div class="update-progress" data-role="update-progress"' + (showProgress ? '' : ' hidden') + '>' +
@@ -769,6 +778,8 @@ function renderAbout() {
         kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir, true) +
       '</div>' +
       tr('<p class="hint">扫描、分类、预览、去重、一键送切片软件，全部功能离线可用。</p>') +
+      '<div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" data-act="create-shortcut">' +
+        icon('i-external') + '<span>' + tr('在桌面创建快捷方式') + '</span></button></div>' +
       '<div class="privacy-note">' + icon('i-check-circle') + tr('模型库、缩略图和打印数据只保存在本机，不会上传；只有你点左下角「更新软件」时才会访问 GitHub。') + '</div>'
     ) +
     sec(tr('键盘快捷键'),
@@ -1232,6 +1243,21 @@ function errText(e) {
   return (m ? m[1] : raw).trim() || tr('操作失败');
 }
 
+function fmtSpeed(bytesPerSec) {
+  const n = Number(bytesPerSec) || 0;
+  if (n <= 0) return '';
+  return fmtBytes(n) + '/s';
+}
+function fmtEta(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (!s) return '';
+  if (s < 60) return s + ' 秒';
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m < 60) return m + ' 分' + (r ? ' ' + r + ' 秒' : '');
+  return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+}
+
 function applyUpdateProgress(p) {
   updateProgress = p || null;
   const box = document.querySelector('[data-role="update-progress"]');
@@ -1242,11 +1268,17 @@ function applyUpdateProgress(p) {
   if (fill) fill.style.width = Math.max(0, Math.min(100, Number(updateProgress.percent) || 0)) + '%';
   if (text) {
     if (updateProgress.phase === 'done') {
-      text.textContent = tr('更新包已下载并通过校验，可以重启安装。');
+      text.textContent = updateProgress.local
+        ? tr('已选择本地安装包并通过校验，可以重启安装。')
+        : tr('更新包已下载并通过校验，可以重启安装。');
     } else {
       const got = fmtBytes(updateProgress.received || 0);
       const total = updateProgress.total ? ' / ' + fmtBytes(updateProgress.total) : '';
-      text.textContent = tr('正在下载更新包：') + (Number(updateProgress.percent) || 0) + '% · ' + got + total;
+      const speed = fmtSpeed(updateProgress.bytesPerSec);
+      const eta = fmtEta(updateProgress.etaSeconds);
+      text.textContent = tr('正在下载更新包：') + (Number(updateProgress.percent) || 0) + '% · ' + got + total +
+        (speed ? ' · ' + speed : '') + (eta ? ' · ' + tr('剩余 ') + eta : '') +
+        (updateProgress.resumed ? ' · ' + tr('已续传') : '');
     }
   }
 }
@@ -1314,6 +1346,35 @@ async function openUpdateRelease() {
   try { await api.openExternal(url); } catch (_) { /* api 已统一提示 */ }
 }
 
+/** 用本地已下载好的安装包代替内置下载（慢网/断流时的替代路径） */
+async function pickLocalInstaller() {
+  if (updateDownloading) return;
+  updateDownloadError = '';
+  try {
+    const r = await api.updatePickLocal();
+    if (!r || r.canceled || !r.ok) return;
+    updateDownloaded = {
+      path: r.file,
+      name: (r.info && r.info.name) || '',
+      size: (r.info && r.info.size) || 0,
+    };
+    updateProgress = { phase: 'done', local: true, received: updateDownloaded.size, total: updateDownloaded.size, percent: 100 };
+    emitToast('success', tr('安装包校验通过，可以重启安装'));
+  } catch (e) {
+    updateDownloadError = errText(e);
+  }
+  renderUpdateSurface();
+}
+
+/** 在桌面放一个指向当前程序的快捷方式（绿色版尤其需要） */
+async function createShortcut() {
+  try {
+    const r = await api.createDesktopShortcut();
+    emitToast('success', tr('已在桌面创建快捷方式：') + ((r && r.path) || ''), { duration: 5000 });
+  } catch (e) {
+    toastErr(e);
+  }
+}
 
 async function backup() {
   try { const name = await api.backup(); emitToast('success', tr('备份完成：') + (name || '')); loadDataExtras(); }
@@ -1464,6 +1525,8 @@ async function dispatch(act, node) {
     case 'update-download': return downloadUpdate();
     case 'update-install': return installUpdate();
     case 'update-release': return openUpdateRelease();
+    case 'update-pick-local': return pickLocalInstaller();
+    case 'create-shortcut': return createShortcut();
     default: return;                       // slicer-default 等由 change 事件处理
   }
 }
