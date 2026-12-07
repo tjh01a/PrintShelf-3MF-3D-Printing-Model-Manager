@@ -135,8 +135,8 @@ function render(m) {
       '</div>';
     }).join('');
     dupSectionHtml =
-      '<div class="detail-section detail-dup-section">' +
-        tr('<h4 class="section-title">内容相同的文件 · 共 ') + dups.length + tr(' 个 ') +
+      '<div class="detail-section detail-dup-section" data-collapsible="dup">' +
+        tr('<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">内容相同的文件 · 共 ') + dups.length + tr(' 个 ') +
           tr('<span class="detail-dup-pos">第 ') + (dupIndex + 1) + ' / ' + dups.length + tr(' 个</span></h4>') +
         '<div class="detail-dup-nav">' +
           tr('<button type="button" class="btn btn-ghost btn-sm" data-act="dup-prev" title="上一个副本 (←)"') +
@@ -236,15 +236,17 @@ function render(m) {
   // 13 · 耗材与成本：占位，render 后由 fillCost() 异步填充（成本要查耗材库）。
   // docs/14：从详情底部前移到「统计块之后、备注之前」的概览带，首屏即可见。
   parts.push(
-    '<div class="detail-section" id="detail-cost">' +
-      tr('<h4 class="section-title">耗材与成本</h4>') +
+    '<div class="detail-section" id="detail-cost" data-collapsible="cost">' +
+      tr('<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">耗材与成本</h4>') +
       tr('<div class="cost-loading">计算中…</div>') +
     '</div>'
   );
 
-  // 备注 / 来源 / 作者
+  // 备注 / 来源 / 作者：这块原来没有标题，补一个可折叠标题，长文本不再把
+  // 成本与文件信息挤到首屏之外。
   parts.push(
-    '<div class="detail-section">' +
+    '<div class="detail-section" data-collapsible="source">' +
+      tr('<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">备注与来源</h4>') +
       tr('<div class="field"><label class="field-label">备注') +
         '<span class="save-hint" data-role="save-hint"></span></label>' +
         tr('<textarea class="input" data-field="note" rows="3" placeholder="记录打印参数、耗材、注意事项…">') + esc(m.note || '') + '</textarea>' +
@@ -290,6 +292,7 @@ function render(m) {
   );
 
   body.innerHTML = parts.join('');
+  applyCollapsedSections(body);
   if (sameModel && keepScroll > 0) {
     // 内容高度可能变短，交给浏览器 clamp；先同步写回，避免闪一下顶部再跳回来
     body.scrollTop = Math.min(keepScroll, Math.max(0, body.scrollHeight - body.clientHeight));
@@ -431,7 +434,7 @@ async function fillCost(m) {
   if (!box || !m) return;
   let c;
   try { c = await api.modelCost(m.id); }
-  catch (_) { box.innerHTML = tr('<h4 class="section-title">耗材与成本</h4><div class="cost-loading">成本计算失败</div>'); return; }
+  catch (_) { box.innerHTML = tr('<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">耗材与成本</h4><div class="cost-loading">成本计算失败</div>'); applyCollapsedSections(box.parentElement); return; }
   // 期间用户可能已经切到别的模型
   if (currentId !== m.id) return;
 
@@ -449,7 +452,7 @@ async function fillCost(m) {
       '<span class="cost-num">¥' + (Number(p.cost) || 0).toFixed(2) + '</span>' +
     '</div>').join('');
   box.innerHTML =
-    tr('<h4 class="section-title">耗材与成本</h4>') +
+    tr('<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">耗材与成本</h4>') +
     '<div class="cost-summary">' +
       '<span class="cost-big">¥' + (Number(c.total) || 0).toFixed(2) + '</span>' +
       '<span class="cost-tag' + (c.complete ? ' is-ok' : '') + '">' +
@@ -465,6 +468,7 @@ async function fillCost(m) {
       '<button type="button" class="btn btn-sm btn-ghost" data-act="cost-assign">' + icon('i-box') + tr('分配耗材</button>') +
       '<button type="button" class="btn btn-sm btn-ghost" data-act="cost-weight">' + icon('i-edit') + tr('填重量</button>') +
     '</div>';
+  applyCollapsedSections(box.parentElement);
 
   // 给成本按钮补一次事件（详情的 onClick 只认 [data-act]，这里已经带上了）
 }
@@ -906,13 +910,58 @@ async function dispatch(act, node, id, m) {
   }
 }
 
+/**
+ * 详情区块折叠（36 号计划 3.2 · 详情「重复副本、来源和成本按区块折叠」）。
+ * 默认全展开——第一次打开详情要先看到内容，不能一进来就是一排收起的标题。
+ * 折叠状态只在本次会话内记住（不写库）：用户收起成本后切到别的模型仍保持收起。
+ */
+const collapsedSections = new Set();
+function applyCollapsedSections(root) {
+  if (!root) return;
+  for (const sec of root.querySelectorAll('.detail-section[data-collapsible]')) {
+    const on = collapsedSections.has(sec.dataset.collapsible);
+    sec.classList.toggle('is-collapsed', on);
+    const title = sec.querySelector('.section-title');
+    if (title) title.setAttribute('aria-expanded', on ? 'false' : 'true');
+  }
+}
+function toggleSection(sec) {
+  if (!sec) return false;
+  const key = sec.dataset.collapsible;
+  const collapsed = sec.classList.toggle('is-collapsed');
+  if (key) {
+    if (collapsed) collapsedSections.add(key);
+    else collapsedSections.delete(key);
+  }
+  const title = sec.querySelector('.section-title');
+  if (title) title.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  return true;
+}
+
 function onClick(e) {
   const body = el('detail-body');
   if (!body || !body.contains(e.target)) return;
+  // 折叠标题优先于普通动作：标题本身不是 [data-act]，但要吃掉这次点击。
+  const secTitle = e.target.closest ? e.target.closest('.detail-section[data-collapsible] > .section-title') : null;
+  if (secTitle) {
+    toggleSection(secTitle.parentElement);
+    return;
+  }
   const node = e.target.closest ? e.target.closest('[data-act]') : null;
   if (!node || !currentId) return;
   const m = itemById(currentId);
   Promise.resolve(dispatch(node.dataset.act, node, currentId, m)).catch(toastErr);
+}
+
+/** 折叠标题的键盘等价物：Enter / Space 展开收起（标题已标 role="button"）。 */
+function onDetailKeydown(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const t = e.target;
+  if (!t || !t.closest) return;
+  const secTitle = t.closest('.detail-section[data-collapsible] > .section-title');
+  if (!secTitle) return;
+  e.preventDefault();
+  toggleSection(secTitle.parentElement);
 }
 
 // ---------- 对外导出 ----------
@@ -928,6 +977,7 @@ export function mountDetail() {
     body.addEventListener('click', onClick, { signal });
     body.addEventListener('input', onInput, { signal });
     body.addEventListener('change', onChange, { signal });
+    body.addEventListener('keydown', onDetailKeydown, { signal });
   }
   // 捕获阶段：先于 app.js 的全局按键处理，避免 ← → 被别的逻辑吃掉
   window.addEventListener('keydown', onDetailKey, { capture: true, signal });

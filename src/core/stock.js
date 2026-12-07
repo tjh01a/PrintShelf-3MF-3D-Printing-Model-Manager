@@ -17,6 +17,19 @@ const U = require('./utils');
 const DEFAULT_FULL_G = 1000;
 const DEFAULT_LOW_RATIO = 0.1;
 
+/**
+ * 损坏留底路径：与 store/filaments/receipts/sliced 保持同一格式
+ * （原文件名 + .corrupt-YYYYMMDD-HHmmss-SSS）。库存流水是用户不可重建的数据，
+ * 损坏时必须先保住原字节，不能直接重置后覆盖。
+ */
+function corruptBackupPath(file) {
+  const d = new Date();
+  const p = (n, w) => String(n).padStart(w || 2, '0');
+  const stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
+    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '-' + p(d.getMilliseconds(), 3);
+  return `${file}.corrupt-${stamp}`;
+}
+
 function round2(n) {
   const v = Number(n);
   return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
@@ -92,14 +105,48 @@ class Stock {
   }
 
   load() {
+    this.recovery = null;
+    this._blocked = false;
+    if (!fs.existsSync(this.file)) return;
+    let raw;
     try {
-      if (!fs.existsSync(this.file)) return;
-      const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (j && Array.isArray(j.items)) this.data.items = j.items;
-    } catch (_) { this.data = { version: 1, items: [] }; }
+      raw = fs.readFileSync(this.file, 'utf8');
+    } catch (e) {
+      // 读不了不等于坏：保留状态，暂不写入，等权限/占用问题解决。
+      this.recovery = { kind: 'unreadable', file: this.file, code: (e && e.code) || 'EUNKNOWN' };
+      return;
+    }
+    let parsed = null;
+    let bad = '';
+    try {
+      parsed = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+      if (!parsed || !Array.isArray(parsed.items)) bad = 'invalid-structure';
+    } catch (_) {
+      bad = 'corrupt';
+    }
+    if (!bad) {
+      this.data.items = parsed.items;
+      return;
+    }
+    let backup = '';
+    try {
+      backup = corruptBackupPath(this.file);
+      fs.copyFileSync(this.file, backup);
+    } catch (e) {
+      // 原字节保不住就绝不写：否则下一次 _flush 会把损坏文件覆盖成空日志。
+      this._blocked = true;
+      this.recovery = { kind: 'corrupt', file: this.file, backup: null, error: (e && e.message) || String(e) };
+      this.data = { version: 1, items: [] };
+      return;
+    }
+    this.data = { version: 1, items: [] };
+    this.recovery = { kind: bad, file: this.file, backup };
   }
 
   async _flush() {
+    if (this._blocked) {
+      throw new Error('库存流水文件已损坏且无法另存备份，为避免覆盖原文件，已停止写入：' + this.file);
+    }
     const tmp = this.file + '.tmp';
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
     await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, updatedAt: U.now(), items: this.data.items }));
@@ -129,6 +176,11 @@ class Stock {
       filamentName: String(r.filamentName || ''),
       deltaG: Number(r.deltaG) || 0,
       deltaSpools: Number(r.deltaSpools) || 0,
+      // 调整前后快照：新流水才有，旧流水为 null，界面据此显示「调整前 → 调整后」
+      beforeG: r.beforeG == null ? null : Number(r.beforeG),
+      afterG: r.afterG == null ? null : Number(r.afterG),
+      beforeSpools: r.beforeSpools == null ? null : Number(r.beforeSpools),
+      afterSpools: r.afterSpools == null ? null : Number(r.afterSpools),
       kind: ['print', 'manual', 'open', 'undo'].includes(r.kind) ? r.kind : 'manual',
       receiptId: r.receiptId ? String(r.receiptId) : null,
       modelName: r.modelName ? String(r.modelName) : '',
@@ -235,6 +287,8 @@ class Stock {
             filamentName: row.name,
             deltaG: -row.actual,
             deltaSpools: 0,
+            beforeG: row.before,
+            afterG: row.after,
             kind: 'print',
             receiptId: rc.id,
             modelName: rc.modelTitle || rc.jobName || '',
@@ -280,6 +334,10 @@ class Stock {
         filamentName: f.name,
         deltaG,
         deltaSpools,
+        beforeG: before.stockG == null ? null : before.stockG,
+        afterG: patch.stockG == null ? (before.stockG == null ? null : before.stockG) : patch.stockG,
+        beforeSpools: before.spools,
+        afterSpools: patch.spools == null ? before.spools : patch.spools,
         kind: 'manual',
         note: String(note || '').slice(0, 200),
       };
@@ -312,6 +370,10 @@ class Stock {
         filamentName: target.filamentName || f.name,
         deltaG: -Number(target.deltaG || 0),
         deltaSpools: -Number(target.deltaSpools || 0),
+        beforeG: s.stockG == null ? null : s.stockG,
+        afterG: patch.stockG == null ? (s.stockG == null ? null : s.stockG) : patch.stockG,
+        beforeSpools: s.spools,
+        afterSpools: patch.spools == null ? s.spools : patch.spools,
         kind: 'undo',
         note: '撤销 ' + (target.note || target.kind),
         undoOf: key,
@@ -327,6 +389,6 @@ class Stock {
 }
 
 module.exports = {
-  Stock, stockOf, shoppingOf, normalizeStockFields,
+  Stock, stockOf, shoppingOf, normalizeStockFields, corruptBackupPath,
   DEFAULT_FULL_G, DEFAULT_LOW_RATIO,
 };

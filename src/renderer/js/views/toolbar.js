@@ -35,6 +35,109 @@ function hasFilters() {
     (q.filamentTypes && q.filamentTypes.length) || q.minColors > 0 || q.colorsCount > 0 ||
     q.sizeMin || q.sizeMax || q.author);
 }
+
+/**
+ * 「生效条件数」：不含搜索关键词（关键词有自己的输入框和 chip）。
+ * 标签按个数计，打印状态按个数计——用户看到 3 就知道自己叠了 3 个约束。
+ */
+const PANEL_STATUSES = ['unprinted', 'queued', 'printing', 'printed', 'failed'];
+function activeConditionCount() {
+  const q = state.query || {};
+  let n = 0;
+  if (q.categoryId) n++;
+  if (q.tagIds && q.tagIds.length) n += q.tagIds.length;
+  if (q.printStatuses && q.printStatuses.length) n += q.printStatuses.length;
+  if (q.favoritesOnly) n++;
+  if (q.ratingMin > 0) n++;
+  if (q.folderId) n++;
+  if (q.statuses && q.statuses.length) n += q.statuses.length;
+  if (q.sizeMin) n++;
+  if (q.sizeMax) n++;
+  if (q.author) n++;
+  if (q.colorHues && q.colorHues.length) n++;
+  if (q.filamentTypes && q.filamentTypes.length) n++;
+  if (q.minColors > 0) n++;
+  if (q.colorsCount > 0) n++;
+  if (q.printedFrom) n++;
+  if (q.createdFrom) n++;
+  return n;
+}
+
+function filterPanelHtml() {
+  const q = state.query || {};
+  const cats = Array.isArray(state.categories) ? state.categories : [];
+  const catOpts = ['<option value="">' + tr('全部分类') + '</option>']
+    .concat(cats.map((c) => '<option value="' + escapeHtml(c.id) + '"' +
+      (q.categoryId === c.id ? ' selected' : '') + '>' + escapeHtml(c.name) + '</option>'))
+    .join('');
+  const chips = PANEL_STATUSES.map((s) => {
+    const on = Array.isArray(q.printStatuses) && q.printStatuses.includes(s);
+    return '<button type="button" class="chip filter-chip' + (on ? ' is-on' : '') +
+      '" data-print-status="' + s + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+      escapeHtml(STATUS_LABELS[s] || s) + '</button>';
+  }).join('');
+  const mb = (v) => (v ? String(Math.round(v / 1048576)) : '');
+  return '' +
+    '<div class="filter-row">' +
+      '<label class="filter-label" for="filter-category">' + tr('分类') + '</label>' +
+      '<select id="filter-category" class="select" data-f-category>' + catOpts + '</select>' +
+    '</div>' +
+    '<div class="filter-row">' +
+      '<span class="filter-label">' + tr('打印状态') + '</span>' +
+      '<div class="filter-statuses">' + chips + '</div>' +
+    '</div>' +
+    '<div class="filter-grid">' +
+      '<div class="filter-row">' +
+        '<label class="filter-label" for="filter-rating">' + tr('评分') + '</label>' +
+        '<select id="filter-rating" class="select" data-f-rating>' +
+          '<option value="0"' + (!(q.ratingMin > 0) ? ' selected' : '') + '>' + tr('不限') + '</option>' +
+          [3, 4, 5].map((n) => '<option value="' + n + '"' + (q.ratingMin === n ? ' selected' : '') + '>' +
+            tr('至少 {n} 星', { n }) + '</option>').join('') +
+        '</select>' +
+      '</div>' +
+      '<div class="filter-row">' +
+        '<span class="filter-label">' + tr('文件大小（MB）') + '</span>' +
+        '<div class="filter-range">' +
+          '<input class="input" type="number" min="0" step="1" inputmode="numeric" data-f-size-min ' +
+            'placeholder="' + tr('最小') + '" value="' + escapeHtml(mb(q.sizeMin)) + '">' +
+          '<span class="filter-range-dash">–</span>' +
+          '<input class="input" type="number" min="0" step="1" inputmode="numeric" data-f-size-max ' +
+            'placeholder="' + tr('最大') + '" value="' + escapeHtml(mb(q.sizeMax)) + '">' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="filter-row">' +
+      '<label class="filter-label" for="filter-author">' + tr('作者') + '</label>' +
+      '<input id="filter-author" class="input" type="search" data-f-author placeholder="' +
+        tr('按作者名筛选') + '" value="' + escapeHtml(q.author || '') + '">' +
+    '</div>' +
+    '<label class="filter-check"><input type="checkbox" data-f-fav' + (q.favoritesOnly ? ' checked' : '') + '>' +
+      '<span>' + tr('仅显示收藏') + '</span></label>' +
+    '<div class="filter-foot">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-f-clear>' + tr('清除筛选') + '</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-f-done>' + tr('完成') + '</button>' +
+    '</div>';
+}
+
+let filterPanelOpen = false;
+function setFilterPanel(open, restoreFocus) {
+  const panel = qs('#filter-panel');
+  const btn = qs('#btn-filter-toggle');
+  if (!panel || !btn) return;
+  if (open === filterPanelOpen) return;
+  filterPanelOpen = !!open;
+  if (open) {
+    panel.innerHTML = filterPanelHtml();
+    panel.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    const first = panel.querySelector('select, input, button');
+    if (first) first.focus({ preventScroll: true });
+  } else {
+    panel.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) btn.focus({ preventScroll: true });
+  }
+}
 function filterChipsHtml() {
   const q = state.query;
   const chips = [];
@@ -116,6 +219,19 @@ export function syncToolbar() {
   if (chips) chips.innerHTML = filterChipsHtml();
   const clearBtn = qs('#btn-clear-filters');
   if (clearBtn) clearBtn.hidden = !hasFilters();
+
+  // 高级筛选：徽标数字 = 除关键词外的生效条件数。面板开着时若条件被别处改动
+  //（侧栏分类、chip 删除），且用户焦点不在面板里，就重渲染面板让控件跟上。
+  const countEl = qs('#filter-count');
+  if (countEl) {
+    const n = activeConditionCount();
+    countEl.textContent = String(n);
+    countEl.hidden = n === 0;
+  }
+  if (filterPanelOpen) {
+    const panel = qs('#filter-panel');
+    if (panel && !panel.contains(document.activeElement)) panel.innerHTML = filterPanelHtml();
+  }
 
   const sort = qs('#sort-select');
   if (sort && sort.value !== state.query.sortBy) sort.value = state.query.sortBy;
@@ -340,6 +456,97 @@ export function mountToolbar() {
   const clearBtn = qs('#btn-clear-filters');
   if (clearBtn) clearBtn.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:clearfilters')), mo);
   window.addEventListener('shelf:clearfilters', clearFilters, mo);
+
+  // ---------- 高级筛选面板 ----------
+  const panel = qs('#filter-panel');
+  const toggle = qs('#btn-filter-toggle');
+  if (toggle) toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFilterPanel(!filterPanelOpen);
+  }, mo);
+  if (panel) {
+    const applyPatch = (patch, reason) => {
+      setState({ query: { ...state.query, ...patch } }, 'query');
+      syncToolbar();
+      emitRefresh(reason || 'filter');
+    };
+    panel.addEventListener('click', (e) => {
+      // 面板内部的点击不参与「点外部关闭」判断：清除筛选会同步重渲染面板，
+      // 事件冒泡到 document 时 target 可能已经脱离 DOM，被误判成点了外面。
+      e.stopPropagation();
+      const t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      const st = t.closest('[data-print-status]');
+      if (st) {
+        const s = st.dataset.printStatus;
+        const cur = Array.isArray(state.query.printStatuses) ? state.query.printStatuses.slice() : [];
+        const i = cur.indexOf(s);
+        if (i >= 0) cur.splice(i, 1); else cur.push(s);
+        applyPatch({ printStatuses: cur });
+        st.classList.toggle('is-on', i < 0);
+        st.setAttribute('aria-pressed', i < 0 ? 'true' : 'false');
+        return;
+      }
+      if (t.closest('[data-f-done]')) { setFilterPanel(false, true); return; }
+      if (t.closest('[data-f-clear]')) {
+        clearFilters();
+        if (filterPanelOpen) { const p = qs('#filter-panel'); if (p) p.innerHTML = filterPanelHtml(); }
+      }
+    }, mo);
+    panel.addEventListener('change', (e) => {
+      const el = e.target;
+      if (!el) return;
+      if (el.matches('[data-f-category]')) applyPatch({ categoryId: el.value || null });
+      else if (el.matches('[data-f-rating]')) applyPatch({ ratingMin: Number(el.value) || 0 });
+      else if (el.matches('[data-f-fav]')) applyPatch({ favoritesOnly: !!el.checked });
+    }, mo);
+    const applyText = debounce(() => {
+      const p = qs('#filter-panel');
+      if (!p) return;
+      const minEl = p.querySelector('[data-f-size-min]');
+      const maxEl = p.querySelector('[data-f-size-max]');
+      const authorEl = p.querySelector('[data-f-author]');
+      const toBytes = (v) => {
+        const n = Number(String(v || '').trim());
+        return Number.isFinite(n) && n > 0 ? n * 1048576 : undefined;
+      };
+      applyPatch({
+        sizeMin: minEl ? toBytes(minEl.value) : state.query.sizeMin,
+        sizeMax: maxEl ? toBytes(maxEl.value) : state.query.sizeMax,
+        author: authorEl ? (authorEl.value.trim() || undefined) : state.query.author,
+      });
+    }, 400);
+    panel.addEventListener('input', (e) => {
+      const el = e.target;
+      if (!el) return;
+      if (el.matches('[data-f-size-min],[data-f-size-max],[data-f-author]')) applyText();
+    }, mo);
+    // 面板内 Esc：真实按键先在 panel 冒泡到这里（document capture 已挡过一次，双保险）。
+    panel.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFilterPanel(false, true);
+      }
+    }, mo);
+  }
+  // 点面板外 / Esc 收起；Esc 后焦点回到触发按钮（计划书 5 · 对话框焦点返回）。
+  // Esc 用 capture：app.js 的全局 Esc 分层处理在 bubble 阶段，且部分分支会
+  // stopImmediatePropagation；筛选面板是最近打开的一层，必须最先拿到这个按键。
+  document.addEventListener('click', (e) => {
+    if (!filterPanelOpen) return;
+    // 已经脱离文档的节点（面板刚因筛选变化重渲染）不能当作「点了外面」。
+    if (!e.target || !e.target.isConnected) return;
+    const p = qs('#filter-panel');
+    const b = qs('#btn-filter-toggle');
+    if (p && b && !p.contains(e.target) && !b.contains(e.target)) setFilterPanel(false);
+  }, mo);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && filterPanelOpen) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setFilterPanel(false, true);
+    }
+  }, { capture: true, signal: mountAbort.signal });
 
   const selAll = qs('#btn-select-all');
   if (selAll) selAll.addEventListener('click', () => window.dispatchEvent(new CustomEvent('shelf:selectall')), mo);

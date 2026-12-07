@@ -420,8 +420,8 @@ function renderStage() {
     <div class="dh-section">
       <div class="dh-section-title"><span>温度设定</span><em>留空表示不改</em></div>
       <div class="dh-temp-form">
-        <div class="dh-field"><label>喷头目标 °C</label><input class="dh-input" id="dh-temp-nozzle" type="number" min="0" max="320" placeholder="当前 ${fmtTemp(nozzle.cur)}"></div>
-        <div class="dh-field"><label>热床目标 °C</label><input class="dh-input" id="dh-temp-bed" type="number" min="0" max="120" placeholder="当前 ${fmtTemp(bed.cur)}"></div>
+        <div class="dh-field"><label>喷头目标 °C</label><input class="dh-input" id="dh-temp-nozzle" type="number" min="0" max="320" placeholder="当前 ${fmtTemp(nozzle.cur)}"><span class="dh-field-err" hidden></span></div>
+        <div class="dh-field"><label>热床目标 °C</label><input class="dh-input" id="dh-temp-bed" type="number" min="0" max="120" placeholder="当前 ${fmtTemp(bed.cur)}"><span class="dh-field-err" hidden></span></div>
         <button class="dh-btn" data-act="set-temp" ${!online || !caps.setTemp ? 'disabled' : ''}>${icon('sliders')}应用</button>
       </div>
     </div>
@@ -850,6 +850,20 @@ async function addResult(idx) {
 
 async function doAction(cmd) {
   if (!selectedId) return;
+  // 停止打印不可逆（已打的部分不能自动续打）：必须二次确认后才发命令。
+  // 暂停/继续是可逆的轻动作，不打断。
+  if (cmd === 'stop') {
+    const p = devices.find((d) => d.id === selectedId) || {};
+    const ok = await confirmDialog({
+      title: '停止这台打印机的当前任务',
+      message: '确定要停止「' + (p.name || p.ip || '这台打印机') + '」正在打印的任务吗？',
+      detail: '打印机会立即停止，已经打印的部分不会自动续打。这个操作由你确认后才会发送，本工具不会自动停止任何任务。',
+      confirmText: '停止打印',
+      cancelText: '继续打印',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   try {
     const r = await api.printerAction(selectedId, cmd);
     if (r && r.ok === false) throw new Error(r.message || '操作失败');
@@ -1172,6 +1186,28 @@ function onKey(e) {
   if (e.key === 'Escape' && modal) { modal = null; paint(); }
 }
 
+/**
+ * 温度输入即时校验（36 号计划 3.2 · 设备中心「温度输入即时校验」）。
+ * 只是界面层提示：真正的边界仍在 applyTemp、core printers.setTemp 和 IPC 兜底里，
+ * 三层都拒绝越界值，这里不发送任何东西。
+ */
+function onTempInput(e) {
+  const el = e.target;
+  if (!el || (el.id !== 'dh-temp-nozzle' && el.id !== 'dh-temp-bed')) return;
+  const max = el.id === 'dh-temp-nozzle' ? 320 : 120;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  const n = Number(raw);
+  const bad = raw !== '' && (!Number.isFinite(n) || n < 0 || n > max);
+  el.classList.toggle('is-invalid', bad);
+  el.setAttribute('aria-invalid', bad ? 'true' : 'false');
+  const field = el.closest ? el.closest('.dh-field') : null;
+  const err = field ? field.querySelector('.dh-field-err') : null;
+  if (err) {
+    err.hidden = !bad;
+    err.textContent = bad ? ('范围 0–' + max + '°C') : '';
+  }
+}
+
 // ------------------------------------------------------------------ 生命周期
 
 export function mountDeviceHub() {
@@ -1180,6 +1216,7 @@ export function mountDeviceHub() {
   if (!hub) return null;
   hub.addEventListener('click', onClick);
   hub.addEventListener('change', onChange);
+  hub.addEventListener('input', onTempInput);
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
   window.addEventListener('printers:changed', () => { refreshAll(); });

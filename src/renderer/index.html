@@ -370,6 +370,17 @@
           <span id="view-subtitle"></span>
         </div>
         <div class="tb-actions">
+          <!-- 高级筛选：默认收起，只显示生效条件数；面板内容由 views/toolbar.js 按
+               state.categories 现渲染。筛选条件仍写回 state.query，与侧栏/chips 同源。 -->
+          <div class="filter-wrap">
+            <button id="btn-filter-toggle" class="btn btn-ghost btn-sm" data-i18n-title="高级筛选" title="高级筛选"
+                    aria-expanded="false" aria-controls="filter-panel" data-i18n-aria="高级筛选" aria-label="高级筛选">
+              <svg class="ico"><use href="#i-filter"/></svg><span data-i18n="筛选">筛选</span>
+              <span id="filter-count" class="filter-count" hidden>0</span>
+            </button>
+            <div id="filter-panel" class="filter-panel" hidden role="dialog" aria-modal="false"
+                 data-i18n-aria="高级筛选" aria-label="高级筛选"></div>
+          </div>
           <div id="filter-chips" class="filter-chips"></div>
           <button id="btn-clear-filters" class="text-btn" hidden data-i18n="清除筛选">清除筛选</button>
           <label class="select-wrap" data-i18n-title="排序字段" title="排序字段">

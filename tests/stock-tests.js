@@ -78,6 +78,10 @@ function makeFilaments(rows) {
   eq(f2.get('f1').stockG, 40, '撤销称重回到 40');
   eq(f2.get('f1').spools, 0, '撤销备用卷');
   ok(!!undo.status, '返回最新库存状态');
+  eq([a.entry.beforeG, a.entry.afterG], [40, 500], '调整流水带前后克数');
+  eq([a.entry.beforeSpools, a.entry.afterSpools], [0, 2], '调整流水带前后卷数');
+  const undoEntry = st.log()[0];
+  eq([undoEntry.beforeG, undoEntry.afterG], [500, 40], '撤销流水也带前后克数');
   try {
     await st.undo(a.entry.id);
     ok(false, '同一笔流水不能重复撤销');

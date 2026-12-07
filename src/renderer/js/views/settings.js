@@ -963,11 +963,71 @@ async function saveRuleKeywords(id, text) {
 function renderNav() {
   const nav = el('settings-nav');
   if (!nav) return;
-  nav.innerHTML = '<div class="settings-nav-items">' + TABS.map((t) =>
+  // 搜索框放在分组导航顶部：切 tab 时保留关键词（settingsSearchKw 是模块级状态）。
+  nav.innerHTML = '<div class="settings-search-wrap">' +
+      '<input id="settings-search" type="search" class="input settings-search" ' +
+        'placeholder="' + esc(tr('搜索设置项')) + '" aria-label="' + esc(tr('搜索设置项')) + '" ' +
+        'value="' + esc(settingsSearchKw) + '">' +
+      '<span id="settings-search-count" class="settings-search-count" hidden></span>' +
+    '</div>' +
+    '<div class="settings-nav-items">' + TABS.map((t) =>
     '<button type="button" class="nav-item settings-nav-item' + (t.key === currentTab ? ' active' : '') +
     '" data-tab="' + esc(t.key) + '">' + icon(t.icon) + '<span>' + esc(t.label) + '</span></button>'
   ).join('') + '</div>' +
     '<div class="settings-nav-footer">' + updateButtonHtml() + '</div>';
+}
+
+/**
+ * 设置项搜索（36 号计划 3.2 · 设置「可搜索的分组页面」）。
+ * 只隐藏不匹配的行，不重建 DOM：否则输入过程中会丢焦点、开关会闪。
+ * 搜索范围是当前分组；换分组后 renderContent() 会重新套用同一关键词。
+ */
+let settingsSearchKw = '';
+function applySettingsFilter() {
+  const c = el('settings-content');
+  const countEl = el('settings-search-count');
+  const kw = settingsSearchKw.toLowerCase();
+  if (!c) return;
+  let shown = 0;
+  const sections = c.querySelectorAll('.settings-section');
+  for (const sec of Array.from(sections)) {
+    let hitInSection = false;
+    const title = sec.querySelector('.settings-section-title');
+    const titleHit = !!kw && !!title && title.textContent.toLowerCase().includes(kw);
+    for (const child of Array.from(sec.children)) {
+      if (child === title) continue;
+      if (!kw) { child.hidden = false; continue; }
+      const hit = child.textContent.toLowerCase().includes(kw);
+      child.hidden = !hit;
+      if (hit) { hitInSection = true; shown++; }
+    }
+    sec.hidden = !!kw && !(hitInSection || titleHit);
+  }
+  // 不是 .settings-section 的直接子块（少数页面这样写）也一起过滤
+  for (const child of Array.from(c.children)) {
+    if (child.classList.contains('settings-section')) continue;
+    if (!kw) { child.hidden = false; continue; }
+    const hit = child.textContent.toLowerCase().includes(kw);
+    child.hidden = !hit;
+    if (hit) shown++;
+  }
+  if (countEl) {
+    countEl.hidden = !kw;
+    countEl.textContent = kw ? (shown ? tr('{n} 项匹配', { n: shown }) : tr('没有匹配项')) : '';
+  }
+  const empty = el('settings-search-empty');
+  if (c) {
+    if (!empty) {
+      const d = document.createElement('div');
+      d.id = 'settings-search-empty';
+      d.className = 'settings-search-empty';
+      d.hidden = true;
+      d.textContent = tr('这个分组里没有匹配的设置项，试试左侧其他分组。');
+      c.appendChild(d);
+    }
+    const e2 = el('settings-search-empty');
+    if (e2) e2.hidden = !(kw && shown === 0);
+  }
 }
 
 function renderContent() {
@@ -978,6 +1038,7 @@ function renderContent() {
     monitor: renderMonitor, classify: renderClassify, data: renderData, about: renderAbout,
   };
   c.innerHTML = (map[currentTab] || renderFolders)();
+  applySettingsFilter();
 }
 
 // ---------- 设置持久化 ----------
@@ -1709,7 +1770,14 @@ export function mountSettings() {
   const close = el('settings-close');
   if (close) close.addEventListener('click', () => closeSettings());
   const nav = el('settings-nav');
-  if (nav) nav.addEventListener('click', onNavClick);
+  if (nav) {
+    nav.addEventListener('click', onNavClick);
+    nav.addEventListener('input', (e) => {
+      if (!e.target || e.target.id !== 'settings-search') return;
+      settingsSearchKw = String(e.target.value || '').trim();
+      applySettingsFilter();
+    });
+  }
   const c = el('settings-content');
   if (c) {
     c.addEventListener('click', onClick);

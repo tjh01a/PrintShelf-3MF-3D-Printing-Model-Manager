@@ -343,3 +343,14 @@
   .dh-body { grid-template-columns: 1fr; overflow: auto; }
   .dh-left { max-height: 260px; }
 }
+
+/* 温度即时校验（36 号计划 3.2）：越界时输入框变红并显示范围，不依赖提交 toast */
+.dh-input.is-invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 14%, transparent);
+}
+.dh-field-err {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--danger);
+}

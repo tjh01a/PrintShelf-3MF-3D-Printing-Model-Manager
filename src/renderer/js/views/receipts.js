@@ -26,6 +26,8 @@ let refreshQueued = false;
 // 保留上一轮有效数据：刷新时绝不先画空列表/空态再画真内容
 let currentReceipts = [];
 let currentSummary = { prints: 0, failures: 0, totalGrams: 0, totalCost: 0 };
+// 回执结果筛选：all | ok | error。只影响卡片列表，汇总仍按全部回执计算。
+let resultFilter = 'all';
 
 // 长按进编辑模式：参数与主页面 grid.js 完全一致
 const LONG_PRESS_MS = 480;
@@ -139,8 +141,13 @@ function render(snapshot) {
   }
   const items = currentReceipts;
   const s = currentSummary;
+  // 成功/失败筛选（36 号计划 3.2 · 回执「成功/失败筛选」）：只过滤可见卡片，
+  // 顶部汇总始终按全部回执统计，避免「筛了失败就看不到总成本」。
+  const visible = resultFilter === 'all'
+    ? items
+    : items.filter((r) => (r && r.result === 'finished') === (resultFilter === 'ok'));
   const unlinkedCount = items.filter((r) => r && !r.modelId).length;
-  window.__receiptsIds = items.map((r) => r.id);
+  window.__receiptsIds = visible.map((r) => r.id);
   // 只有拿到确定快照才裁剪选择集；沿用缓存时绝不因为「暂时 items=[]」清掉勾选
   if (hasFresh) {
     for (const id of Array.from(state.selection)) {
@@ -171,15 +178,32 @@ function render(snapshot) {
       '</div>' +
     '</div>';
 
+  const filterBar =
+    '<div class="rc-filter" role="group" aria-label="' + esc(tr('筛选回执结果')) + '">' +
+      [['all', tr('全部')], ['ok', tr('成功')], ['error', tr('失败')]].map(([k, label]) =>
+        '<button type="button" class="rc-filter-btn' + (resultFilter === k ? ' is-on' : '') +
+        '" data-rc-filter="' + k + '" aria-pressed="' + (resultFilter === k ? 'true' : 'false') + '">' +
+        esc(label) + '</button>').join('') +
+    '</div>';
+
   const body = items.length
-    ? '<div class="rc-grid">' + items.map(cardHtml).join('') + '</div>'
+    ? (visible.length
+      ? '<div class="rc-grid">' + visible.map(cardHtml).join('') + '</div>'
+      : '<div class="rc-empty">' +
+          '<div class="rc-empty-art">' + icon('i-filter') + '</div>' +
+          tr('<strong>没有符合筛选条件的回执</strong>') +
+          tr('<span>当前只看{n}记录，切回「全部」可以看完整账本。</span>', {
+            n: resultFilter === 'ok' ? tr('成功') : tr('失败'),
+          }) +
+          '<button type="button" class="btn btn-sm btn-ghost" data-rc-filter="all">' + tr('显示全部') + '</button>' +
+        '</div>')
     : '<div class="rc-empty">' +
         '<div class="rc-empty-art">' + icon('i-printer') + '</div>' +
         tr('<strong>还没有打印回执</strong>') +
         tr('<span>完成一次打印后，这里会自动记录机器、用料和成本。</span>') +
       '</div>';
 
-  content.innerHTML = head + body;
+  content.innerHTML = head + filterBar + body;
   content.className = 'content-special';
   if (isEditMode()) window.dispatchEvent(new CustomEvent('shelf:selectionchange'));
   // 工具栏的「共 N 条回执」要等异步数据到位后才知道，这里通知它补刷一次
@@ -479,6 +503,18 @@ function onClick(e) {
   if (!content || !content.contains(e.target)) return;
   if (state.contentMode !== 'receipts') return;
   if (suppressClick) { suppressClick = false; return; }
+  // 成功/失败筛选：只改本视图的过滤条件，不重新拉数据。
+  const rf = e.target.closest ? e.target.closest('[data-rc-filter]') : null;
+  if (rf) {
+    const next = rf.dataset.rcFilter;
+    if (next === 'all' || next === 'ok' || next === 'error') {
+      resultFilter = next;
+      state.selection.clear();
+      render(null);
+      applySelection();
+    }
+    return;
+  }
   // 勾选框交给 change 事件，避免点一次切两次
   if (e.target.closest && e.target.closest('.rc-check')) return;
   const card = e.target.closest ? e.target.closest('.rc-card') : null;

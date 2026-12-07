@@ -240,9 +240,10 @@ async function bootstrap() {
   initNarrowSidebar();
   updateDataDir(s.dataDir || info.dataDir || '');
 
-  // 启动时设置/库文件损坏并已恢复：给可读提示 + 打开数据目录，别让用户以为配置自己没了
-  const rec = s.recovery;
-  if (rec && (rec.kind === 'settings-corrupt' || rec.kind === 'corrupt')) {
+  // 启动时设置/库/库存流水损坏并已恢复：给可读提示 + 打开数据目录，别让用户以为配置自己没了
+  const recs = Array.isArray(s.recoveries) ? s.recoveries : (s.recovery ? [s.recovery] : []);
+  const alerts = recs.filter((r) => r && (r.kind === 'settings-corrupt' || r.kind === 'corrupt' || r.kind === 'invalid-structure'));
+  for (const rec of alerts.slice(0, 2)) {
     emitToast('warn', rec.message || tr('数据文件已损坏，已自动恢复'), {
       actionLabel: tr('打开数据目录'),
       action: () => { api.openDataDir().catch(() => {}); },
@@ -278,6 +279,12 @@ function updateDataDir(dir) {
 }
 
 // ---------- 刷新调度（连续事件合并到一帧 + 单飞） ----------
+/** 查询条件指纹：键排序后序列化，用来判断一次异步查询返回时条件是否已经变了。 */
+function querySignature(q) {
+  const o = q || {};
+  return JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+}
+
 function scheduleRefresh(reason) {
   const r = reason || 'refresh';
   pendingReason = r;
@@ -652,6 +659,7 @@ async function doRefresh(reason) {
     skeletonTimer = setTimeout(() => showSkeleton(6), 250);
   }
   const cacheKey = mode + '|' + JSON.stringify(state.query);
+  const querySig = querySignature(state.query);
   const cached = (!COST_DRIVEN_REASONS.has(reason) && state.libraryVersion > 0)
     ? viewSnapshots.get(cacheKey) : null;
   const hit = !!(cached && cached.version === state.libraryVersion && cached.mode === mode);
@@ -679,6 +687,14 @@ async function doRefresh(reason) {
         firstPaint ? state.smartCounts : api.smartCounts().catch(() => state.smartCounts),
         api.modelsCosts().catch(() => state.costs),
       ]);
+      // 慢查询期间用户又切了视图/筛选：旧条件的结果不许盖新界面。
+      // 丢掉这一次，refreshAgain 已经排好下一轮，最终以最后一次选择为准。
+      if (querySignature(state.query) !== querySig) {
+        clearTimeout(skeletonTimer);
+        skeletonTimer = null;
+        refreshAgain = true; // 兜底：即使没人触发过 scheduleRefresh，也要按新条件重跑一轮
+        return;
+      }
       const items = (res && res.items) || [];
       // 关键：筛选/搜索后，选择集里可能残留已经不可见的 id。
       // 不裁剪的话，用户点「删除勾选」会连看不见的模型一起删掉。

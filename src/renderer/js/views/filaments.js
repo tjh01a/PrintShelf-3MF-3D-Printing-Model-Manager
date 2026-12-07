@@ -425,8 +425,19 @@ async function showStockLog() {
   const rows = items.map((x) => {
     const d = new Date(x.at || 0);
     const when = d.toLocaleString();
-    const delta = (x.deltaG ? (x.deltaG > 0 ? '+' : '') + x.deltaG + ' g' : '') +
-      (x.deltaSpools ? (x.deltaSpools > 0 ? ' +' : '') + x.deltaSpools + tr(' 卷') : '');
+    // 新流水带调整前后快照：直接显示「620 → 480 g」；旧流水只有 delta，退回原格式
+    let delta = '';
+    if (x.beforeG != null && x.afterG != null) {
+      delta = Math.round(x.beforeG) + ' → ' + Math.round(x.afterG) + ' g';
+      if (x.deltaG) delta += '（' + (x.deltaG > 0 ? '+' : '') + Math.round(x.deltaG) + ' g）';
+    } else if (x.deltaG) {
+      delta = (x.deltaG > 0 ? '+' : '') + x.deltaG + ' g';
+    }
+    if (x.beforeSpools != null && x.afterSpools != null && x.beforeSpools !== x.afterSpools) {
+      delta += (delta ? ' · ' : '') + x.beforeSpools + ' → ' + x.afterSpools + tr(' 卷');
+    } else if (x.deltaSpools) {
+      delta += (delta ? ' · ' : '') + (x.deltaSpools > 0 ? '+' : '') + x.deltaSpools + tr(' 卷');
+    }
     const kind = x.kind === 'print' ? tr('打印扣减') : (x.kind === 'undo' ? tr('撤销') : tr('手动调整'));
     return '<div class="stock-log-row"><div class="stock-log-main">' +
       '<b>' + esc(x.filamentName || x.filamentId) + '</b> ' +

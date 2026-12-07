@@ -250,11 +250,74 @@ async function testImportBoundaries() {
   await expectThrow('空温度被拦', {}, /没有要设置的温度/);
 }
 
+// ============================================================ 4. 库存流水损坏留底
+async function testStockRecovery() {
+  section('4. 库存流水 stock-log.json 损坏留底（37 号阶段 B 一致性）');
+  const { Stock } = require('../src/core/stock');
+  const fakeFilaments = { list: () => [], get: () => null, update: async () => ({}) };
+
+  // 4.1 JSON 语法损坏：留底后继续用空流水启动
+  {
+    const dir = freshDir('stock-syntax');
+    const file = path.join(dir, 'stock-log.json');
+    const broken = '{"version":1,"items":[';
+    fs.writeFileSync(file, broken, 'utf8');
+    const s = new Stock({ filaments: fakeFilaments, file });
+    ok('库存流水损坏被识别', !!(s.recovery && s.recovery.kind === 'corrupt'), JSON.stringify(s.recovery));
+    ok('库存流水留底逐字节一致', !!s.recovery.backup && fs.existsSync(s.recovery.backup)
+      && fs.readFileSync(s.recovery.backup, 'utf8') === broken);
+    ok('留底名带毫秒', /\.corrupt-\d{8}-\d{6}-\d{3}$/.test(String(s.recovery.backup)));
+    s.data.items.push({ id: 'x', at: Date.now() });
+    await s._flush();
+    ok('留底后可以继续写新流水', JSON.parse(fs.readFileSync(file, 'utf8')).items.length === 1);
+  }
+
+  // 4.2 根结构错误（items 不是数组）同样留底
+  {
+    const dir = freshDir('stock-structure');
+    const file = path.join(dir, 'stock-log.json');
+    const broken = '{"version":1,"items":{"a":1}}';
+    fs.writeFileSync(file, broken, 'utf8');
+    const s = new Stock({ filaments: fakeFilaments, file });
+    ok('结构错误标记 invalid-structure', !!(s.recovery && s.recovery.kind === 'invalid-structure'),
+      JSON.stringify(s.recovery));
+    ok('结构错误也保留原字节', fs.readFileSync(s.recovery.backup, 'utf8') === broken);
+  }
+
+  // 4.3 留底失败：绝不覆盖原文件，写入被拒绝
+  {
+    const dir = freshDir('stock-copyfail');
+    const file = path.join(dir, 'stock-log.json');
+    const broken = '{ broken ';
+    fs.writeFileSync(file, broken, 'utf8');
+    const realCopy = fs.copyFileSync;
+    fs.copyFileSync = () => { const e = new Error('disk full'); e.code = 'ENOSPC'; throw e; };
+    let s;
+    try { s = new Stock({ filaments: fakeFilaments, file }); }
+    finally { fs.copyFileSync = realCopy; }
+    ok('留底失败标记 blocked', s._blocked === true && !(s.recovery && s.recovery.backup),
+      JSON.stringify(s.recovery));
+    let msg = '';
+    try { await s._flush(); } catch (e) { msg = e.message; }
+    ok('留底失败后拒绝写入且原文件不变', /停止写入/.test(msg) && fs.readFileSync(file, 'utf8') === broken);
+  }
+
+  // 4.4 正常文件照常读取
+  {
+    const dir = freshDir('stock-ok');
+    const file = path.join(dir, 'stock-log.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, items: [{ id: 'a', at: 1 }] }), 'utf8');
+    const s = new Stock({ filaments: fakeFilaments, file });
+    ok('正常流水不加恢复标记', !s.recovery && s.data.items.length === 1, JSON.stringify(s.recovery));
+  }
+}
+
 (async () => {
   try {
     await testSettingsRecovery();
     await testSafeUrls();
     await testImportBoundaries();
+    await testStockRecovery();
   } catch (e) {
     fail++;
     console.error('测试异常：', e && e.stack || e);

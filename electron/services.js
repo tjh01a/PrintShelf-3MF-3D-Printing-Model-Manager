@@ -426,6 +426,21 @@ class Services extends EventEmitter {
 
   bootstrap() {
     const info = this.getInfo();
+    // 启动时各独立 JSON 的恢复状态：库/设置来自 store，库存流水来自 stock。
+    // 全部收进 recoveries，recovery 保留第一个以兼容旧渲染层。
+    const recoveries = [];
+    if (this.store.recovery) recoveries.push(this.store.recovery);
+    const stockRec = this.stock && this.stock.recovery;
+    if (stockRec) {
+      const backup = stockRec.backup ? path.basename(stockRec.backup) : '';
+      recoveries.push({
+        ...stockRec,
+        scope: 'stock',
+        message: backup
+          ? '耗材库存流水文件已损坏，已用空流水启动；原文件已另存为 ' + backup + '。可在数据目录中找回。'
+          : '耗材库存流水文件已损坏且无法另存备份；为避免覆盖原文件，库存流水已停止写入。',
+      });
+    }
     return {
       version: info.version,
       dataDir: cpaths.getDataDir(),
@@ -442,7 +457,8 @@ class Services extends EventEmitter {
       backups: this.store.listBackups(),
       scanStatus: this.scanStatus(),
       // 启动时数据文件出过问题（损坏留底/从备份恢复）就给渲染层一句话，别让用户以为配置自己没了
-      recovery: this.store.recovery || null,
+      recovery: recoveries[0] || null,
+      recoveries,
       sliced: {
         stats: this.sliced.stats(),
         folders: this.sliced.folders(),
