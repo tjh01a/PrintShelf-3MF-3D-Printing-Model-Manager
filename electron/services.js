@@ -441,6 +441,8 @@ class Services extends EventEmitter {
       slicers: this.slicer.list(),
       backups: this.store.listBackups(),
       scanStatus: this.scanStatus(),
+      // 启动时数据文件出过问题（损坏留底/从备份恢复）就给渲染层一句话，别让用户以为配置自己没了
+      recovery: this.store.recovery || null,
       sliced: {
         stats: this.sliced.stats(),
         folders: this.sliced.folders(),

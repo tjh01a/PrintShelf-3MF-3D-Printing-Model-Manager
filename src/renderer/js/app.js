@@ -239,6 +239,16 @@ async function bootstrap() {
   // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
   initNarrowSidebar();
   updateDataDir(s.dataDir || info.dataDir || '');
+
+  // 启动时设置/库文件损坏并已恢复：给可读提示 + 打开数据目录，别让用户以为配置自己没了
+  const rec = s.recovery;
+  if (rec && (rec.kind === 'settings-corrupt' || rec.kind === 'corrupt')) {
+    emitToast('warn', rec.message || tr('数据文件已损坏，已自动恢复'), {
+      actionLabel: tr('打开数据目录'),
+      action: () => { api.openDataDir().catch(() => {}); },
+      duration: 15000,
+    });
+  }
 }
 function applyTheme(theme) {
   let t = theme || 'light';

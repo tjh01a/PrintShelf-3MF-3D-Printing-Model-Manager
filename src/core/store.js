@@ -11,6 +11,7 @@ const { EventEmitter } = require('events');
 const paths = require('./paths');
 const C = require('./constants');
 const U = require('./utils');
+const { sanitizeRecordSources } = require('./safe-url');
 
 function deepClone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -49,6 +50,11 @@ function tsStamp(d) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/** 普通对象（排除 null / 数组）；设置文件根节点必须是这种结构。 */
+function isPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 /** 损坏文件留底：原 library.json 一个字节都不能丢。 */
 function corruptBackupPath(file) {
   const d = new Date();
@@ -61,7 +67,15 @@ function corruptBackupPath(file) {
 /**
  * 逐条基本结构校验。原来的 isValidLibrary 只看四个容器是不是对象/数组，
  * 一个 {models:{bad:null}} 的「合法空库」能借 merge:false 把几万条索引顶掉。
+ *
+ * 阶段 B：再加字段级上限。不追求做完整 schema，只挡住"一条记录把库撑爆/类型错乱"
+ * 这类会在深层逻辑才炸的输入。
  */
+const RECORD_TEXT_LIMITS = {
+  name: 300, path: 4096, note: 4000, sourceUrl: 2048,
+  designer: 200, category: 120, categoryId: 120, license: 120,
+};
+
 function validateLibraryRecords(lib) {
   const errors = [];
   for (const [id, rec] of Object.entries((lib && lib.models) || {})) {
@@ -70,6 +84,17 @@ function validateLibraryRecords(lib) {
     } else if ((rec.id != null && String(rec.id) !== String(id))
       || typeof rec.path !== 'string' || !rec.path.trim()) {
       errors.push('模型 ' + id + ' 缺少合法的 id/path');
+    } else {
+      for (const [key, max] of Object.entries(RECORD_TEXT_LIMITS)) {
+        const v = rec[key];
+        if (v == null || v === '') continue;
+        if (typeof v !== 'string') { errors.push('模型 ' + id + ' 的 ' + key + ' 不是字符串'); break; }
+        if (v.length > max) { errors.push('模型 ' + id + ' 的 ' + key + ' 字段过长（' + v.length + ' > ' + max + '）'); break; }
+      }
+      if (rec.sourceUrls != null
+        && (typeof rec.sourceUrls !== 'object' || Array.isArray(rec.sourceUrls))) {
+        errors.push('模型 ' + id + ' 的 sourceUrls 不是对象');
+      }
     }
     if (errors.length >= 3) break;
   }
@@ -81,6 +106,7 @@ function validateLibraryRecords(lib) {
         break;
       }
     }
+    if (((lib && lib[key]) || []).length > 5000) errors.push(key + ' 条目数超过上限');
   }
   return errors;
 }
@@ -176,11 +202,11 @@ class Store extends EventEmitter {
     this._emitError(new Error(info.message));
   }
 
-  /** 把损坏的原文件原样留底；留底失败就中止，绝不拿空库覆盖它。 */
-  _preserveCorrupt(file) {
+  /** 把损坏的原文件原样留底；留底失败就中止，绝不拿空库/默认设置覆盖它。 */
+  _preserveCorrupt(file, what = '库文件') {
     const backup = corruptBackupPath(file);
     try { fs.copyFileSync(file, backup); }
-    catch (e) { throw new Error('库文件已损坏，但无法另存备份（' + e.message + '）：' + file); }
+    catch (e) { throw new Error(what + '已损坏，但无法另存备份（' + e.message + '）：' + file + '。为免覆盖原文件，本次不做任何写入。'); }
     return backup;
   }
 
@@ -301,8 +327,14 @@ class Store extends EventEmitter {
       throw new Error('设置文件无法读取（可能被杀毒软件或其它程序占用，错误码 ' + sread.code
         + '）：' + p.settings + '。为免覆盖你的配置，本次不做任何写入，请稍后重试。');
     }
-    const rawSettings = (sread.exists && !sread.corrupt && sread.value
-      && typeof sread.value === 'object' && !Array.isArray(sread.value)) ? sread.value : {};
+    // DATA-01：设置文件语法损坏、或根节点不是对象时，与 library.json 一样先原样留底。
+    // 留底失败直接抛错，绝不拿默认设置覆盖用户配置。
+    const settingsInvalid = !!sread.exists && (sread.corrupt || sread.value === null
+      || !isPlainObject(sread.value));
+    let settingsBackup = null;
+    if (settingsInvalid) settingsBackup = this._preserveCorrupt(p.settings, '设置文件');
+
+    const rawSettings = (sread.exists && !settingsInvalid) ? sread.value : {};
     this._settings = mergeSettings(deepClone(C.DEFAULT_SETTINGS), rawSettings);
     // 老版本把「MakerWorld 优先中国站」默认关着。升级时只把从没动过这个开关的
     // 老用户切到默认开启；已经有 makerWorldCnMigrated 标记的，尊重用户手动关闭。
@@ -311,7 +343,7 @@ class Store extends EventEmitter {
       this._settings.ui.makerWorldCn = true;
     }
     // 语言：老库/损坏库默认中文；全新安装按系统语言决定（非中文 → 英文）。
-    if (!sread.exists || sread.corrupt) {
+    if (!sread.exists || settingsInvalid) {
       this._settings.ui.language = /^zh/i.test(this._systemLocale) ? 'zh-CN' : 'en-US';
     } else if (!rawUi || !rawUi.language) {
       this._settings.ui.language = 'zh-CN';
@@ -323,9 +355,17 @@ class Store extends EventEmitter {
     } else if (!['auto', 'cn', 'global'].includes(rawUi.makerWorldRegion)) {
       this._settings.ui.makerWorldRegion = 'auto';
     }
-    if (!sread.exists || sread.corrupt
+    if (!sread.exists || settingsInvalid
       || JSON.stringify(rawSettings) !== JSON.stringify(this._settings)) {
       this._atomicWrite(p.settings, this._settings);
+    }
+    if (settingsInvalid) {
+      this._setRecovery({
+        kind: 'settings-corrupt', scope: 'settings', source: 'default',
+        file: p.settings, backup: settingsBackup, at: U.now(),
+        message: '设置文件已损坏，已用默认设置启动；原文件已另存为 '
+          + path.basename(settingsBackup) + '。可在数据目录中找回原设置。',
+      });
     }
 
     // library：缺失用默认；损坏先尝试从最新备份恢复，仍失败用默认并 emit 'error'
@@ -529,6 +569,12 @@ class Store extends EventEmitter {
         throw new Error('导入文件包含无效记录，已拒绝导入：' + errors.join('；'));
       }
       const incoming = this._normalizeLibrary(r.value);
+      // SEC-01：不可信索引里的来源字段只保留受支持平台的作品页，file/javascript 等一律丢掉
+      const dropped = [];
+      for (const rec of Object.values(incoming.models)) {
+        const one = sanitizeRecordSources(rec);
+        if (one.dropped.length) dropped.push(...one.dropped);
+      }
       let imported = 0;
       if (!merge) {
         this._library = incoming;
@@ -549,7 +595,7 @@ class Store extends EventEmitter {
       this._library.updatedAt = U.now();
       this._atomicWrite(this._paths().library, this._library);
       this.emit('change', { reason: 'import', version: this._version });
-      return { imported };
+      return { imported, droppedSources: dropped.length };
     });
   }
 }

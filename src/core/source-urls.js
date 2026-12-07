@@ -7,6 +7,7 @@
  * 并发 4 个，整批写一次库。
  */
 const { parse3mf, isModelPage } = require('./model3mf');
+const { trustedSourceUrl } = require('./safe-url');
 
 const CONCURRENCY = 4;
 
@@ -205,7 +206,11 @@ async function resolveRecordSource(store, rec, region, opts = {}) {
   if (!rec) return { url: null };
   const site = region === 'global' ? 'global' : 'cn';
   const urls = (rec.sourceUrls && typeof rec.sourceUrls === 'object') ? rec.sourceUrls : {};
-  if (urls[site]) return { url: urls[site] };
+  // 存过的双站链接也要按作品页规则校验：旧版本/导入数据里可能是 file:// 或被写坏的串
+  if (urls[site]) {
+    const safe = trustedSourceUrl(urls[site]);
+    if (safe) return { url: safe };
+  }
 
   let url = await resolveMakerWorldSource(rec.meta || {}, { region: site, ...opts });
   if (!url) {
@@ -214,6 +219,7 @@ async function resolveRecordSource(store, rec, region, opts = {}) {
     url = known[site] || null;
     if (!url && site === 'cn') url = cnMakerWorldUrl(raw);
   }
+  url = trustedSourceUrl(url);
   if (url && store && typeof store.updateLibrary === 'function' && rec.id) {
     try {
       await store.updateLibrary((lib) => {

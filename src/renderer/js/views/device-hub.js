@@ -1195,6 +1195,24 @@ export function mountDeviceHub() {
   return hub;
 }
 
+/** 首次打开先铺骨架：设备列表要等 IPC + 快照，直接空着会像卡死 */
+function paintSkeleton() {
+  if (!hub) return;
+  const card = '<div class="dh-skel-card skeleton"></div>';
+  hub.innerHTML =
+    '<div class="dh-head"><div><h1>设备中心</h1>' +
+      '<p>正在读取已保存的设备与连接状态…</p></div></div>' +
+    '<div class="dh-body">' +
+      '<div class="dh-left"><div class="dh-left-head"><span>已保存设备</span></div>' +
+        '<div class="dh-device-list">' + card.repeat(3) + '</div></div>' +
+      '<div class="dh-stage">' +
+        '<div class="skeleton" style="height:26px;width:38%;margin:4px 0 14px"></div>' +
+        '<div class="skeleton" style="height:112px;margin-bottom:14px"></div>' +
+        '<div class="skeleton" style="height:220px"></div>' +
+      '</div>' +
+    '</div>';
+}
+
 export function openDeviceHub() {
   const el = mountDeviceHub();
   if (!el) return;
@@ -1209,6 +1227,7 @@ export function openDeviceHub() {
   prevSub = sub ? sub.textContent : '';
   if (title) title.textContent = '设备';
   if (sub) sub.textContent = '局域网发现与打印监控';
+  if (!devices.length) paintSkeleton();
   refreshAll();
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { pollStatuses(); }, 5000);

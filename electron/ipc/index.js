@@ -10,6 +10,7 @@ const cpaths = require('../../src/core/paths');
 const U = require('../../src/core/utils');
 const classify = require('../../src/core/classify');
 const { cnMakerWorldUrl, resolveRecordSource } = require('../../src/core/source-urls');
+const { safeWebUrl, trustedSourceUrl } = require('../../src/core/safe-url');
 const camera = require('../../src/core/camera');
 
 /**
@@ -111,12 +112,13 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       else if (action === 'close') w.close();
     },
     openExternal: async (url) => {
-      const u = String(url || '');
-      if (!/^https?:\/\//i.test(u)) throw new Error('仅支持打开 http/https 链接');
-      let target = u;
+      // SEC-01：只放行公网 http/https；file/javascript/data/自定义协议与内网地址一律拒绝
+      const safe = safeWebUrl(url);
+      if (!safe) throw new Error('仅支持打开 http/https 网页链接');
+      let target = safe;
       try {
         const s = store().getSettings() || {};
-        if (!s.ui || s.ui.makerWorldCn !== false) target = cnMakerWorldUrl(u) || u;
+        if (!s.ui || s.ui.makerWorldCn !== false) target = cnMakerWorldUrl(safe) || safe;
       } catch (_) { /* 读设置失败就按原链接打开 */ }
       await shell.openExternal(target);
     },
@@ -145,10 +147,15 @@ function registerIpc(services, { getWindow = () => null } = {}) {
         r = await resolveRecordSource(st, model, other);
         if (r.url) { url = r.url; fallback = other; }
       }
-      if (!url && model.sourceUrl && /^https?:\/\//i.test(model.sourceUrl)) url = model.sourceUrl;
+      if (!url && model.sourceUrl) url = safeWebUrl(model.sourceUrl);
       if (!url) throw new Error('这条模型没有可用的来源链接');
-      await shell.openExternal(url);
-      return { url, region, fallback };
+      // 打开前再校验一次：旧数据/导入数据/渲染层传值都不能默认可信。
+      // 自动回填的来源必须是受支持平台作品页；用户手填的允许是任意 http(s) 网页。
+      const safe = trustedSourceUrl(url)
+        || (model.sourceUrlAuto === true ? null : safeWebUrl(url));
+      if (!safe) throw new Error('来源链接无效，已阻止打开');
+      await shell.openExternal(safe);
+      return { url: safe, region, fallback };
     },
 
     // ---------------- 查询 ----------------
@@ -539,6 +546,16 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (_event, ...args) => {
       try {
+        // 阶段 B：入口兜底。业务边界（温度、导入字段等）已在 core 里逐项校验，
+        // 这里只挡极端输入（几 MB 的字符串 / 上万个元素的数组），避免主进程被拖死。
+        for (const a of args) {
+          if (typeof a === 'string' && a.length > 2 * 1024 * 1024) {
+            throw new Error('参数过长，已拒绝：' + name);
+          }
+          if (Array.isArray(a) && a.length > 20000) {
+            throw new Error('一次传入的条目过多，已拒绝：' + name);
+          }
+        }
         return await fn(...args);
       } catch (e) {
         throw toUserError(e);

@@ -74,6 +74,15 @@
   --radius-sm: 6px;    /* 小元素 */
   --radius-pill: 999px;
 
+  /* 间距：8px 基准，新写的布局优先用这些，不要再散落魔法数字 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
   /* 尺寸：卡片宽度由工具栏滑块经 JS 写入 --card-w，此处为缺省值 */
   --card-w: 220px;
 
@@ -343,4 +352,24 @@ svg {
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* --------------------------------------------------------------------------
+   10. 高对比度（Windows「对比度主题」/ 浏览器偏好）
+   只加边框与次级文字对比，不动主色和布局，避免整体换皮带来的回归。
+   -------------------------------------------------------------------------- */
+@media (prefers-contrast: more) {
+  :root {
+    --border: #b9c3d3;
+    --border-strong: #94a3b8;
+    --text-mute: #3f4f66;
+    --hover: #e4e9f2;
+    --active: #d8e0ec;
+  }
+  html[data-theme="dark"] {
+    --border: #52617a;
+    --border-strong: #6b7c98;
+    --text-mute: #cbd5e6;
+  }
+  .btn, .input, .card { border-width: 1.5px; }
 }

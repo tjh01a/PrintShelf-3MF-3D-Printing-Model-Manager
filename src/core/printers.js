@@ -690,6 +690,21 @@ class PrinterService extends EventEmitter {
   async setTemp(id, { nozzle, bed } = {}) {
     const p = this.get(id);
     if (!p) throw new Error('找不到这台打印机');
+    // 业务边界在主进程再校验一次：渲染层的 min/max 只是体验层，
+    // 温度写错会真的发给打印机（M104 S9999），这里必须挡住。
+    const clean = {};
+    for (const [key, label, max] of [['nozzle', '喷嘴', 350], ['bed', '热床', 150]]) {
+      const v = key === 'nozzle' ? nozzle : bed;
+      if (v == null || v === '') continue;
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new Error(label + '温度必须是数字');
+      if (n < 0) throw new Error(label + '温度不能是负数');
+      if (n > max) throw new Error(label + '温度超出安全范围（0–' + max + '℃）');
+      clean[key] = Math.round(n);
+    }
+    if (!Object.keys(clean).length) throw new Error('没有要设置的温度');
+    nozzle = clean.nozzle;
+    bed = clean.bed;
     if (p.kind === 'snapmaker') {
       const mk = new Moonraker({ host: p.ip, port: p.port || 7125 });
       await mk.setTemperature(nozzle, bed);

@@ -103,6 +103,9 @@
 .dh-left-head .dh-mini-btn.danger:hover { color: #ff6b6b; }
 
 .dh-device-list { overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+/* 首屏骨架：等 IPC 返回设备列表前先占位，避免整块空白 */
+.dh-skel-card { height: 92px; border-radius: 11px; flex: 0 0 auto; }
 .dh-empty-list, .dh-empty-stage {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; color: var(--text-mute); text-align: center; padding: 34px 18px; min-height: 200px;
