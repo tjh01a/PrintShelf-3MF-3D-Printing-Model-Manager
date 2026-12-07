@@ -24,6 +24,8 @@
 
 **测试**（`tests/hardening-129-tests.js`）：语法损坏、数组/字符串/null 根节点、不可读、留底失败、首次安装五种场景；断言原字节逐字节保留、留底名毫秒定宽、失败时原文件不变。
 
+**Electron 真机验证**（隔离数据目录）：放入 34 字节的损坏 settings.json 后启动，界面弹出 `toast-warn`「设置文件已损坏，已用默认设置启动；原文件已另存为 settings.json.corrupt-20261208-012239-661…」并带「打开数据目录」按钮；目录里 corrupt 副本 34 字节与原内容一致，settings.json 已重建为默认配置。
+
 ### 2. SEC-01 来源链接协议白名单（已完成）
 
 **问题**：导入记录的 `sourceUrls` 可携带 `file:///C:/Windows/win.ini` 等任意 URI，打开来源时直接交给 `shell.openExternal`。
