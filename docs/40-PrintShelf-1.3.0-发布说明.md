@@ -61,3 +61,10 @@
 
 - 代码：`git revert` 对应提交；数据格式向后兼容，无需迁移。
 - 安装：覆盖安装 1.3.0 后可直接装回 1.2.9，`data/` 目录不动。
+
+## 六、发布记录
+
+- 2026-12-08：`git tag v1.3.0`，main 推送至 `f84a2e7`。
+- GitHub Release：https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/tag/v1.3.0
+- 两个附件上传后 state 均为 `uploaded`，远端 `sha256` 与本地逐位一致（zip `68e5…06aa`、exe `6c52…c37e`）。
+- 当前 latest release 指向 `v1.3.0`，非 draft、非 prerelease，软件内「检查更新」可发现。
