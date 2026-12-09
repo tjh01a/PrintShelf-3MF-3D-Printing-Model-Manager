@@ -2,6 +2,9 @@
 // 每个入口点一次，确认都有动画在播、播完不留 transform、容器锁被还原。
 // 用法：node launch.js --capture=<png> --ui-script=tools/probe-library-fly.js --no-seed
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 只数「卡片上的动画」，避免把侧栏高亮之类的无关过渡算进来
+const cardAnims = () => (document.getAnimations ? document.getAnimations() : [])
+  .filter((a) => { const t = a.effect && a.effect.target; return !!(t && t.closest && t.closest('.card')); });
 const log = (...a) => console.log('[libfly]', ...a);
 const content = () => document.querySelector('#content');
 const nav = (k) => document.querySelector('[data-smart="' + k + '"]');
@@ -20,7 +23,7 @@ async function step(key) {
   el.click();
   let seen = 0;
   for (let i = 0; i < 100; i++) {
-    const n = document.getAnimations ? document.getAnimations().length : 0;
+    const n = cardAnims().length;
     if (n > 0) { seen = n; break; }
     await wait(40);
   }

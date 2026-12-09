@@ -161,9 +161,21 @@ export function mosaicEnabled(state) {
   return true;
 }
 
-/** 飞入动画子开关（主开关关闭时永远 false） */
+/** 飞入动画子开关（主开关关闭时永远 false）——仅供拼贴内部判断，界面已改用 flyEnabled */
 export function mosaicFlyEnabled(state) {
   if (!mosaicEnabled(state)) return false;
+  const ui = (state.settings && state.settings.ui) || {};
+  return ui.sizeMosaicFly !== false;
+}
+
+/**
+ * 46 · 飞入动画开关，**独立于拼贴主开关**：
+ * 只要子开关（ui.sizeMosaicFly）没被关掉就生效——进入模型库四个入口时播，
+ * 滚动追加的每一批卡片也播。拼贴主开关只管「卡片大小排布」，不再卡动画。
+ * 「界面动效 = 关闭」时由 motion.js 的档位兜底（一个动画都不建）。
+ */
+export function flyEnabled(state) {
+  if (!state) return false;
   const ui = (state.settings && state.settings.ui) || {};
   return ui.sizeMosaicFly !== false;
 }

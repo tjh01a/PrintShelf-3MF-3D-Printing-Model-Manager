@@ -447,14 +447,21 @@ function renderAppearance() {
       tr('MakerWorld 站点选「跟随界面语言」时，英文界面打开国际站、中文界面打开中国站；') +
       tr('两个站是独立的模型库，ID 不通用，找不到对应模型时会自动回退到另一个站并提示。</p>')
   ) +
-  // 42 · 卡片大小拼贴（Beta）。默认关闭：关掉时下面的飞入开关置灰，界面与今天完全一致。
+  // 46 · 卡片飞入动画：独立于拼贴主开关，默认开。开关只影响下一次进入 / 滚动追加时播不播。
+  sec(tr('卡片飞入动画'),
+    row(
+      sw(tr('进入模型库与滚动加载时播放飞入动画'), mosaicFly,
+        'data-bind="ui.sizeMosaicFly" data-kind="bool"')
+    ) +
+    tr('<p class="hint">切到「全部模型 / 收藏 / 最近打开 / 切片模型」时，卡片会从四面八方飞入；') +
+      tr('往下滚动时，新加载出来的每一批卡片也会飞进来。') +
+      tr('它和下面的「卡片大小拼贴」互相独立：拼贴关掉也照播。') +
+      tr('把上面的「界面动效」设为关闭时，所有动画都不播。</p>')
+  ) +
+  // 42 · 卡片大小拼贴（Beta）。默认关闭：关掉时界面与今天完全一致（飞入动画不受它影响）。
   sec(tr('卡片大小拼贴（Beta）'),
     row(
       sw(tr('按文件大小自动排布卡片（Beta）'), mosaic, 'data-bind="ui.sizeMosaic" data-kind="bool"')
-    ) +
-    row(
-      sw(tr('切回全部模型时播放飞入动画'), mosaicFly,
-        'data-bind="ui.sizeMosaicFly" data-kind="bool"' + (mosaic ? '' : ' disabled'))
     ) +
     tr('<p class="hint">卡片大小按 3MF 文件大小自动分四档，文件越大卡片越大，大卡小卡会互相咬合。') +
       tr('只作用于模型库的网格视图；列表视图、切片模型、重复 / 变体 / 回执等视图不受影响。') +
@@ -1118,12 +1125,12 @@ function applyUI(key, value) {
     applyCardDepth(value);
   } else if (key === 'sizeMosaic') {
     applyMosaic(value === true);
-    // 主开关变了：飞入子开关的置灰状态要跟着刷新
+    // 主开关变了：设置页要重画一次（飞入开关已独立，不再有置灰联动）
     renderContent();
     // 「settings」是轻量刷新（只改 className，不会重画卡片），这里显式通知主区重排一次
     window.dispatchEvent(new CustomEvent('shelf:mosaic-changed'));
   } else if (key === 'sizeMosaicFly') {
-    // 只影响下一次进入「全部模型」时播不播动画，不需要重绘
+    // 只影响下一次进入模型库 / 滚动追加时播不播动画，不需要重绘
   } else if (key === 'showStats') {
     const bar = el('stats-bar');
     if (bar) bar.hidden = !value;

@@ -246,6 +246,14 @@ test('mosaicFlyEnabled：主开关关闭时永远 false', () => {
   eq(M.mosaicFlyEnabled({ settings: { ui: { sizeMosaic: true, sizeMosaicFly: false } }, view: 'grid', contentMode: 'normal' }), false);
   eq(M.mosaicFlyEnabled({ settings: { ui: { sizeMosaic: true } }, view: 'grid', contentMode: 'normal' }), true, '未设置时默认播');
 });
+test('flyEnabled（46）：独立于拼贴主开关，只看飞入开关', () => {
+  eq(M.flyEnabled({ settings: { ui: { sizeMosaic: false, sizeMosaicFly: true } }, view: 'grid', contentMode: 'normal' }), true, '拼贴关掉也播');
+  eq(M.flyEnabled({ settings: { ui: { sizeMosaic: false, sizeMosaicFly: false } }, view: 'grid', contentMode: 'normal' }), false, '飞入开关关掉不播');
+  eq(M.flyEnabled({ settings: { ui: { sizeMosaic: false } }, view: 'grid', contentMode: 'normal' }), true, '未设置时默认播');
+  eq(M.flyEnabled({ settings: { ui: { sizeMosaic: true, sizeMosaicFly: true } }, view: 'list', contentMode: 'normal' }), true, '列表视图也播');
+  eq(M.flyEnabled({ settings: { ui: { sizeMosaic: true, sizeMosaicFly: true } }, view: 'grid', contentMode: 'sliced' }), true, '切片视图也播');
+  eq(M.flyEnabled(null), false, '没有状态对象时保守返回 false');
+});
 test('mosaicRowHeight 跟随卡片尺寸且有上下限', () => {
   eq(M.mosaicRowHeight(220), 110);
   eq(M.mosaicRowHeight(140), 70);

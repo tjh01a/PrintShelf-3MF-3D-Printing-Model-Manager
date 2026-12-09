@@ -2,6 +2,9 @@
 // 且不能锁滚动容器、不能被用户自己的滚动打断。
 // 用法：node launch.js --capture=<png> --ui-script=tools/probe-scroll-fly.js --no-seed
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 只数「卡片上的动画」，避免把侧栏高亮之类的无关过渡算进来
+const cardAnims = () => (document.getAnimations ? document.getAnimations() : [])
+  .filter((a) => { const t = a.effect && a.effect.target; return !!(t && t.closest && t.closest('.card')); });
 const log = (...a) => console.log('[scrollfly]', ...a);
 const content = () => document.querySelector('#content');
 
@@ -25,7 +28,7 @@ for (let round = 0; round < 4; round++) {
   c.dispatchEvent(new Event('scroll', { bubbles: true }));
   let seen = 0;
   for (let i = 0; i < 60; i++) {
-    const n = document.getAnimations ? document.getAnimations().length : 0;
+    const n = cardAnims().length;
     if (n > 0) { seen = n; break; }
     await wait(40);
   }
@@ -40,12 +43,12 @@ for (let round = 0; round < 4; round++) {
   c.scrollTop = c.scrollHeight;
   c.dispatchEvent(new Event('scroll', { bubbles: true }));
   await wait(120);
-  const stillRunning = document.getAnimations ? document.getAnimations().length : 0;
+  const stillRunning = cardAnims().length;
   await wait(1500);
   const after = {
     cards: document.querySelectorAll('#content .card').length,
     appended: diag().appended || 0,
-    animsLeft: document.getAnimations ? document.getAnimations().length : 0,
+    animsLeft: cardAnims().length,
     flying: c.dataset.flying || '0',
   };
   out.rounds.push({ round, before, mid, stillRunning, after });

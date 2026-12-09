@@ -47,7 +47,7 @@ npm run setup:rebuild          # 打包安装版 / 便携版（**不要自动执
 - **IPC 契约**：`preload.js` 的 `METHODS`、`renderer/api.js` 的 `METHODS`、主进程 handlers 三处必须一一对应，`tools/check-ipc-contract.js` 守着（挂在 selftest 末尾）。加接口时三处一起改。
 - **卡片**：`views/grid.js` 的 `cardHtml()` 生成 DOM，`cardSig()` 生成指纹做增量 diff（`reuse` / `patch` / `full` 三种模式，诊断字段在 `window.__printshelfRender`）。大库分批：`PAGE_SIZE = 120`，滚动追加 `appendMore()`。
 - **缩略图铺满**（45）：`.card-img` 默认 `object-fit: cover`、无留白、无棋盘格；`grid.js` 的 `applyImgFit()/refitThumbs()` 按「图片比例 vs 图框比例」打 `data-fit="cover|contain"`（0.55–1.8 之间铺满，之外完整显示；占位图固定 contain；列表模式不处理）。重判时机：渲染完、切网格/列表、窗口缩放、追加批次、图片 `load`。
-- **飞入**：`motion.js` 两条路径——`flyIn()`（进入视图：锁滚动容器、用户一滚就取消）与 `flyInBatch()`（滚动追加：不锁容器、不被滚动取消、距离短错峰长）。句柄分开：`flyHandle` + `appendHandles`，`cancelFlyIn()` 全收。触发：切到「模型库」四个入口之一（`app.js` 的 `LIBRARY_SMART_VIEWS` / `isLibraryView`），切片视图走 `renderSliced({ enterFromOtherView })`。
+- **飞入**：`motion.js` 两条路径——`flyIn()`（进入视图：锁滚动容器、用户一滚就取消）与 `flyInBatch()`（滚动追加：不锁容器、不被滚动取消、距离短错峰长）。句柄分开：`flyHandle` + `appendHandles`，`cancelFlyIn()` 全收。触发：切到「模型库」四个入口之一（`app.js` 的 `LIBRARY_SMART_VIEWS` / `isLibraryView`），切片视图走 `renderSliced({ enterFromOtherView })`。**46 起开关独立于拼贴**：`size-mosaic.js` 的 `flyEnabled(state)` 只看 `ui.sizeMosaicFly !== false`（默认开），设置页独立成「卡片飞入动画」一节。
 - **动效**：`components/motion.js`，档位 `full / reduced / off`（设置 + 系统偏好）。除 `flyIn` 外所有动效 ≤220ms；视图转场用 `withViewTransition(update, {skipVT})`。
 - **设置项**：`src/core/constants.js` 的 `DEFAULT_SETTINGS`（`ui.*` 一大堆），设置页 `views/settings.js`（`data-bind="ui.xxx"` + `applyUI(key, value)` 分支）。
 
@@ -59,9 +59,10 @@ npm run setup:rebuild          # 打包安装版 / 便携版（**不要自动执
 4. **`appendMore()` 只能在模型库模式跑**：切片视图也用 `content-grid` 类名，所以里面还有一层 `state.contentMode !== 'normal'` 的早退。
 5. **改卡片字段必须同步改 `cardSig()`**：指纹里没有的字段变了不会重画卡片（历史上漏过色板、分类色、来源链接、拼贴档位）。
 6. **动效不许叠加**：调用方自己做动画时给 `withViewTransition` 传 `skipVT`。
-7. **切片视图不能直接用 `mosaicEnabled()`**：它要求 `contentMode === 'normal'`，切片视图恒为 false。切片自己的飞入开关看 `sliced.js` 的 `flyInEnabled()`。
+7. **切片视图不能直接用 `mosaicEnabled()`**：它要求 `contentMode === 'normal'`，切片视图恒为 false。切片自己的飞入用 `flyEnabled(state)`（46 起与拼贴无关）。
 8. **拼贴 CSS 必须排除切片视图**：切片也用 `content-grid` 类名，但没有 `data-tier`。网格规则写 `#content.content-grid:not(.sliced-grid)`，媒体区规则写 `.card[data-tier] .card-media`。
 9. **`appendMore()` 里要在 `appendChild` 之前把新卡片抓出来**（`qsa('.card', frag)`），append 之后 fragment 就空了。
+10. **「用户说没看到动效」先查两件事**：① 是不是在跑已安装的 1.3.0（`C:\Program Files\3MF模型管理器`）——新改动只在源码里，必须 `npm start`；② 滚动追加飞入需要当前视图超过 120 个模型（`PAGE_SIZE`），库太小就没有追加批次。
 10. **提交风格**：`feat(ui): …` / `fix: …` / `docs: …` / `chore(release): …`。**不要提交**根目录里那几个未跟踪的旧文件（`FEATURE_BRAINSTORM.md`、`ONBOARDING_CHANGES.diff`、`P0_UI_REVIEW.png`、`ROUND3_CHANGES.diff`）和 `docs/44-打印农场工作台…计划书.md`，都不是本轮产出。
 11. **不要自动打包发 Release**，计划书里写明了，发不发由用户决定。**推送远端也要先问**（用户规则：发送/发布先确认）。
 
@@ -91,6 +92,7 @@ node launch.js --capture="C:\Users\10104\AppData\Local\Temp\uiwalk\xxx.png" `
 
 | 提交 | 内容 |
 | --- | --- |
+| 本次提交（`git log -1`，未推送） | **飞入动画独立于拼贴开关（46）**：新增 `flyEnabled()`，设置页独立成「卡片飞入动画」一节、默认开、不再置灰；切片视图改用同一开关；探针只数卡片动画。 |
 | `64f55c2`（未推送） | **缩略图占满图框 + 模型库四入口飞入 + 滚动追加飞入**。① `.card-img` 默认 cover、去掉留白与棋盘格，`applyImgFit/refitThumbs` 自适应；② 全部模型 / 收藏 / 最近打开 / 切片模型切换都播飞入；③ `flyInBatch` 让滚动追加的每批卡片飞入（不锁滚动、不被滚动打断）。文档 `docs/45`，截图 `docs/screenshots/65–67`，探针 `probe-thumb-fill` / `probe-library-fly` / `probe-scroll-fly(-shot)` / `probe-sliced-fly-shot`。 |
 | `362c7e8` | 项目交接文档 `HANDOFF.md` |
 | `b0af68c` | **卡片大小拼贴（Beta）+ 切回模型库飞入动画**。设置→外观两个开关，默认关。分档纯函数 `components/size-mosaic.js`（20 条单测）；`motion.js` 的 `flyIn`/`cancelFlyIn`；顺带修了「空视图切回丢滚动位置 / 未布局时把整库画完 / 切片视图可能追加模型卡片」三个既有问题。文档 `docs/42`（计划书）、`docs/43`（实现说明），截图 `docs/screenshots/61–64`。 |
@@ -98,13 +100,12 @@ node launch.js --capture="C:\Users\10104\AppData\Local\Temp\uiwalk\xxx.png" `
 | `2d665e0` | 卡片底色可调（设置→外观 0–100），默认加深。文档 `docs/41` |
 | `f84a2e7` | 1.3.0 发布（`docs/40`） |
 
-**验证基线（接手后请保持）**：语法 0 错；`npm run selftest` 全绿（32 套）；`npm run test:ui` 静态契约 50/50 + 大库 7/7；拼贴分档单测 20/0。
+**验证基线（接手后请保持）**：语法 0 错；`npm run selftest` 全绿（32 套）；`npm run test:ui` 静态契约 51/51 + 大库 7/7；拼贴分档单测 21/0。
 
 ## 7. 待办 / 未决
 
-- **推送**：`64f55c2` 只在本地，等用户点头再 `git push`。
-- **发版**：拼贴 + 飞入 + 缩略图占满都未打包未发 Release（建议 1.4.0），等用户发话。
-- **滚动飞入是否独立于拼贴开关**：目前仍挂在「卡片大小拼贴（Beta）」主开关下（默认关）。用户说的「全局动效」已按「任何滚动追加批次都播」实现；若要脱离主开关独立生效，把 `appendMore()` 里的 `activeMosaic &&` 去掉、把飞入子开关提到设置页独立一项即可。
+- **推送**：本地比远端多两条功能提交 + 一条 docs 提交，等用户点头再 `git push`。
+- **发版**：拼贴 + 飞入 + 缩略图占满都未打包未发 Release（建议 1.4.0），等用户发话。**用户要看到动效必须先从源码 `npm start`，或同意后重新打包**。
 - **`cover` 裁切阈值**：`applyImgFit` 的 `0.55–1.8`（最多裁四成）是折中，嫌裁多了可调窄。
 - **拼贴「嵌套」的定义**：目前是「大小卡片互相咬合」；用户若要「大卡内嵌小缩略图」需另做（计划书 §8 待拍板）。
 - **拼贴预留字段**：`ui.sizeMosaicMetric`（按体积 / 盘数 / 重量分档）只留字段，界面没做。

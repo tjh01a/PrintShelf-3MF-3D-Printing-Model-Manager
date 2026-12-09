@@ -284,11 +284,19 @@ test('拼贴样式全部挂在 html[data-mosaic="on"] 下，关掉时一条都�
   }
   if (bad.length) throw new Error('这些选择器没挂在 html[data-mosaic="on"] 下：' + bad.join(' | '));
 });
-test('设置页有主开关 + 飞入子开关，状态写在 <html data-mosaic>', () => {
+test('设置页有主开关 + 飞入开关，状态写在 <html data-mosaic>', () => {
   includes(files.settings, 'data-bind="ui.sizeMosaic"', '主开关绑定');
-  includes(files.settings, 'data-bind="ui.sizeMosaicFly"', '飞入子开关绑定');
+  includes(files.settings, 'data-bind="ui.sizeMosaicFly"', '飞入开关绑定');
   includes(files.settings, 'document.documentElement.dataset.mosaic', '状态写 html');
   notIncludes(files.settings, "content.classList.add('mosaic", '不能往 #content 加 class（会被 applyViewClass 覆盖）');
+});
+test('飞入开关独立于拼贴主开关（46）：主开关关掉也照播', () => {
+  includes(files.mosaic, 'export function flyEnabled', '独立开关函数');
+  includes(files.grid, 'opts.enterFromOtherView && flyEnabled(state)', '进入飞入只看飞入开关');
+  includes(files.grid, 'added.length && flyEnabled(state)', '滚动追加飞入只看飞入开关');
+  includes(files.sliced, 'opts.enterFromOtherView && flyEnabled(state)', '切片飞入只看飞入开关');
+  notIncludes(files.grid, 'activeMosaic && mosaicFlyEnabled', '不能再被拼贴主开关卡住');
+  notIncludes(files.settings, 'data-bind="ui.sizeMosaicFly" data-kind="bool" disabled', '飞入开关不能被置灰');
 });
 test('分档模块只导出纯函数，关闭时恒为 null', () => {
   for (const fn of ['computeMosaic', 'mosaicEnabled', 'mosaicFlyEnabled']) {
@@ -302,7 +310,7 @@ test('档位进卡片指纹：换筛选导致形状变化时必须重画', () =>
 });
 test('飞入只在「切到模型库入口」+ 拼贴开着时播，且能被打断', () => {
   includes(files.app, 'enterFromOtherView', 'app.js 传入切回标记');
-  includes(files.grid, 'opts.enterFromOtherView && activeMosaic && mosaicFlyEnabled(state)', '触发条件');
+  includes(files.grid, 'opts.enterFromOtherView && flyEnabled(state)', '触发条件');
   includes(files.grid, 'flyIn(qsa(\'.card\', content)', '调用飞入');
   includes(files.grid, 'cancelFlyIn()', '渲染前收掉上一组动画');
   includes(files.motion, 'export function flyIn', '飞入实现');

@@ -16,7 +16,7 @@ import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
 import { motionEnabled, enterView, flyIn, flyInBatch, cancelFlyIn } from '../components/motion.js';
-import { computeMosaic, mosaicEnabled, mosaicFlyEnabled } from '../components/size-mosaic.js';
+import { computeMosaic, mosaicEnabled, flyEnabled } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const PRINT_STATUS = {
@@ -689,9 +689,10 @@ function appendMore() {
   observeThumbs(content);
   syncSelectionDom();
   refitThumbs(added);
-  // 42 · 滚动追加的批次也飞入：这是全局动效，不只在「进入视图」时播。
+  // 42/46 · 滚动追加的批次也飞入：这是全局动效，不只在「进入视图」时播。
   // 不锁滚动容器、不因滚动取消（用户正在滚），所以走 flyInBatch。
-  if (added.length && activeMosaic && mosaicFlyEnabled(state)) {
+  // 46 · 开关独立于「卡片大小拼贴」：拼贴关掉也照播。
+  if (added.length && flyEnabled(state)) {
     flyInBatch(added, { container: content });
   }
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
@@ -848,13 +849,13 @@ export function renderGrid(opts = {}) {
     if (!reused && returnScrollTop > 0) restoreScrollTop(content, returnScrollTop);
     returnScrollTop = 0;
   }
-  // 42/44 · 拼贴飞入：切到「模型库」组的四个入口之一（全部模型 / 收藏 / 最近打开 / 切片模型）
-  // + 拼贴开着 + 飞入子开关开着才播。
-  // 44 · 这里不再要求「整批重建」：收藏 / 最近打开之间互切走的是指纹 diff（patch），
+  // 42/44/46 · 进入视图飞入：切到「模型库」组的四个入口之一（全部模型 / 收藏 / 最近打开 / 切片模型）
+  // + 飞入开关开着就播（46 起不再要求拼贴主开关打开）。
+  // 44 · 这里不再要求「整批重建」：收藏 / 最近打开 之间互切走的是指纹 diff（patch），
   // 但用户看到的仍然是「换了一个界面」，必须播。
   // 注意：从别的视图回来时走的是「把摘下来的卡片原样挂回去」这条路，它在指纹 diff 之后
   // 会被算成 patch（diff 为空），所以 reused 也必须放行。
-  if (opts.enterFromOtherView && activeMosaic && mosaicFlyEnabled(state)) {
+  if (opts.enterFromOtherView && flyEnabled(state)) {
     const fly = flyIn(qsa('.card', content), { container: content });
     if (typeof window !== 'undefined' && window.__printshelfRender) {
       window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
