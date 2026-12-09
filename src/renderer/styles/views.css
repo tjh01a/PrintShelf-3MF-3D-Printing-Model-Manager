@@ -144,6 +144,19 @@
 .settings-search-count { padding-left: 2px; font-size: 10.5px; color: var(--text-mute); }
 .settings-search-empty { padding: 32px 16px; font-size: 12.5px; color: var(--text-mute); text-align: center; }
 
+/* 卡片底色滑块：右侧色块就是当前卡片底色，拖动即时更新 */
+.card-depth-wrap { display: flex; align-items: center; gap: 10px; }
+.card-depth-wrap .input { flex: 1 1 auto; min-width: 0; }
+.card-depth-preview {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg, var(--bg-elev));
+  box-shadow: var(--shadow-sm);
+}
+
 /* 左下角常驻更新按钮：独立于 tab 列表，固定在导航底部，比普通设置项更醒目 */
 .settings-nav-items { display: flex; flex-direction: column; gap: 2px; }
 .settings-nav-footer {

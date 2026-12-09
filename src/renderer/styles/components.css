@@ -561,7 +561,7 @@
   align-self: start;
   height: auto;
   min-width: 0;
-  background: var(--bg-elev);
+  background: var(--card-bg, var(--bg-elev));
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
@@ -579,7 +579,7 @@
 .card:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .card.selected {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-elev));
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--card-bg, var(--bg-elev)));
   box-shadow: 0 0 0 2px var(--accent-ring), var(--shadow-sm);
 }
 .card.is-dragging { opacity: .55; border-style: dashed; border-color: var(--accent); }

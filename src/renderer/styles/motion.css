@@ -203,7 +203,7 @@ html[data-motion-effective="off"] #view-title { animation: none !important; }
    网格 hover 只抬起 + 换阴影，底色不变；列表每行很窄，hover 才加深一档。
    -------------------------------------------------------------------------- */
 html[data-iconset="lucide"] .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 3%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 3%), var(--card-bg, var(--bg-elev)));
 }
 html[data-iconset="lucide"] .card:not(.selected)::after {
   content: "";
@@ -223,19 +223,19 @@ html[data-iconset="lucide"] .content-grid .card:not(.selected):hover {
   border-color: color-mix(in srgb, var(--cat-color, var(--border-strong)) 26%, var(--border-strong));
 }
 html[data-iconset="lucide"] .content-list .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 3%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 3%), var(--card-bg, var(--bg-elev)));
 }
 html[data-iconset="lucide"] .content-list .card:not(.selected):hover {
-  background: color-mix(in srgb, var(--cat-color, var(--hover)) 12%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--hover)) 12%, var(--card-bg, var(--bg-elev)));
 }
 html[data-theme="dark"][data-iconset="lucide"] .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 6%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 6%), var(--card-bg, var(--bg-elev)));
 }
 html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected) {
-  background: color-mix(in srgb, var(--cat-color, var(--bg-elev)) 6%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 6%), var(--card-bg, var(--bg-elev)));
 }
 html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected):hover {
-  background: color-mix(in srgb, var(--cat-color, var(--hover)) 16%, var(--bg-elev));
+  background: color-mix(in srgb, var(--cat-color, var(--hover)) 16%, var(--card-bg, var(--bg-elev)));
 }
 
 /* --------------------------------------------------------------------------

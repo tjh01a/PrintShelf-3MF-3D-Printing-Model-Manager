@@ -380,6 +380,7 @@ function renderAppearance() {
   const theme = ui.theme || state.theme || 'light';
   const view = ui.view || state.view || 'grid';
   const size = ui.cardSize != null ? ui.cardSize : (state.cardSize || 220);
+  const depth = ui.cardDepth != null ? ui.cardDepth : 60;
   const density = ui.density || 'comfortable';
   const showStats = ui.showStats !== false;
   const collapsed = !!ui.sidebarCollapsed;
@@ -402,6 +403,14 @@ function renderAppearance() {
       field(tr('卡片尺寸'), '<input class="input" type="range" min="140" max="340" step="10" data-bind="ui.cardSize" data-kind="number" value="' + esc(size) + '">') +
       field(tr('界面密度'), '<select class="select" data-bind="ui.density" data-kind="string">' +
         opt('comfortable', tr('宽松'), density) + opt('compact', tr('紧凑'), density) + '</select>')
+    ) +
+    row(
+      field(tr('卡片底色'),
+        '<span class="card-depth-wrap">' +
+          '<input class="input" type="range" min="0" max="100" step="5" data-bind="ui.cardDepth" data-kind="number" value="' + esc(depth) + '">' +
+          '<span class="card-depth-preview" aria-hidden="true"></span>' +
+        '</span>',
+        tr('往右拖卡片底色更深；深色主题下是让卡片更亮'))
     ) +
     row(
       sw(tr('显示统计条'), showStats, 'data-bind="ui.showStats" data-kind="bool"') +
@@ -1057,6 +1066,12 @@ function applyCardSize(v) {
   document.documentElement.style.setProperty('--card-w', size + 'px');
 }
 
+/** 卡片底色深浅 0–100；与 app.js 的 applyCardDepth 写同一个变量。 */
+function applyCardDepth(v) {
+  const d = Math.max(0, Math.min(100, Number(v)));
+  document.documentElement.style.setProperty('--card-depth', (Number.isFinite(d) ? Math.round(d) : 45) + '%');
+}
+
 function applyUI(key, value) {
   setState({ [key]: value });
   const root = document.documentElement;
@@ -1074,6 +1089,8 @@ function applyUI(key, value) {
     }
   } else if (key === 'cardSize') {
     applyCardSize(value);
+  } else if (key === 'cardDepth') {
+    applyCardDepth(value);
   } else if (key === 'showStats') {
     const bar = el('stats-bar');
     if (bar) bar.hidden = !value;
@@ -1619,8 +1636,9 @@ function onChange(e) {
 
 function onInput(e) {
   const t = e.target;
-  // 拖动卡片尺寸滑块时即时预览
+  // 拖动卡片尺寸/底色滑块时即时预览
   if (t && t.dataset && t.dataset.bind === 'ui.cardSize') applyCardSize(Number(t.value));
+  if (t && t.dataset && t.dataset.bind === 'ui.cardDepth') applyCardDepth(Number(t.value));
 }
 
 function onNavClick(e) {

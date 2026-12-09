@@ -235,6 +235,7 @@ async function bootstrap() {
   watchMotionPrefs();
   applyTheme(ui.theme || 'light');
   applyCardSize(cardSize);
+  applyCardDepth(ui.cardDepth != null ? ui.cardDepth : 60);
   applySidebar(!!ui.sidebarCollapsed);
   // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
   initNarrowSidebar();
@@ -270,6 +271,12 @@ function applyTheme(theme) {
 }
 function applyCardSize(size) {
   document.documentElement.style.setProperty('--card-w', size + 'px');
+}
+/** 卡片底色深浅（0–100）：写一个百分比，浅/深主题各自的 color-mix 自动换算。 */
+function applyCardDepth(v) {
+  const d = Number(v);
+  const pct = Number.isFinite(d) ? Math.max(0, Math.min(100, Math.round(d))) : 35;
+  document.documentElement.style.setProperty('--card-depth', pct + '%');
 }
 function updateDataDir(dir) {
   const el = qs('#status-datadir');

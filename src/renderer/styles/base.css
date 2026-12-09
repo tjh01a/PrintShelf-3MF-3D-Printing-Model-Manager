@@ -86,6 +86,15 @@
   /* 尺寸：卡片宽度由工具栏滑块经 JS 写入 --card-w，此处为缺省值 */
   --card-w: 220px;
 
+  /* 卡片底色深浅（0% 纯白 / 100% 最深）。设置 → 外观可拖动，JS 写 --card-depth。
+     用 color-mix 实时混，切主题不用重算；不支持 color-mix 的旧内核由 .card 的
+     var(--card-bg, --bg-elev) 兜底。 */
+  --card-depth: 45%;
+  --card-bg: color-mix(in srgb, #e1e9f5 var(--card-depth), #ffffff);
+  /* 分类色混进卡片底子的强度：跟着深浅滑杆一起走（2% → 10%），
+     默认档约 5.6%，比早期固定 3% 更能看出归属，又不至于整屏发粉。 */
+  --cat-mix: calc(2% + var(--card-depth) * 0.08);
+
   /* 动效 */
   --t-fast: 150ms;
   --t: 180ms;
@@ -163,6 +172,9 @@ html[data-theme="dark"] {
   --radius-pill: 999px;
 
   --card-w: 220px;
+  /* 深色下同一档位让卡片比页面底亮一截：0% 接近背景，100% 明显抬起 */
+  --card-bg: color-mix(in srgb, #2a3650 var(--card-depth), #121826);
+  --cat-mix: calc(3% + var(--card-depth) * 0.06);
 
   --t-fast: 150ms;
   --t: 180ms;

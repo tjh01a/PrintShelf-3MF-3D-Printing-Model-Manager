@@ -2241,6 +2241,8 @@ export default {
   "当前只看": "Showing only ",
   "当前只看{n}记录，切回「全部」可以看完整账本。": "Showing only {n} receipts. Switch back to All to see the full ledger.",
   "筛选回执结果": "Filter receipts by result",
+  "卡片底色": "Card background",
+  "往右拖卡片底色更深；深色主题下是让卡片更亮": "Drag right for a deeper card background; in dark theme this makes cards brighter",
 };
 
 

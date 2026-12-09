@@ -102,6 +102,9 @@ const DEFAULT_SETTINGS = {
   },
   ui: {
     view: 'grid', theme: 'light', cardSize: 220,
+    // 卡片底色深浅 0–100：0 纯白、100 最深（深色主题下是「最亮」）。
+    // 设置 → 外观可拖动，渲染层写 --card-depth；35 比改造前的纯白更有块感。
+    cardDepth: 60,
     sortBy: 'createdAt', sortDir: 'desc', density: 'comfortable',
     sidebarCollapsed: false, showStats: true,
     // 界面美化与动效的两个总回退开关（docs/11）。legacy + off = 改造前界面。
