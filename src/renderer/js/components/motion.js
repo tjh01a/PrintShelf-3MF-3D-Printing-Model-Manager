@@ -219,37 +219,131 @@ export function motionDiag() {
 }
 
 // ---------- 42 · 拼贴飞入（唯一允许 >220ms 的动效，且只在 full 档） ----------
-/** 正在进行的飞入；同一时间只允许一组，避免连点侧栏时动画叠加 */
+/** 正在进行的「进入视图」飞入；同一时间只允许一组，避免连点侧栏时动画叠加 */
 let flyHandle = null;
+/** 滚动追加批次的飞入句柄：可以有多组（连续滚就会连续追加），换视图时一起收掉 */
+const appendHandles = new Set();
 
-/** 立刻取消飞入（换视图 / 滚动了 / 窗口关闭）。没有进行中的动画时什么都不做。 */
-export function cancelFlyIn() {
+/** 只收「进入视图」那一组：追加批次和它互不干扰。 */
+function cancelEnterFlyIn() {
   if (!flyHandle) return;
   const h = flyHandle;
   flyHandle = null;
   try { h.cancel(); } catch (_) { /* 清理失败不影响后续渲染 */ }
 }
 
+/** 立刻取消全部飞入（换视图 / 骨架屏 / 卸载）。没有进行中的动画时什么都不做。 */
+export function cancelFlyIn() {
+  cancelEnterFlyIn();
+  if (!appendHandles.size) return;
+  for (const h of Array.from(appendHandles)) {
+    try { h.cancel(); } catch (_) { /* 同上 */ }
+  }
+  appendHandles.clear();
+}
+
 /**
- * 卡片从「四面八方」飞进最终位置。
+ * 批量读布局并挑出要播动画的卡片。
+ * 只挑「最终位置落在容器可视区（外扩 margin）内」的卡片，最多 max 张；其余直接就位。
+ * 布局一次性读完，之后只写动画，不做读写交替。
+ */
+function pickCards(list, container, margin, max) {
+  let box;
+  if (container && typeof container.getBoundingClientRect === 'function') {
+    const r = container.getBoundingClientRect();
+    box = {
+      left: r.left - margin, top: r.top - margin, right: r.right + margin, bottom: r.bottom + margin,
+      cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height,
+    };
+  } else {
+    box = {
+      left: -margin, top: -margin, right: window.innerWidth + margin, bottom: window.innerHeight + margin,
+      cx: window.innerWidth / 2, cy: window.innerHeight / 2, w: window.innerWidth, h: window.innerHeight,
+    };
+  }
+  const measured = [];
+  for (const el of list) {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) continue;
+    if (r.bottom < box.top || r.top > box.bottom || r.right < box.left || r.left > box.right) continue;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    measured.push({ el, cx, cy, dist: Math.hypot(cx - box.cx, cy - box.cy), area: r.width * r.height });
+  }
+  // 离中心近的先到，边缘后到
+  measured.sort((a, b) => a.dist - b.dist);
+  return { box, picked: measured.slice(0, max) };
+}
+
+/**
+ * 按「四面八方」的方向给挑好的卡片建动画。
+ * 方向 = 卡片最终位置相对容器中心的方向；正好在中心的按序号给角度，保证不是全从上面掉下来。
+ * reduced 档只做淡入（≤220ms）；off 档不会走到这里。
+ */
+function buildAnims(picked, box, level, tune) {
+  const anims = [];
+  const far = Math.max(box.w, box.h) * tune.far;
+  const stepDelay = picked.length > 1 ? Math.min(tune.stepMax, tune.spread / (picked.length - 1)) : 0;
+  picked.forEach((m, i) => {
+    if (level === 'reduced') {
+      anims.push(m.el.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 180, delay: Math.round(i * stepDelay), easing: EASE, fill: 'backwards' }));
+      return;
+    }
+    let dx = m.cx - box.cx;
+    let dy = m.cy - box.cy;
+    const len = Math.hypot(dx, dy);
+    if (len < 8) {
+      const ang = (i / Math.max(1, picked.length)) * Math.PI * 2;
+      dx = Math.cos(ang);
+      dy = Math.sin(ang);
+    } else {
+      dx /= len;
+      dy /= len;
+    }
+    const rot = ((i % 2 === 0) ? 1 : -1) * 6;
+    const big = m.area > 120000;
+    anims.push(m.el.animate([
+      { transform: 'translate(' + (dx * far).toFixed(1) + 'px,' + (dy * far).toFixed(1) + 'px) scale(.6) rotate(' + rot + 'deg)', opacity: 0 },
+      { transform: 'translate(0px,0px) scale(1) rotate(0deg)', opacity: 1 },
+    ], {
+      duration: big ? tune.durBig : tune.dur,
+      delay: Math.round(i * stepDelay),
+      easing: EASE,
+      // backwards：delay 期间停在起点（opacity 0），结束后不保留任何 transform，
+      // 否则会盖掉 .card:hover 的上浮
+      fill: 'backwards',
+    }));
+  });
+  return anims;
+}
+
+/** 进入视图：起点在屏幕外（容器长边 0.9 倍），620–700ms，错峰合计 ≤240ms */
+const ENTER_TUNE = { far: 0.9, dur: 620, durBig: 700, stepMax: 18, spread: 240 };
+/** 滚动追加：距离短、时长短、错峰更长，看起来像卡片一条条流进来 */
+const APPEND_TUNE = { far: 0.45, dur: 420, durBig: 480, stepMax: 26, spread: 460 };
+
+/**
+ * 卡片从「四面八方」飞进最终位置（进入视图时用）。
  *
  * 方向 = 卡片最终位置相对容器中心的方向；距离 = 容器长边的 0.9 倍（起点在屏幕外）。
- * 只播「最终位置落在容器可视区（外扩 200px）内」的卡片，最多 maxCards 张；
- * 其余卡片直接就位。布局一次性批量读完再统一写动画，不做读写交替。
+ * 只播「最终位置落在容器可视区（外扩 200px）内」的卡片，最多 maxCards 张；其余直接就位。
  *
- * 档位：full = 完整飞入；reduced = 纯淡入（复用 enterView 的口径，≤220ms）；
- * off = 一个 element.animate() 都不调用。
+ * 档位：full = 完整飞入；reduced = 纯淡入（≤220ms）；off = 一个 element.animate() 都不调用。
  *
  * 调用时容器可能还没有布局：从空视图切回来时 #content 仍是 display:none
  * （空状态要等 renderGrid 之后才收掉），这时直接量会得到一堆 0×0 的矩形，一张卡都播不出来。
  * 所以先判断有没有布局；没有就整块藏起来，等布局出来的那一帧再量，量不到就原样还回去。
+ *
+ * 动画期间把滚动容器锁成 overflow:hidden（CSS 侧 #content[data-flying="1"]），
+ * 并用 padding-right 补回滚动条宽度；用户一滚就立刻收掉。
  *
  * @param {HTMLElement[]} cards 已经插入 DOM 的卡片
  * @param {{container?:HTMLElement, maxCards?:number}} opts
  * @returns {{count:number,total:number,cancel:Function}} count 在真正开播时才写入
  */
 export function flyIn(cards, opts = {}) {
-  cancelFlyIn();
+  cancelEnterFlyIn();
   const container = opts.container || null;
   const level = effectiveLevel();
   const list = Array.isArray(cards) ? cards.filter((c) => c && typeof c.animate === 'function') : [];
@@ -322,10 +416,7 @@ export function flyIn(cards, opts = {}) {
 
   function start() {
     started = true;
-    // 动画期间把滚动容器改成 overflow:hidden（CSS 侧 #content[data-flying="1"]）：
-    // transform 撑出来的溢出区不能变成可滚动区域，否则滚动条会乱跳。
-    // 隐藏滚动条会让内容区变宽几像素（卡片跟着重排），这里用 padding-right 补回来，
-    // 保证动画前后布局完全一致。这一步必须放在读卡片布局之前。
+    // 锁滚动容器 + 补回滚动条宽度。这一步必须放在读卡片布局之前。
     if (container) {
       const before = container.clientWidth;
       container.dataset.flying = '1';
@@ -337,70 +428,9 @@ export function flyIn(cards, opts = {}) {
       }
     }
 
-    let box;
-    if (container && typeof container.getBoundingClientRect === 'function') {
-      const r = container.getBoundingClientRect();
-      box = {
-        left: r.left - margin, top: r.top - margin, right: r.right + margin, bottom: r.bottom + margin,
-        cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height,
-      };
-    } else {
-      box = {
-        left: -margin, top: -margin, right: window.innerWidth + margin, bottom: window.innerHeight + margin,
-        cx: window.innerWidth / 2, cy: window.innerHeight / 2, w: window.innerWidth, h: window.innerHeight,
-      };
-    }
-
-    // —— 批量读布局（之后只写动画）——
-    const measured = [];
-    for (const el of list) {
-      const r = el.getBoundingClientRect();
-      if (!(r.width > 0) || !(r.height > 0)) continue;
-      if (r.bottom < box.top || r.top > box.bottom || r.right < box.left || r.left > box.right) continue;
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      measured.push({ el, cx, cy, dist: Math.hypot(cx - box.cx, cy - box.cy), area: r.width * r.height });
-    }
-    // 离中心近的先到，边缘后到
-    measured.sort((a, b) => a.dist - b.dist);
-    const picked = measured.slice(0, max);
+    const { box, picked } = pickCards(list, container, margin, max);
     if (!picked.length) { cleanup(); return; }
-
-    const far = Math.max(box.w, box.h) * 0.9;
-    const stepDelay = picked.length > 1 ? Math.min(18, 240 / (picked.length - 1)) : 0;
-
-    picked.forEach((m, i) => {
-      if (level === 'reduced') {
-        anims.push(m.el.animate([{ opacity: 0 }, { opacity: 1 }],
-          { duration: 180, delay: Math.round(i * stepDelay), easing: EASE, fill: 'backwards' }));
-        return;
-      }
-      let dx = m.cx - box.cx;
-      let dy = m.cy - box.cy;
-      const len = Math.hypot(dx, dy);
-      if (len < 8) {
-        // 正好在中心：按序号给一个角度，保证仍然是「四面八方」而不是全从上面掉下来
-        const ang = (i / Math.max(1, picked.length)) * Math.PI * 2;
-        dx = Math.cos(ang);
-        dy = Math.sin(ang);
-      } else {
-        dx /= len;
-        dy /= len;
-      }
-      const rot = ((i % 2 === 0) ? 1 : -1) * 6;
-      const big = m.area > 120000;
-      anims.push(m.el.animate([
-        { transform: 'translate(' + (dx * far).toFixed(1) + 'px,' + (dy * far).toFixed(1) + 'px) scale(.6) rotate(' + rot + 'deg)', opacity: 0 },
-        { transform: 'translate(0px,0px) scale(1) rotate(0deg)', opacity: 1 },
-      ], {
-        duration: big ? 700 : 620,
-        delay: Math.round(i * stepDelay),
-        easing: EASE,
-        // backwards：delay 期间停在起点（opacity 0），结束后不保留任何 transform，
-        // 否则会盖掉 .card:hover 的上浮
-        fill: 'backwards',
-      }));
-    });
+    anims = buildAnims(picked, box, level, ENTER_TUNE);
 
     handle.count = picked.length;
     // 动画已经就位（起点 opacity 0），可以放开了：没被选中的卡片此刻就该原样可见
@@ -426,6 +456,58 @@ export function flyIn(cards, opts = {}) {
       if (d.lastFly) d.lastFly.count = picked.length;
     }
   }
+}
+
+/**
+ * 滚动追加批次的飞入（「源源不断」那一下）。
+ *
+ * 和进入视图的 flyIn 的区别：
+ *   - 不锁滚动容器、不改 padding：用户正在滚，锁住就滚不动了；
+ *   - 不监听滚动取消：滚动正是触发它的事件；
+ *   - 距离更短、时长更短、错峰更长：看起来像卡片一条条流进来；
+ *   - 可视区外扩 margin 更大：追加的批次落在视口下方，要把即将进来的那批提前播上。
+ * 句柄登记在 appendHandles 里，换视图时由 cancelFlyIn() 一起收掉。
+ *
+ * @param {HTMLElement[]} cards 这一批刚追加进 DOM 的卡片
+ * @param {{container?:HTMLElement, maxCards?:number, margin?:number}} opts
+ * @returns {{count:number,total:number,cancel:Function}}
+ */
+export function flyInBatch(cards, opts = {}) {
+  const container = opts.container || null;
+  const level = effectiveLevel();
+  const list = Array.isArray(cards) ? cards.filter((c) => c && typeof c.animate === 'function') : [];
+  const max = Number.isFinite(opts.maxCards) ? opts.maxCards : 60;
+  const margin = Number.isFinite(opts.margin) ? opts.margin : 1200;
+  let anims = [];
+  const handle = {
+    count: 0,
+    total: list.length,
+    cancel() {
+      for (const a of anims) { try { a.cancel(); } catch (_) { /* 已结束 */ } }
+      appendHandles.delete(handle);
+    },
+  };
+  if (!list.length || level === 'off') return handle;
+  if (container && typeof container.getBoundingClientRect === 'function') {
+    const r = container.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) return handle;   // 还没布局：等下一次追加
+  }
+
+  const { box, picked } = pickCards(list, container, margin, max);
+  if (!picked.length) return handle;
+  anims = buildAnims(picked, box, level, APPEND_TUNE);
+  handle.count = picked.length;
+  appendHandles.add(handle);
+  Promise.allSettled(anims.map((a) => a.finished)).then(() => { appendHandles.delete(handle); });
+
+  diag.flyAppend = (diag.flyAppend || 0) + 1;
+  diag.flyAppendCards = picked.length;
+  const d = typeof window !== 'undefined' ? window.__printshelfRender : null;
+  if (d) {
+    d.flyAppend = (d.flyAppend || 0) + 1;
+    d.flyAppendCards = picked.length;
+  }
+  return handle;
 }
 
 /** 仅探针：在 fn 执行期间强制某个档位，结束自动恢复。不触碰 settings.json。 */
@@ -454,6 +536,7 @@ if (typeof window !== 'undefined') {
     enterView,
     pulse,
     flyIn,
+    flyInBatch,
     cancelFlyIn,
     applyMotionPrefs,
     motionDiag,

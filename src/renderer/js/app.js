@@ -602,6 +602,16 @@ function dropViewSnapshots() { viewSnapshots.clear(); }
 let lastRenderedMode = null;
 let lastRenderedSmart = null;
 
+/**
+ * 44 · 侧栏「模型库」组的四个入口（全部模型 / 收藏 / 最近打开 / 切片模型）。
+ * 切到这四个入口里的任意一个，并且和上一次渲染的不是同一个视图时，播飞入动画。
+ * 其它入口（成本 / 质量组）不播，避免特殊视图里出现和内容无关的动效。
+ */
+const LIBRARY_SMART_VIEWS = new Set(['all', 'favorites', 'recentOpened', 'sliced']);
+function isLibraryView(mode, smart) {
+  return mode === 'sliced' || (mode === 'normal' && LIBRARY_SMART_VIEWS.has(smart));
+}
+
 async function doRefresh(reason) {
   const smart = state.query.smart;
   // 「已完成打印」走打印回执视图（docs/13）；重复 / 同款变体 / 损坏 / 失效走各自特殊视图
@@ -610,10 +620,10 @@ async function doRefresh(reason) {
     : (smart === 'printed' ? 'receipts'
       : (SPECIAL_MODES[smart] ? smart : 'normal'));
   const prevMode = state.contentMode;
-  // 42 · 飞入动画的触发条件：从别的模式切回模型库，或从别的侧栏视图切到「全部模型」。
+  // 42/44 · 飞入动画的触发条件：切到「模型库」组的四个入口之一，且和上一次渲染的不是同一个视图。
   // 首屏（lastRenderedMode 还是 null）不播 —— 那时启动动画正在淡出。
-  const enterFromOtherView = mode === 'normal' && lastRenderedMode !== null &&
-    (lastRenderedMode !== 'normal' || (lastRenderedSmart !== smart && smart === 'all'));
+  const enterFromOtherView = isLibraryView(mode, smart) && lastRenderedMode !== null &&
+    (lastRenderedMode !== mode || lastRenderedSmart !== smart);
   lastRenderedMode = mode;
   lastRenderedSmart = smart;
   state.contentMode = mode;
@@ -632,7 +642,7 @@ async function doRefresh(reason) {
     // 浏览器直接打开调试：不反复发请求，仅用空数据渲染，不白屏
     setState({ items: [], total: 0, facets: {} }, 'refresh');
     if (mode === 'receipts') renderReceipts();
-    else if (mode === 'sliced') renderSliced();
+    else if (mode === 'sliced') renderSliced({ enterFromOtherView });
     else if (mode !== 'normal') renderSpecialView(mode);
     else renderGrid({ enterFromOtherView });
     renderSidebar();
@@ -675,7 +685,7 @@ async function doRefresh(reason) {
     }
     clearTimeout(skeletonTimer);
     skeletonTimer = null;
-    renderSliced();
+    renderSliced({ enterFromOtherView });
     renderSidebar();
     syncToolbar();
     syncBulkbar();

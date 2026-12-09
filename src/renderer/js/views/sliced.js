@@ -10,6 +10,7 @@ import { state } from '../state.js';
 import { api, emitRefresh, emitToast } from '../api.js';
 import { escapeHtml, fmtBytes, fmtRelative, icon, qs } from '../utils.js';
 import { confirmDialog, customDialog } from '../components/modal.js';
+import { flyIn, cancelFlyIn } from '../components/motion.js';
 
 const SAFE_HEX = /^#[0-9a-f]{3,8}$/i;
 const MAX_SWATCHES = 7;
@@ -172,9 +173,29 @@ function cardHtml(rec) {
   '</article>';
 }
 
-export function renderSliced() {
+/**
+ * 切片视图的飞入只看设置开关。
+ * 注意：不能直接用 size-mosaic.js 的 mosaicEnabled() —— 它要求 contentMode === 'normal'，
+ * 而切片视图的 contentMode 就是 'sliced'，会恒为 false。
+ */
+function flyInEnabled() {
+  const ui = (state.settings && state.settings.ui) || {};
+  if (ui.sizeMosaic !== true) return false;
+  if (ui.sizeMosaicFly === false) return false;
+  if (state.view === 'list') return false;
+  return true;
+}
+
+/**
+ * 渲染切片视图。
+ * @param {{enterFromOtherView?:boolean}} opts 44 · 从别的视图切进「切片模型」时播飞入动画
+ *        （和模型库另外三个入口保持一致；同样受拼贴主开关 + 飞入子开关控制）
+ */
+export function renderSliced(opts = {}) {
   const content = qs('#content');
   if (!content) return;
+  // 上一批动画（进入动画 / 滚动追加）不能跨视图继续播
+  cancelFlyIn();
   if (state.contentMode !== 'sliced') return;
   const items = Array.isArray(state.slicedItems) ? state.slicedItems : [];
   content.className = (state.view === 'list' ? 'content-list' : 'content-grid') + ' sliced-grid';
@@ -187,6 +208,12 @@ export function renderSliced() {
   const frag = document.createDocumentFragment();
   while (holder.firstChild) frag.appendChild(holder.firstChild);
   content.replaceChildren(frag);
+  if (opts.enterFromOtherView && flyInEnabled()) {
+    const fly = flyIn(Array.from(content.querySelectorAll('.card')), { container: content });
+    if (typeof window !== 'undefined' && window.__printshelfRender) {
+      window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
+    }
+  }
 }
 
 function cardId(el) {

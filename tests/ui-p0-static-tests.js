@@ -300,9 +300,9 @@ test('分档模块只导出纯函数，关闭时恒为 null', () => {
 test('档位进卡片指纹：换筛选导致形状变化时必须重画', () => {
   includes(files.grid, 'ms ? ms.tier + ms.shape : \'\'', 'cardSig 含档位');
 });
-test('飞入只在「从别的界面切回」+ 拼贴开着时播，且能被打断', () => {
+test('飞入只在「切到模型库入口」+ 拼贴开着时播，且能被打断', () => {
   includes(files.app, 'enterFromOtherView', 'app.js 传入切回标记');
-  includes(files.grid, 'opts.enterFromOtherView && (reused || !patch)', '触发条件');
+  includes(files.grid, 'opts.enterFromOtherView && activeMosaic && mosaicFlyEnabled(state)', '触发条件');
   includes(files.grid, 'flyIn(qsa(\'.card\', content)', '调用飞入');
   includes(files.grid, 'cancelFlyIn()', '渲染前收掉上一组动画');
   includes(files.motion, 'export function flyIn', '飞入实现');
@@ -316,6 +316,46 @@ test('飞入档位降级：reduced 只淡入，off 一个动画都不建', () =>
 test('回到模型库时把滚动位置还回去', () => {
   includes(files.grid, 'function restoreScrollTop', '滚动位置恢复');
   includes(files.grid, 'returnScrollTop', '缓存被丢弃时也还回去');
+});
+
+console.log('\n[12] 44 · 缩略图占满图框 / 四个入口飞入 / 滚动追加飞入');
+test('缩略图默认铺满图框：没有四周留白，也没有透明棋盘格', () => {
+  notIncludes(files.components, 'var(--checker)', '棋盘格背景必须删掉');
+  notIncludes(files.components, '.card-media::before', '棋盘格伪元素必须删掉');
+  includes(files.components, 'padding: 0;                  /* 44 · 去掉四周留白', '图片贴边');
+  includes(files.components, 'object-fit: cover;', '默认铺满');
+  includes(files.components, '.card-img[data-fit="contain"] { object-fit: contain; }', '比例差太多时完整显示');
+  // 列表模式的 48px 小方块必须保持完整显示（不能跟着网格的 cover 走）
+  const listRule = files.components.match(/\.content-list \.card-img \{([\s\S]*?)\}/);
+  if (!listRule || !/object-fit:\s*contain/.test(listRule[1])) {
+    throw new Error('列表模式缩略图必须保持 object-fit: contain');
+  }
+});
+test('按「图片比例 vs 图框比例」自适应：加载完、换视图、改窗口都要重判', () => {
+  includes(files.grid, 'function applyImgFit', '判定函数');
+  includes(files.grid, 'function refitThumbs', '批量重判');
+  includes(files.grid, "content.addEventListener('load', onImgLoad, true)", '图片加载完重判');
+  includes(files.grid, 'refitThumbs(content)', '渲染 / 切网格列表时重判');
+  includes(files.grid, 'refitThumbs();', '窗口缩放时重判');
+});
+test('侧栏「模型库」四个入口都有飞入（全部模型 / 收藏 / 最近打开 / 切片模型）', () => {
+  includes(files.app, "const LIBRARY_SMART_VIEWS = new Set(['all', 'favorites', 'recentOpened', 'sliced'])", '四个入口');
+  includes(files.app, 'isLibraryView(mode, smart) && lastRenderedMode !== null', '切到这四个入口之一才播');
+  includes(files.app, 'renderSliced({ enterFromOtherView })', '切片视图也传切回标记');
+  includes(files.sliced, 'export function renderSliced(opts = {})', '切片渲染收参数');
+  includes(files.sliced, 'flyIn(Array.from(content.querySelectorAll(\'.card\'))', '切片卡片飞入');
+});
+test('切片视图不参与拼贴排版（没有 data-tier，不能被行高/媒体区规则改坏）', () => {
+  includes(files.components, '#content.content-grid:not(.sliced-grid)', '拼贴网格规则排除切片');
+  includes(files.components, '.card[data-tier] .card-media', '媒体区规则只作用于拼贴卡片');
+});
+test('滚动追加的批次也飞入，且不锁滚动、不被滚动打断', () => {
+  includes(files.motion, 'export function flyInBatch', '追加批次专用入口');
+  includes(files.motion, 'const appendHandles = new Set()', '追加句柄独立管理');
+  includes(files.motion, 'function cancelEnterFlyIn', '进入动画与追加动画互不干扰');
+  includes(files.grid, "const added = qsa('.card', frag)", '追加前先抓出这批卡片');
+  includes(files.grid, 'flyInBatch(added, { container: content })', '追加后播飞入');
+  includes(files.grid, 'refitThumbs(added)', '追加批次也要重判缩略图');
 });
 
 const total = passed + failures.length;

@@ -15,7 +15,7 @@ import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
-import { motionEnabled, enterView, flyIn, cancelFlyIn } from '../components/motion.js';
+import { motionEnabled, enterView, flyIn, flyInBatch, cancelFlyIn } from '../components/motion.js';
 import { computeMosaic, mosaicEnabled, mosaicFlyEnabled } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
@@ -611,6 +611,8 @@ export function applyViewClass() {
   lastRender.cls = cls;
   // 网格里动作条是按需插的，切到列表（按钮常显）时把还没插的补齐
   if (state.view === 'list') ensureAllQuickBars(content);
+  // 网格/列表切换会改变媒体框比例：缩略图的 cover/contain 要重判
+  refitThumbs(content);
 }
 
 // 轻量诊断计数：走查探针据此量化「全量重建 vs 增量替换」，常态开销只有一次 performance.now()
@@ -674,6 +676,8 @@ function appendMore() {
   holder.innerHTML = next.map(cardHtml).join('');
   const frag = document.createDocumentFragment();
   while (holder.firstChild) frag.appendChild(holder.firstChild);
+  // 追加前先把这批卡片抓出来：appendChild 之后 fragment 就空了
+  const added = qsa('.card', frag);
   content.appendChild(frag);
   renderedCount += next.length;
   lastRender = {
@@ -684,6 +688,12 @@ function appendMore() {
   gridAttached = true;
   observeThumbs(content);
   syncSelectionDom();
+  refitThumbs(added);
+  // 42 · 滚动追加的批次也飞入：这是全局动效，不只在「进入视图」时播。
+  // 不锁滚动容器、不因滚动取消（用户正在滚），所以走 flyInBatch。
+  if (added.length && activeMosaic && mosaicFlyEnabled(state)) {
+    flyInBatch(added, { container: content });
+  }
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) diag.appended = (diag.appended || 0) + next.length;
 }
@@ -714,7 +724,11 @@ function fillToScrollable() {
     if (renderedCount === before) break;
   }
 }
-function onResizeFill() { fillToScrollable(); }
+function onResizeFill() {
+  fillToScrollable();
+  // 窗口缩放会改变卡片/媒体框比例：缩略图的 cover/contain 要重判
+  refitThumbs();
+}
 
 /**
  * 恢复滚动位置。容器此刻可能还没有布局（空状态还占着位时 #content 是 display:none），
@@ -824,6 +838,8 @@ export function renderGrid(opts = {}) {
   // 新插入的卡片补挂懒加载观察；复用回来的卡片只有未加载的那些还带 data-src
   observeThumbs(content);
   syncSelectionDom();
+  // 44 · 已经加载出来的缩略图：按「图片比例 vs 媒体框比例」重判 cover / contain
+  refitThumbs(content);
   // 内容比一屏还短时滚不出滚动事件，追加永远触发不了 —— 直接补到「可滚动」为止。
   fillToScrollable();
   // 42 · 从别的界面切回模型库：缓存被丢弃（条数变了）时在这里把滚动位置补还回去；
@@ -832,11 +848,13 @@ export function renderGrid(opts = {}) {
     if (!reused && returnScrollTop > 0) restoreScrollTop(content, returnScrollTop);
     returnScrollTop = 0;
   }
-  // 42 · 拼贴飞入：只有「从别的界面切回模型库」+ 拼贴开着 + 这次真的重建/挂回了卡片才播。
-  // patch（少量单卡变化）不播；appendMore 追加的批次也不播。
+  // 42/44 · 拼贴飞入：切到「模型库」组的四个入口之一（全部模型 / 收藏 / 最近打开 / 切片模型）
+  // + 拼贴开着 + 飞入子开关开着才播。
+  // 44 · 这里不再要求「整批重建」：收藏 / 最近打开之间互切走的是指纹 diff（patch），
+  // 但用户看到的仍然是「换了一个界面」，必须播。
   // 注意：从别的视图回来时走的是「把摘下来的卡片原样挂回去」这条路，它在指纹 diff 之后
-  // 会被算成 patch（diff 为空），所以必须显式把 reused 放行，否则飞入永远不会触发。
-  if (opts.enterFromOtherView && (reused || !patch) && activeMosaic && mosaicFlyEnabled(state)) {
+  // 会被算成 patch（diff 为空），所以 reused 也必须放行。
+  if (opts.enterFromOtherView && activeMosaic && mosaicFlyEnabled(state)) {
     const fly = flyIn(qsa('.card', content), { container: content });
     if (typeof window !== 'undefined' && window.__printshelfRender) {
       window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
@@ -1094,6 +1112,46 @@ function onImgError(e) {
   }
 }
 
+/**
+ * 缩略图按「图片自身比例 vs 媒体框比例」自适应：
+ *   - 两者接近 → data-fit="cover"，图片铺满整个框（默认行为，CSS 里就是 cover）；
+ *   - 差太多（细长 / 超宽的模型渲染图）→ data-fit="contain"，完整显示，不把模型切掉。
+ * 列表模式的缩略图是 48px 小方块，另有 CSS 规则管，这里直接不处理。
+ * 卡片尺寸滑杆 / 拼贴开关 / 窗口缩放都会改媒体框比例，所以这些地方要重算一遍。
+ */
+function applyImgFit(img) {
+  if (!img || !img.classList || !img.classList.contains('card-img')) return;
+  if (state.view === 'list') { if (img.dataset.fit) delete img.dataset.fit; return; }
+  const box = img.parentElement;
+  if (!box) return;
+  // 占位图（没有缩略图）固定完整显示，别把图标放大裁掉
+  if (img.dataset.fallback === '1') { img.dataset.fit = 'contain'; return; }
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (!nw || !nh) return;                       // 还没加载出来：保持默认 cover
+  const bw = box.clientWidth;
+  const bh = box.clientHeight;
+  if (!bw || !bh) return;                       // 还没布局（display:none）：等下一次
+  const ratio = (nw / nh) / (bw / bh);
+  // 0.55–1.8 之间一律铺满（最多裁掉约四成）；只有细长条 / 超宽条才完整显示
+  const fit = (ratio > 0.55 && ratio < 1.8) ? 'cover' : 'contain';
+  if (img.dataset.fit !== fit) img.dataset.fit = fit;
+}
+function refitThumbs(scope) {
+  const root = scope || qs('#content');
+  if (!root) return;
+  if (typeof root.querySelectorAll === 'function') {
+    for (const img of root.querySelectorAll('.card-img')) applyImgFit(img);
+    return;
+  }
+  // 传进来的是一批卡片（appendMore 的追加批次）
+  for (const card of root) {
+    if (!card || typeof card.querySelectorAll !== 'function') continue;
+    for (const img of card.querySelectorAll('.card-img')) applyImgFit(img);
+  }
+}
+function onImgLoad(e) { applyImgFit(e.target); }
+
 // ---------- 长按进入编辑模式（Steam 库式） ----------
 const LONG_PRESS_MS = 480;
 const MOVE_TOLERANCE = 8;      // 手指/鼠标抖动容忍，超过就算拖动而不是长按
@@ -1249,6 +1307,7 @@ export function mountGrid() {
   content.addEventListener('keydown', onKeyDown);
   content.addEventListener('change', onChange);
   content.addEventListener('error', onImgError, true);
+  content.addEventListener('load', onImgLoad, true);
   content.addEventListener('dragstart', onDragStart);
   content.addEventListener('dragend', onDragEnd);
   // 长按进编辑模式
@@ -1289,6 +1348,7 @@ export function unmountGrid() {
     content.removeEventListener('keydown', onKeyDown);
     content.removeEventListener('change', onChange);
     content.removeEventListener('error', onImgError, true);
+    content.removeEventListener('load', onImgLoad, true);
     content.removeEventListener('dragstart', onDragStart);
     content.removeEventListener('dragend', onDragEnd);
     content.removeEventListener('pointerdown', onPointerDown);

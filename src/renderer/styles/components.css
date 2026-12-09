@@ -585,7 +585,9 @@
 .card.is-dragging { opacity: .55; border-style: dashed; border-color: var(--accent); }
 .card.missing, .card.is-missing { border-color: var(--warn); }
 
-/* 媒体区：柔和渐变 + 极淡棋盘；aspect-ratio 随实际列宽缩放 */
+/* 媒体区：柔和渐变底；aspect-ratio 随实际列宽缩放。
+   44 · 透明棋盘格去掉了：缩略图现在默认铺满整个图框（cover），棋盘格只在图片
+   留白处露出来，看起来像「图没占满」。需要完整显示的图由 JS 打 data-fit="contain"。 */
 .card-media {
   position: relative;
   width: 100%;
@@ -594,18 +596,6 @@
   min-height: 96px;            /* aspect-ratio 失效时的兜底 */
   background: linear-gradient(135deg, var(--media-1), var(--media-2));
   overflow: hidden;
-}
-.card-media::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(45deg, var(--checker) 25%, transparent 25%, transparent 75%, var(--checker) 75%),
-    linear-gradient(45deg, var(--checker) 25%, transparent 25%, transparent 75%, var(--checker) 75%);
-  background-size: 22px 22px;
-  background-position: 0 0, 11px 11px;
 }
 .card-img {
   /* 绝对定位：避免 height:100% 与父级 aspect-ratio 形成循环依赖，
@@ -616,9 +606,12 @@
   display: block;
   width: 100%;
   height: 100%;
-  padding: 8px;
-  object-fit: contain;
+  padding: 0;                  /* 44 · 去掉四周留白：图片贴到图框边 */
+  object-fit: cover;            /* 44 · 默认铺满；比例差太多时由 JS 改回 contain */
+  background: var(--media-2);   /* 44 · 图片加载前/透明处不再露出棋盘格 */
 }
+/* 44 · 图片自身比例与图框差太多（细长/超宽渲染图）或没有缩略图：完整显示，不裁切 */
+.card-img[data-fit="contain"] { object-fit: contain; }
 
 /* 左上角复选 */
 .card-check {
@@ -849,7 +842,6 @@ html[data-theme="dark"] .card-price:not(.is-unknown) { color: #a5b4fc; }
 .content-list .card-media {
   display: contents;               /* 让 media 的子元素成为 .card 的直接 flex 项 */
 }
-.content-list .card-media::before { display: none; }
 .content-list .card-img {
   position: static;            /* 列表模式恢复为行内 flex 项 */
   inset: auto;
@@ -858,6 +850,8 @@ html[data-theme="dark"] .card-price:not(.is-unknown) { color: #a5b4fc; }
   height: 48px;
   flex: 0 0 48px;
   padding: 4px;
+  /* 44 · 列表里是 48px 小方块：保持完整显示，不跟着网格的「铺满」走 */
+  object-fit: contain;
   background: var(--bg-soft);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -2835,14 +2829,16 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
    界面与改动前完全一致。行高用 CSS calc 跟着「卡片尺寸」滑杆（--card-w）走，
    不由 JS 写值，拖滑杆时实时生效。
    ========================================================================== */
-html[data-mosaic="on"] #content.content-grid {
+/* 44 · 切片视图（也用 content-grid 类名）不参与拼贴排版：它没有 data-tier，
+   这里必须把它排除掉，否则行高/媒体区规则会把切片卡片的布局改坏。 */
+html[data-mosaic="on"] #content.content-grid:not(.sliced-grid) {
   /* 行高跟着「卡片尺寸」滑杆走（--card-w），不用 JS 写值：拖滑杆时实时生效。
      与 size-mosaic.js 的 mosaicRowHeight() 等价（0.5 倍列宽，夹在 60–200px）。 */
   grid-auto-rows: clamp(60px, calc(var(--card-w, 220px) * 0.5), 200px);
   /* dense：让小卡去填大卡留下的空洞，形成「大小咬合」的拼贴墙 */
   grid-auto-flow: row dense;
 }
-html[data-mosaic="on"] #content.content-grid > .card {
+html[data-mosaic="on"] #content.content-grid:not(.sliced-grid) > .card {
   /* 跨行卡片的高度由 span 决定，content-visibility 的固有尺寸预估会算错，关掉 */
   content-visibility: visible;
   contain-intrinsic-size: auto none;
@@ -2853,15 +2849,15 @@ html[data-mosaic="on"] .card[data-tier="m"][data-shape="wide"] { grid-column: sp
 html[data-mosaic="on"] .card[data-tier="m"][data-shape="tall"] { grid-column: span 1; grid-row: span 3; }
 html[data-mosaic="on"] .card[data-tier="l"] { grid-column: span 2; grid-row: span 3; }
 html[data-mosaic="on"] .card[data-tier="xl"] { grid-column: span 3; grid-row: span 4; }
-/* 卡片高度来自行 span，媒体区改成吃满剩余高度（原来是 aspect-ratio 定高） */
-html[data-mosaic="on"] .card-media { aspect-ratio: auto; flex: 1 1 auto; }
-html[data-mosaic="on"] .card-info { flex: 0 0 auto; }
+/* 卡片高度来自行 span，媒体区改成吃满剩余高度（原来是 aspect-ratio 定高）。
+   只作用于拼贴卡片（带 data-tier），不碰切片视图。 */
+html[data-mosaic="on"] .card[data-tier] .card-media { aspect-ratio: auto; flex: 1 1 auto; }
+html[data-mosaic="on"] .card[data-tier] .card-info { flex: 0 0 auto; }
 /* 大卡多露一行信息；小卡不显示（DOM 结构不变，纯 CSS 显隐） */
 html[data-mosaic="on"] .card-extra { display: none; }
 html[data-mosaic="on"] .card[data-tier="l"] .card-extra,
 html[data-mosaic="on"] .card[data-tier="xl"] .card-extra { display: flex; }
 html[data-mosaic="on"] .card[data-tier="xl"] .card-title { -webkit-line-clamp: 3; font-size: 15px; }
-html[data-mosaic="on"] .card[data-tier="xl"] .card-img { padding: 14px; }
 /* 窄屏没有 3 列可跨：巨块降级成 2 列，避免横向溢出 */
 @media (max-width: 900px) {
   html[data-mosaic="on"] .card[data-tier="xl"] { grid-column: span 2; grid-row: span 3; }
