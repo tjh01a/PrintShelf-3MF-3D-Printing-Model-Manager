@@ -6,8 +6,8 @@
 ## 0. 一分钟了解
 
 - **是什么**：Windows 桌面应用（Electron + Node），把本机散落的 `.3mf` 模型扫成一个可搜索、可预览、能直接送进切片软件的本地模型库。附带切片模型库、打印回执/成本账本、耗材库存、局域网 3D 打印机设备中心、模型体检/转换、软件内更新。
-- **仓库**：`https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager.git`，分支 `main`，当前 HEAD = `b0af68c`（与远端一致）。
-- **版本**：`package.json` = 1.3.0（已发布）。最近做的「卡片大小拼贴 + 飞入动画」**尚未发版**，要发就是 1.4.0。
+- **仓库**：`https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager.git`，分支 `main`。本地比远端多两条提交：功能提交 `64f55c2` + 一条 docs 提交（`git log -2` 可看，**尚未推送**；远端停在 `362c7e8`）。
+- **版本**：`package.json` = 1.3.0（已发布）。最近做的「卡片大小拼贴 + 飞入动画 + 缩略图占满 + 全局飞入」**尚未发版**，要发就是 1.4.0。
 - **用户**：产品作者本人，中文沟通，偏好「直接做完交付、不要反复问」。用户级 `AGENTS.md` 里有他的工作规则（中文、执行优先、风险操作先确认、每轮给交接摘要）——**先读它**。
 
 ## 1. 技术栈与目录
@@ -20,8 +20,8 @@
 | 样式 | `src/renderer/styles/*.css` | `base / layout / components / views / motion / sliced / devices / device-hub / filaments / onboarding / meshopt` |
 | 文案 | `src/renderer/locales/{zh-CN,en-US}.js` | 渲染层用 `tr()`；`node tools/i18n-missing.js` 查缺词条 |
 | 测试 | `tests/*.js` | 纯 Node 单测（`npm test`）+ UI 静态契约（`tests/ui-p0-static-tests.js`）+ 大库性能（`tests/ui-p0-large-library.js`） |
-| 走查探针 | `tools/probe-*.js`（80 个） | 在 Electron 里跑真实 DOM，验证交互 |
-| 文档 | `docs/NN-标题.md`（44 篇，已到 43 号）、截图 `docs/screenshots/NN-描述.png` | 编号递增；新功能写「计划书 → 实现说明」 |
+| 走查探针 | `tools/probe-*.js`（85 个） | 在 Electron 里跑真实 DOM，验证交互 |
+| 文档 | `docs/NN-标题.md`（已到 45 号）、截图 `docs/screenshots/NN-描述.png` | 编号递增；新功能写「计划书 → 实现说明」。注意 `docs/44-打印农场工作台…计划书.md` 是**别人写的、未入库**的大计划书（F1–F4），别当成已实现 |
 
 **数据目录**：`src/core/paths.js` 决定。默认 `<项目根>/data`（**已 gitignore，是用户真实数据，322 项 / 531 张缩略图，别碰**）；测试用环境变量 `PRINTSHELF_DATA_DIR` 覆盖。里面是 `library.json`、`settings.json`、`thumbs/`、`backups/`、`logs/`、`filaments.json`、`receipts.json`、切片库等。
 
@@ -31,8 +31,8 @@
 npm install
 npm start                      # 启动（launch.js 会清掉 ELECTRON_RUN_AS_NODE）
 npm run selftest               # 全量自检：语法 + 30 多个测试套件 + IPC 契约 + 拼贴分档
-npm run test:ui                # UI 静态契约（45 条）+ 大库性能（7 条）
-node tools/syntax-check.js     # 全仓语法检查（当前 253 文件 0 错）
+npm run test:ui                # UI 静态契约（50 条）+ 大库性能（7 条）
+node tools/syntax-check.js     # 全仓语法检查（当前 258 文件 0 错）
 node tests/size-mosaic-tests.js
 npm run setup:rebuild          # 打包安装版 / 便携版（**不要自动执行，要用户点头**）
 ```
@@ -46,6 +46,8 @@ npm run setup:rebuild          # 打包安装版 / 便携版（**不要自动执
   - `mode` 取值：`normal` / `sliced` / `receipts` / `duplicates` / `missing` / `variants` / `broken`。
 - **IPC 契约**：`preload.js` 的 `METHODS`、`renderer/api.js` 的 `METHODS`、主进程 handlers 三处必须一一对应，`tools/check-ipc-contract.js` 守着（挂在 selftest 末尾）。加接口时三处一起改。
 - **卡片**：`views/grid.js` 的 `cardHtml()` 生成 DOM，`cardSig()` 生成指纹做增量 diff（`reuse` / `patch` / `full` 三种模式，诊断字段在 `window.__printshelfRender`）。大库分批：`PAGE_SIZE = 120`，滚动追加 `appendMore()`。
+- **缩略图铺满**（45）：`.card-img` 默认 `object-fit: cover`、无留白、无棋盘格；`grid.js` 的 `applyImgFit()/refitThumbs()` 按「图片比例 vs 图框比例」打 `data-fit="cover|contain"`（0.55–1.8 之间铺满，之外完整显示；占位图固定 contain；列表模式不处理）。重判时机：渲染完、切网格/列表、窗口缩放、追加批次、图片 `load`。
+- **飞入**：`motion.js` 两条路径——`flyIn()`（进入视图：锁滚动容器、用户一滚就取消）与 `flyInBatch()`（滚动追加：不锁容器、不被滚动取消、距离短错峰长）。句柄分开：`flyHandle` + `appendHandles`，`cancelFlyIn()` 全收。触发：切到「模型库」四个入口之一（`app.js` 的 `LIBRARY_SMART_VIEWS` / `isLibraryView`），切片视图走 `renderSliced({ enterFromOtherView })`。
 - **动效**：`components/motion.js`，档位 `full / reduced / off`（设置 + 系统偏好）。除 `flyIn` 外所有动效 ≤220ms；视图转场用 `withViewTransition(update, {skipVT})`。
 - **设置项**：`src/core/constants.js` 的 `DEFAULT_SETTINGS`（`ui.*` 一大堆），设置页 `views/settings.js`（`data-bind="ui.xxx"` + `applyUI(key, value)` 分支）。
 
@@ -57,8 +59,11 @@ npm run setup:rebuild          # 打包安装版 / 便携版（**不要自动执
 4. **`appendMore()` 只能在模型库模式跑**：切片视图也用 `content-grid` 类名，所以里面还有一层 `state.contentMode !== 'normal'` 的早退。
 5. **改卡片字段必须同步改 `cardSig()`**：指纹里没有的字段变了不会重画卡片（历史上漏过色板、分类色、来源链接、拼贴档位）。
 6. **动效不许叠加**：调用方自己做动画时给 `withViewTransition` 传 `skipVT`。
-7. **提交风格**：`feat(ui): …` / `fix: …` / `docs: …` / `chore(release): …`。**不要提交**根目录里那几个未跟踪的旧文件（`FEATURE_BRAINSTORM.md`、`ONBOARDING_CHANGES.diff`、`P0_UI_REVIEW.png`、`ROUND3_CHANGES.diff`），不是本项目产出。
-8. **不要自动打包发 Release**，计划书里写明了，发不发由用户决定。
+7. **切片视图不能直接用 `mosaicEnabled()`**：它要求 `contentMode === 'normal'`，切片视图恒为 false。切片自己的飞入开关看 `sliced.js` 的 `flyInEnabled()`。
+8. **拼贴 CSS 必须排除切片视图**：切片也用 `content-grid` 类名，但没有 `data-tier`。网格规则写 `#content.content-grid:not(.sliced-grid)`，媒体区规则写 `.card[data-tier] .card-media`。
+9. **`appendMore()` 里要在 `appendChild` 之前把新卡片抓出来**（`qsa('.card', frag)`），append 之后 fragment 就空了。
+10. **提交风格**：`feat(ui): …` / `fix: …` / `docs: …` / `chore(release): …`。**不要提交**根目录里那几个未跟踪的旧文件（`FEATURE_BRAINSTORM.md`、`ONBOARDING_CHANGES.diff`、`P0_UI_REVIEW.png`、`ROUND3_CHANGES.diff`）和 `docs/44-打印农场工作台…计划书.md`，都不是本轮产出。
+11. **不要自动打包发 Release**，计划书里写明了，发不发由用户决定。**推送远端也要先问**（用户规则：发送/发布先确认）。
 
 ## 5. UI 走查工作流（改界面必用）
 
@@ -86,20 +91,26 @@ node launch.js --capture="C:\Users\10104\AppData\Local\Temp\uiwalk\xxx.png" `
 
 | 提交 | 内容 |
 | --- | --- |
+| `64f55c2`（未推送） | **缩略图占满图框 + 模型库四入口飞入 + 滚动追加飞入**。① `.card-img` 默认 cover、去掉留白与棋盘格，`applyImgFit/refitThumbs` 自适应；② 全部模型 / 收藏 / 最近打开 / 切片模型切换都播飞入；③ `flyInBatch` 让滚动追加的每批卡片飞入（不锁滚动、不被滚动打断）。文档 `docs/45`，截图 `docs/screenshots/65–67`，探针 `probe-thumb-fill` / `probe-library-fly` / `probe-scroll-fly(-shot)` / `probe-sliced-fly-shot`。 |
+| `362c7e8` | 项目交接文档 `HANDOFF.md` |
 | `b0af68c` | **卡片大小拼贴（Beta）+ 切回模型库飞入动画**。设置→外观两个开关，默认关。分档纯函数 `components/size-mosaic.js`（20 条单测）；`motion.js` 的 `flyIn`/`cancelFlyIn`；顺带修了「空视图切回丢滚动位置 / 未布局时把整库画完 / 切片视图可能追加模型卡片」三个既有问题。文档 `docs/42`（计划书）、`docs/43`（实现说明），截图 `docs/screenshots/61–64`。 |
 | `1c0a275` | 卡片底色 CSS 兜底值与默认 60 对齐 |
 | `2d665e0` | 卡片底色可调（设置→外观 0–100），默认加深。文档 `docs/41` |
 | `f84a2e7` | 1.3.0 发布（`docs/40`） |
 
-**验证基线（接手后请保持）**：语法 0 错；`npm run selftest` 全绿；`npm run test:ui` 静态契约 45/45 + 大库 7/7；拼贴分档单测 20/0。
+**验证基线（接手后请保持）**：语法 0 错；`npm run selftest` 全绿（32 套）；`npm run test:ui` 静态契约 50/50 + 大库 7/7；拼贴分档单测 20/0。
 
 ## 7. 待办 / 未决
 
-- **发版**：拼贴 + 飞入未打包未发 Release（建议 1.4.0），等用户发话。
+- **推送**：`64f55c2` 只在本地，等用户点头再 `git push`。
+- **发版**：拼贴 + 飞入 + 缩略图占满都未打包未发 Release（建议 1.4.0），等用户发话。
+- **滚动飞入是否独立于拼贴开关**：目前仍挂在「卡片大小拼贴（Beta）」主开关下（默认关）。用户说的「全局动效」已按「任何滚动追加批次都播」实现；若要脱离主开关独立生效，把 `appendMore()` 里的 `activeMosaic &&` 去掉、把飞入子开关提到设置页独立一项即可。
+- **`cover` 裁切阈值**：`applyImgFit` 的 `0.55–1.8`（最多裁四成）是折中，嫌裁多了可调窄。
 - **拼贴「嵌套」的定义**：目前是「大小卡片互相咬合」；用户若要「大卡内嵌小缩略图」需另做（计划书 §8 待拍板）。
 - **拼贴预留字段**：`ui.sizeMosaicMetric`（按体积 / 盘数 / 重量分档）只留字段，界面没做。
 - **首次打开拼贴的说明弹窗**：本期不做。
-- 之前遗留的未跟踪文件（见 §4.7）要不要清理，问用户。
+- `docs/44-打印农场工作台…计划书.md`（F1–F4：农场工作台 / G-code 一键打印 / STL 识别 / Motion 2.0）是未入库的大计划书，尚未开工，要不要做、什么时候做由用户定。
+- 之前遗留的未跟踪文件（见 §4.10）要不要清理，问用户。
 - 用户曾问「扫描完成：失败 1」——原因是扫描目录 `C:\Users\10104\Downloads` 不存在，已答复，无需再处理。
 
 ## 8. 协作约定（用户偏好）
