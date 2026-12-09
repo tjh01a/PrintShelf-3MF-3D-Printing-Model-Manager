@@ -236,6 +236,7 @@ async function bootstrap() {
   applyTheme(ui.theme || 'light');
   applyCardSize(cardSize);
   applyCardDepth(ui.cardDepth != null ? ui.cardDepth : 60);
+  applyMosaic(ui.sizeMosaic === true);
   applySidebar(!!ui.sidebarCollapsed);
   // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
   initNarrowSidebar();
@@ -275,8 +276,15 @@ function applyCardSize(size) {
 /** 卡片底色深浅（0–100）：写一个百分比，浅/深主题各自的 color-mix 自动换算。 */
 function applyCardDepth(v) {
   const d = Number(v);
-  const pct = Number.isFinite(d) ? Math.max(0, Math.min(100, Math.round(d))) : 35;
+  const pct = Number.isFinite(d) ? Math.max(0, Math.min(100, Math.round(d))) : 60;
   document.documentElement.style.setProperty('--card-depth', pct + '%');
+}
+/**
+ * 42 · 卡片大小拼贴（Beta）：与 settings.js 的 applyMosaic 写同一个 dataset。
+ * 所有新 CSS 都以 html[data-mosaic="on"] 为前缀，关掉时一条都不命中。
+ */
+function applyMosaic(on) {
+  document.documentElement.dataset.mosaic = on ? 'on' : 'off';
 }
 function updateDataDir(dir) {
   const el = qs('#status-datadir');
@@ -428,6 +436,11 @@ function bindRefresh() {
   // docs/14：耗材改价 / 增删会推 filaments:changed，卡片价格来自派生成本缓存，
   // 必须跟着重算。filaments.js 自己的保存流程也会 emitRefresh，这里覆盖外部调用路径。
   window.addEventListener('filaments:changed', () => emitRefresh('costs'));
+  // 42 · 拼贴开关变了：「settings」是轻量刷新（只改 className，不重画卡片），
+  // 这里显式重排一次；只有模型库网格会真的变样，其它视图照旧。
+  window.addEventListener('shelf:mosaic-changed', () => {
+    if (state.contentMode === 'normal') renderGrid();
+  });
   // 首次向导完成后，可选配置入口直接打开对应面板（onboarding 不反向 import 设置页）。
   window.addEventListener('shelf:open-setup', (e) => {
     const tab = e && e.detail && e.detail.tab;
@@ -582,6 +595,13 @@ function rememberViewSnapshot(key, mode, data) {
 
 function dropViewSnapshots() { viewSnapshots.clear(); }
 
+/**
+ * 42 · 上一次真正画完的视图（模式 + smart）。用来判断「这次是不是从别的界面切回模型库」。
+ * 必须自己记：侧栏点下去时 state.query.smart 已经换成新值了，doRefresh 里读不到旧值。
+ */
+let lastRenderedMode = null;
+let lastRenderedSmart = null;
+
 async function doRefresh(reason) {
   const smart = state.query.smart;
   // 「已完成打印」走打印回执视图（docs/13）；重复 / 同款变体 / 损坏 / 失效走各自特殊视图
@@ -590,6 +610,12 @@ async function doRefresh(reason) {
     : (smart === 'printed' ? 'receipts'
       : (SPECIAL_MODES[smart] ? smart : 'normal'));
   const prevMode = state.contentMode;
+  // 42 · 飞入动画的触发条件：从别的模式切回模型库，或从别的侧栏视图切到「全部模型」。
+  // 首屏（lastRenderedMode 还是 null）不播 —— 那时启动动画正在淡出。
+  const enterFromOtherView = mode === 'normal' && lastRenderedMode !== null &&
+    (lastRenderedMode !== 'normal' || (lastRenderedSmart !== smart && smart === 'all'));
+  lastRenderedMode = mode;
+  lastRenderedSmart = smart;
   state.contentMode = mode;
   if (prevMode !== mode) {
     // 统计条在模型/切片之间切换时必须强制重画，否则同签名会跳过、留下上一模块的数字。
@@ -608,7 +634,7 @@ async function doRefresh(reason) {
     if (mode === 'receipts') renderReceipts();
     else if (mode === 'sliced') renderSliced();
     else if (mode !== 'normal') renderSpecialView(mode);
-    else renderGrid();
+    else renderGrid({ enterFromOtherView });
     renderSidebar();
     syncToolbar();
     syncBulkbar();
@@ -735,7 +761,7 @@ async function doRefresh(reason) {
   clearTimeout(skeletonTimer);
   skeletonTimer = null;
   if (ok) {
-    if (mode === 'normal') renderGrid();
+    if (mode === 'normal') renderGrid({ enterFromOtherView });
     else if (mode === 'receipts') { invalidateGridCache(); renderReceipts(); }
     else { invalidateGridCache(); renderSpecialView(mode); }
     if (state.activeId) Promise.resolve(refreshDetail()).catch(() => {});

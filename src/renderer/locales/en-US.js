@@ -2243,6 +2243,13 @@ export default {
   "筛选回执结果": "Filter receipts by result",
   "卡片底色": "Card background",
   "往右拖卡片底色更深；深色主题下是让卡片更亮": "Drag right for a deeper card background; in dark theme this makes cards brighter",
+  "卡片大小拼贴（Beta）": "Card size mosaic (Beta)",
+  "按文件大小自动排布卡片（Beta）": "Arrange cards by file size (Beta)",
+  "切回全部模型时播放飞入动画": "Play fly-in animation when returning to All models",
+  "<p class=\"hint\">卡片大小按 3MF 文件大小自动分四档，文件越大卡片越大，大卡小卡会互相咬合。": "<p class=\"hint\">Cards are sorted into four size tiers by 3MF file size: bigger files get bigger cards, and large and small cards interlock.",
+  "只作用于模型库的网格视图；列表视图、切片模型、重复 / 变体 / 回执等视图不受影响。": "Only applies to the model library grid view; list view, sliced models, duplicates / variants / receipts are not affected.",
+  "排序仍按你选的排序方式；Shift 多选按数据顺序选，屏幕上可能不相邻。": "Sorting still follows your choice; Shift multi-select follows data order, so the cards may not be adjacent on screen.",
+  "这是 Beta 功能，随时可以关掉回到等大网格。</p>": "This is a Beta feature; turn it off anytime to return to the uniform grid.</p>",
 };
 
 

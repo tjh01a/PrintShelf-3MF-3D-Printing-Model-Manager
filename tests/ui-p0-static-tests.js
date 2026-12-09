@@ -28,6 +28,9 @@ const files = {
   toolbar: read('src/renderer/js/views/toolbar.js'),
   slicedCss: read('src/renderer/styles/sliced.css'),
   library: read('src/core/library.js'),
+  constants: read('src/core/constants.js'),
+  mosaic: read('src/renderer/js/components/size-mosaic.js'),
+  motion: read('src/renderer/js/components/motion.js'),
 };
 
 let passed = 0;
@@ -260,6 +263,59 @@ test('0 / null 不再被当成有效数值筛选', () => {
   includes(files.library, 'const positiveNumber', '正数筛选归一化');
   includes(files.library, 'if (sizeMax != null', 'sizeMax 空值判断');
   includes(files.library, 'if (printedFrom != null', '打印日期空值判断');
+});
+
+console.log('\n[11] 卡片大小拼贴（Beta）与飞入动画');
+test('拼贴默认关闭：不动现有 UI', () => {
+  includes(files.constants, 'sizeMosaic: false', '主开关默认关');
+  includes(files.constants, 'sizeMosaicFly: true', '飞入子开关默认开');
+});
+test('拼贴样式全部挂在 html[data-mosaic="on"] 下，关掉时一条都不命中', () => {
+  const css = files.components.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bad = [];
+  const re = /([^{}]*)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(css))) {
+    if (!m[1].includes('data-mosaic')) continue;
+    for (const sel of m[1].split(',')) {
+      if (!sel.includes('data-mosaic')) continue;
+      if (!sel.trim().startsWith('html[data-mosaic="on"]')) bad.push(sel.trim());
+    }
+  }
+  if (bad.length) throw new Error('这些选择器没挂在 html[data-mosaic="on"] 下：' + bad.join(' | '));
+});
+test('设置页有主开关 + 飞入子开关，状态写在 <html data-mosaic>', () => {
+  includes(files.settings, 'data-bind="ui.sizeMosaic"', '主开关绑定');
+  includes(files.settings, 'data-bind="ui.sizeMosaicFly"', '飞入子开关绑定');
+  includes(files.settings, 'document.documentElement.dataset.mosaic', '状态写 html');
+  notIncludes(files.settings, "content.classList.add('mosaic", '不能往 #content 加 class（会被 applyViewClass 覆盖）');
+});
+test('分档模块只导出纯函数，关闭时恒为 null', () => {
+  for (const fn of ['computeMosaic', 'mosaicEnabled', 'mosaicFlyEnabled']) {
+    includes(files.mosaic, 'export function ' + fn, fn);
+  }
+  includes(files.grid, 'function refreshMosaic', '分档表刷新入口');
+  includes(files.grid, 'const sizeAttrs = ms ?', '档位属性只在有分档表时才写');
+});
+test('档位进卡片指纹：换筛选导致形状变化时必须重画', () => {
+  includes(files.grid, 'ms ? ms.tier + ms.shape : \'\'', 'cardSig 含档位');
+});
+test('飞入只在「从别的界面切回」+ 拼贴开着时播，且能被打断', () => {
+  includes(files.app, 'enterFromOtherView', 'app.js 传入切回标记');
+  includes(files.grid, 'opts.enterFromOtherView && (reused || !patch)', '触发条件');
+  includes(files.grid, 'flyIn(qsa(\'.card\', content)', '调用飞入');
+  includes(files.grid, 'cancelFlyIn()', '渲染前收掉上一组动画');
+  includes(files.motion, 'export function flyIn', '飞入实现');
+  includes(files.motion, 'export function cancelFlyIn', '取消实现');
+  includes(files.components, '#content[data-flying="1"] { overflow: hidden; }', '动画期间锁滚动容器');
+});
+test('飞入档位降级：reduced 只淡入，off 一个动画都不建', () => {
+  includes(files.motion, "if (!list.length || level === 'off') return handle;", 'off 档不播');
+  includes(files.motion, "if (level === 'reduced')", 'reduced 档走淡入');
+});
+test('回到模型库时把滚动位置还回去', () => {
+  includes(files.grid, 'function restoreScrollTop', '滚动位置恢复');
+  includes(files.grid, 'returnScrollTop', '缓存被丢弃时也还回去');
 });
 
 const total = passed + failures.length;

@@ -15,7 +15,8 @@ import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
-import { motionEnabled, enterView } from '../components/motion.js';
+import { motionEnabled, enterView, flyIn, cancelFlyIn } from '../components/motion.js';
+import { computeMosaic, mosaicEnabled, mosaicFlyEnabled } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const PRINT_STATUS = {
@@ -45,6 +46,11 @@ let gridAttached = false;
  */
 let detachedCache = null; // { frag, items, sig, scrollTop }
 /**
+ * 离开模型库时的滚动位置。摘下来的卡片缓存可能因为「条数变了」被丢弃，
+ * 这时也要把位置还回去，否则从切片 / 回执切回来会跳回顶部。
+ */
+let returnScrollTop = 0;
+/**
  * 大库分批渲染：首屏只画 PAGE_SIZE 张，滚到接近底部再追加一批。
  * renderedCount 只增不减（换筛选后按新条数封顶），这样刷新不会把已经画出来的卡片
  * 收回去、滚动位置也不会跳；但任何时候都至少保证一整页 —— 否则「筛成 20 条再切回
@@ -54,6 +60,27 @@ const PAGE_SIZE = 120;
 let renderedCount = 0;
 /** 缩略图懒加载：只给快进入视口的卡片设 src，避免一次性把整墙图片都交给解码器 */
 let thumbIO = null;
+/**
+ * 42 · 卡片大小拼贴（Beta）：本次渲染用的分档表 Map<id,{tier,shape,col,row}>。
+ * 关闭时恒为 null —— cardHtml 不写 data-tier / data-shape，CSS 一条都不命中。
+ * 按 visibleItems() 的数组引用缓存：同一批数据不重算，换筛选 / 换库才重算；
+ * appendMore 追加的卡片必须查同一张表，否则滚动时前面的卡会变档。
+ */
+let activeMosaic = null;
+let mosaicCache = { source: null, map: null };
+function refreshMosaic() {
+  if (!mosaicEnabled(state)) {
+    activeMosaic = null;
+    mosaicCache = { source: null, map: null };
+    return null;
+  }
+  const all = visibleItems();
+  if (mosaicCache.source !== all || !mosaicCache.map) {
+    mosaicCache = { source: all, map: computeMosaic(all, {}) };
+  }
+  activeMosaic = mosaicCache.map;
+  return activeMosaic;
+}
 /**
  * 普通视图里「内容完全相同」的重复模型只显示一张卡（折叠），避免 P55_Logo 这类
  * 一次导入产生 4 张外观一样的卡把列表淹没。
@@ -377,6 +404,26 @@ function ensureAllQuickBars(scope) {
   for (const card of qsa('.card', root)) ensureQuickBar(card);
 }
 
+/**
+ * 42 · 拼贴模式下大卡（l / xl）才显示的一行补充信息；小档位由 CSS 隐藏。
+ * 用到的字段（颜色数、分盘数、重量）都已经在 cardSig 里，不会漏刷。
+ * 关闭拼贴时这个函数根本不会被调用 —— DOM 与改动前完全一致。
+ */
+function extraHtml(m, meta) {
+  const bits = [];
+  const colors = colorList(meta);
+  if (colors.length) bits.push(colors.length + tr(' 色'));
+  const plates = plateCountOf(meta);
+  if (plates > 0) bits.push(plates + ' ' + tr('盘'));
+  const c = (state.costs || {})[m.id];
+  const w = c && Number(c.weightG);
+  if (Number.isFinite(w) && w > 0) bits.push((w >= 100 ? Math.round(w) : w.toFixed(1)) + ' g');
+  if (!bits.length) return '';
+  return '<div class="card-extra">' +
+    bits.map((b) => '<span class="card-extra-item">' + escapeHtml(b) + '</span>').join('') +
+    '</div>';
+}
+
 function cardHtml(m) {
   const id = escapeHtml(m.id);
   const title = escapeHtml(m.title || m.fileName || tr('未命名'));
@@ -397,6 +444,9 @@ function cardHtml(m) {
       escapeHtml(cat.name) + '</span>'
     : '';
   const catStyle = catColor ? ' style="--cat-color:' + catColor + '"' : '';
+  // 42 · 拼贴档位：关闭时 ms 为 null，一个属性都不写
+  const ms = activeMosaic ? activeMosaic.get(m.id) : null;
+  const sizeAttrs = ms ? ' data-tier="' + ms.tier + '" data-shape="' + ms.shape + '"' : '';
 
   const badges = ['<span class="badge status-' + st + tr('" data-act="status" title="点击切换打印状态">') +
     PRINT_STATUS[st].label + '</span>'];
@@ -409,7 +459,7 @@ function cardHtml(m) {
   }
 
   // 勾选态不写进 HTML：由 syncSelectionDom() 统一刷，这样勾一张卡不会让所有卡片重建
-  return '<article class="card"' + catStyle + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
+  return '<article class="card"' + catStyle + sizeAttrs + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
     '<div class="card-media">' +
       // src 由 IntersectionObserver 在卡片快进入视口时再补（data-src），
       // 1000 张卡片不会同时进解码队列；loading="lazy" 保留给走查探针做结构断言。
@@ -429,6 +479,7 @@ function cardHtml(m) {
         (plateText ? '<span class="card-meta-plates">' + escapeHtml(plateText) + '</span>' : '') +
         priceHtml(m) + '</div>' +
       (chip ? '<div class="card-sub">' + chip + '</div>' : '') +
+      (ms ? extraHtml(m, meta) : '') +
     '</div>' +
   '</article>';
 }
@@ -437,6 +488,8 @@ function cardHtml(m) {
 function cardSig(m) {
   const cat = (state.categories || []).find((c) => c.id === m.categoryId);
   const meta = m.meta || {};
+  // 42 · 拼贴档位也要进指纹：换筛选导致分布变化时这张卡的形状可能变，必须重画
+  const ms = activeMosaic ? activeMosaic.get(m.id) : null;
   // 色板字段必须进指纹：旧库回填是异步写库后再刷新的，漏掉就不会重画卡片。
   const colors = Array.isArray(meta.filamentColors) ? meta.filamentColors.join(',') : '';
   const colorTypes = Array.isArray(meta.filamentTypes) ? meta.filamentTypes.join(',') : '';
@@ -460,7 +513,8 @@ function cardSig(m) {
     (state.costs && state.costs[m.id] && state.costs[m.id].total) || 0,
     (state.costs && state.costs[m.id] && state.costs[m.id].weightG) || 0,
     (state.costs && state.costs[m.id] && state.costs[m.id].source) || '',
-    (state.costs && state.costs[m.id] && state.costs[m.id].complete) ? 1 : 0].join('\u0001');
+    (state.costs && state.costs[m.id] && state.costs[m.id].complete) ? 1 : 0,
+    ms ? ms.tier + ms.shape : ''].join('\u0001');
 }
 
 /** 把 state.selection 反映到 DOM（不整体重渲染） */
@@ -491,13 +545,15 @@ export function invalidateGridCache() {
   const cards = qsa('.card', content);
   if (!cards.length) {
     gridAttached = false;
+    returnScrollTop = 0;
     lastRender = { cls: '', items: [], sig: [] };
     return;
   }
   const scrollTop = content.scrollTop;
   const frag = document.createDocumentFragment();
   for (const c of cards) frag.appendChild(c);
-  detachedCache = { frag, items: lastRender.items, sig: lastRender.sig, scrollTop };
+  detachedCache = { frag, items: lastRender.items, sig: lastRender.sig, scrollTop, mosaic: !!activeMosaic };
+  returnScrollTop = scrollTop;
   lastRender = { cls: '', items: [], sig: [] };
   gridAttached = false;
 }
@@ -583,6 +639,7 @@ if (typeof window !== 'undefined') {
 export function showSkeleton(count) {
   const content = qs('#content');
   if (!content) return;
+  cancelFlyIn();
   const n = Math.max(1, Math.min(12, Number(count) || 6));
   const card = '<div class="skeleton-card" aria-hidden="true">' +
     '<div class="skeleton skeleton-media"></div>' +
@@ -602,6 +659,13 @@ function appendMore() {
   const content = qs('#content');
   if (!content) return;
   if (!content.classList.contains('content-grid') && !content.classList.contains('content-list')) return;
+  // 切片视图也用 content-grid 这个类名，但它画的是切片卡片：这里必须再挡一层，
+  // 否则在切片视图里滚动 / resize 会把模型卡片追加进去，还会把 renderedCount 抬上去，
+  // 回到模型库时「摘下来的那批卡片」条数对不上，DOM 复用失效。
+  if (state.contentMode && state.contentMode !== 'normal') return;
+  // 42 · 追加批次必须查同一张分档表（renderGrid 已经算好），否则滚动时前面的卡会变档。
+  // 只有「开关状态和当前表不一致」时才重算（例如离开期间把拼贴关掉了）。
+  if (mosaicEnabled(state) !== !!activeMosaic) refreshMosaic();
   const all = visibleItems();
   if (renderedCount >= all.length) return;
   const next = all.slice(renderedCount, renderedCount + PAGE_SIZE);
@@ -639,6 +703,9 @@ function onScroll() {
 function fillToScrollable() {
   const content = qs('#content');
   if (!content) return;
+  // 还没布局（#content 是 display:none，例如空状态还占着位）时 scrollHeight/clientHeight 都是 0，
+  // 条件恒成立，会一口气把整库都画出来。这里直接不补：等真正能滚了（滚动 / resize）再补。
+  if (content.clientHeight === 0) return;
   const total = visibleItems().length;
   let guard = 0;
   while (renderedCount < total && content.scrollHeight <= content.clientHeight + 900 && guard++ < 24) {
@@ -649,10 +716,41 @@ function fillToScrollable() {
 }
 function onResizeFill() { fillToScrollable(); }
 
-export function renderGrid() {
+/**
+ * 恢复滚动位置。容器此刻可能还没有布局（空状态还占着位时 #content 是 display:none），
+ * 这时 scrollTop 赋值会被浏览器直接丢掉，表现为「从别的视图切回来就跳回顶部」。
+ * 失败时补两次：微任务（等 doRefresh 尾部把空状态收掉）与下一帧；先成功的那次会把令牌清掉，
+ * 避免后一次把用户刚滚的位置又拽回去。
+ */
+let scrollRestoreToken = null;
+function restoreScrollTop(content, top) {
+  if (!content || !(top > 0)) { if (content) content.scrollTop = 0; return; }
+  content.scrollTop = top;
+  if (Math.abs(content.scrollTop - top) <= 1) return;
+  const token = {};
+  scrollRestoreToken = token;
+  const again = () => {
+    if (scrollRestoreToken !== token || !content.isConnected) return;
+    scrollRestoreToken = null;
+    content.scrollTop = top;
+  };
+  queueMicrotask(again);
+  requestAnimationFrame(again);
+}
+
+/**
+ * @param {{enterFromOtherView?:boolean}} opts
+ *   enterFromOtherView：由 app.js 传入，表示这次是「从别的界面切回模型库」。
+ *   只有在拼贴打开 + 飞入子开关打开 + 这次真的重建/挂回了卡片时才播飞入动画。
+ */
+export function renderGrid(opts = {}) {
   const content = qs('#content');
   if (!content) return;
   hideColorTip();
+  // 上一次飞入还没播完就换视图：立刻收掉，避免两套动画叠加
+  cancelFlyIn();
+  // 42 · 拼贴分档必须在生成卡片之前定好：cardHtml / cardSig 都要读 activeMosaic
+  refreshMosaic();
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const cls = gridCls();
   document.documentElement.style.setProperty('--card-w', state.cardSize + 'px');
@@ -670,14 +768,15 @@ export function renderGrid() {
   // 从特殊视图回来：条数没变就先把上次摘下来的卡片原样挂回去（同一批 DOM 与图片），
   // 数据是否变化交给下面的指纹 diff 判断 —— 没变化时 diff 为空，一张卡都不用重画。
   if (detachedCache) {
-    if (detachedCache.sig.length === sig.length) {
+    // 拼贴开关在离开期间被改过：摘下来的那批卡片带着旧档位，不能直接挂回去
+    if (detachedCache.sig.length === sig.length && !!detachedCache.mosaic === !!activeMosaic) {
       const top = detachedCache.scrollTop;
       content.className = cls;
       content.replaceChildren(detachedCache.frag);
       lastRender = { cls, items: detachedCache.items, sig: detachedCache.sig };
       detachedCache = null;
       reused = true;
-      content.scrollTop = top;
+      restoreScrollTop(content, top);
     } else {
       detachedCache = null;
     }
@@ -718,7 +817,7 @@ export function renderGrid() {
     const frag = document.createDocumentFragment();
     while (holder.firstChild) frag.appendChild(holder.firstChild);
     content.replaceChildren(frag);
-    content.scrollTop = savedScroll;
+    restoreScrollTop(content, savedScroll);
   }
   lastRender = { cls, items, sig };
   gridAttached = items.length > 0 && qsa('.card', content).length > 0;
@@ -727,6 +826,22 @@ export function renderGrid() {
   syncSelectionDom();
   // 内容比一屏还短时滚不出滚动事件，追加永远触发不了 —— 直接补到「可滚动」为止。
   fillToScrollable();
+  // 42 · 从别的界面切回模型库：缓存被丢弃（条数变了）时在这里把滚动位置补还回去；
+  // 复用成功的那条路已经在上面还过了，不重复。
+  if (opts.enterFromOtherView) {
+    if (!reused && returnScrollTop > 0) restoreScrollTop(content, returnScrollTop);
+    returnScrollTop = 0;
+  }
+  // 42 · 拼贴飞入：只有「从别的界面切回模型库」+ 拼贴开着 + 这次真的重建/挂回了卡片才播。
+  // patch（少量单卡变化）不播；appendMore 追加的批次也不播。
+  // 注意：从别的视图回来时走的是「把摘下来的卡片原样挂回去」这条路，它在指纹 diff 之后
+  // 会被算成 patch（diff 为空），所以必须显式把 reused 放行，否则飞入永远不会触发。
+  if (opts.enterFromOtherView && (reused || !patch) && activeMosaic && mosaicFlyEnabled(state)) {
+    const fly = flyIn(qsa('.card', content), { container: content });
+    if (typeof window !== 'undefined' && window.__printshelfRender) {
+      window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
+    }
+  }
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) {
     diag.lastMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : t0) - t0) * 100) / 100;
@@ -1192,6 +1307,7 @@ export function unmountGrid() {
   window.removeEventListener('shelf:selectall', onSelectAll);
   window.removeEventListener('shelf:selectionclear', onSelectionClear);
   if (thumbIO) { thumbIO.disconnect(); thumbIO = null; }
+  cancelFlyIn();
   cancelPress();
   if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
   clearDragMarks();
@@ -1201,7 +1317,10 @@ export function unmountGrid() {
   colorTipEl = null;
   colorTipOwner = null;
   detachedCache = null;
+  returnScrollTop = 0;
   lastRender = { cls: '', items: [], sig: [] };
   visibleCache = { source: null, items: [] };
+  activeMosaic = null;
+  mosaicCache = { source: null, map: null };
   gridAttached = false;
 }

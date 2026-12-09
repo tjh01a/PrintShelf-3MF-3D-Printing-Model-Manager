@@ -2828,3 +2828,61 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+
+/* ==========================================================================
+   42 · 卡片大小拼贴（Beta）
+   每一条规则都以 html[data-mosaic="on"] 为前缀：开关关掉时一条都不命中，
+   界面与改动前完全一致。行高用 CSS calc 跟着「卡片尺寸」滑杆（--card-w）走，
+   不由 JS 写值，拖滑杆时实时生效。
+   ========================================================================== */
+html[data-mosaic="on"] #content.content-grid {
+  /* 行高跟着「卡片尺寸」滑杆走（--card-w），不用 JS 写值：拖滑杆时实时生效。
+     与 size-mosaic.js 的 mosaicRowHeight() 等价（0.5 倍列宽，夹在 60–200px）。 */
+  grid-auto-rows: clamp(60px, calc(var(--card-w, 220px) * 0.5), 200px);
+  /* dense：让小卡去填大卡留下的空洞，形成「大小咬合」的拼贴墙 */
+  grid-auto-flow: row dense;
+}
+html[data-mosaic="on"] #content.content-grid > .card {
+  /* 跨行卡片的高度由 span 决定，content-visibility 的固有尺寸预估会算错，关掉 */
+  content-visibility: visible;
+  contain-intrinsic-size: auto none;
+  align-self: stretch;
+}
+html[data-mosaic="on"] .card[data-tier="s"] { grid-column: span 1; grid-row: span 2; }
+html[data-mosaic="on"] .card[data-tier="m"][data-shape="wide"] { grid-column: span 2; grid-row: span 2; }
+html[data-mosaic="on"] .card[data-tier="m"][data-shape="tall"] { grid-column: span 1; grid-row: span 3; }
+html[data-mosaic="on"] .card[data-tier="l"] { grid-column: span 2; grid-row: span 3; }
+html[data-mosaic="on"] .card[data-tier="xl"] { grid-column: span 3; grid-row: span 4; }
+/* 卡片高度来自行 span，媒体区改成吃满剩余高度（原来是 aspect-ratio 定高） */
+html[data-mosaic="on"] .card-media { aspect-ratio: auto; flex: 1 1 auto; }
+html[data-mosaic="on"] .card-info { flex: 0 0 auto; }
+/* 大卡多露一行信息；小卡不显示（DOM 结构不变，纯 CSS 显隐） */
+html[data-mosaic="on"] .card-extra { display: none; }
+html[data-mosaic="on"] .card[data-tier="l"] .card-extra,
+html[data-mosaic="on"] .card[data-tier="xl"] .card-extra { display: flex; }
+html[data-mosaic="on"] .card[data-tier="xl"] .card-title { -webkit-line-clamp: 3; font-size: 15px; }
+html[data-mosaic="on"] .card[data-tier="xl"] .card-img { padding: 14px; }
+/* 窄屏没有 3 列可跨：巨块降级成 2 列，避免横向溢出 */
+@media (max-width: 900px) {
+  html[data-mosaic="on"] .card[data-tier="xl"] { grid-column: span 2; grid-row: span 3; }
+  html[data-mosaic="on"] .card[data-tier="l"] { grid-column: span 2; grid-row: span 2; }
+}
+.card-extra {
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-mute);
+}
+.card-extra-item {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* 42 · 飞入动画期间：卡片从容器外飞入，transform 撑出来的溢出区不能变成可滚动区域。
+   scrollTop 会保留；宽度变化由 motion.js 用 padding-right 补回来。 */
+#content[data-flying="1"] { overflow: hidden; }

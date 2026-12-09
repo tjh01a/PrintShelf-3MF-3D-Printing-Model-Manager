@@ -118,6 +118,12 @@ const DEFAULT_SETTINGS = {
     makerWorldCn: true,      // 旧字段：保留给老设置迁移/回滚，新逻辑读 makerWorldRegion
     makerWorldCnMigrated: true, // 老版本默认 false，升级时一次性切到 true；之后用户手动关掉不再翻回来
     monitorBar: true,        // 主界面常驻打印监控条（可在设置 → 打印监控里关掉）
+    // 42 · 卡片大小拼贴（Beta）：默认关闭。打开后模型库网格按 3MF 文件大小分四档
+    // 排布卡片（大卡小卡互相咬合），并可在切回「全部模型」时播放飞入动画。
+    // 渲染层读不到 constants（CommonJS），开关状态写在 <html data-mosaic> 上。
+    sizeMosaic: false,
+    sizeMosaicFly: true,     // 飞入动画子开关；仅在 sizeMosaic 打开时生效
+    sizeMosaicMetric: 'size', // 预留：'size'（文件大小）| 'plates'（分盘数），本期只实现 size
   },
   // 首次启动向导（docs/16）：done 一旦为真就不再自动弹；skipped 只用于区分「跳过」与「走完」
   onboard: {
