@@ -89,7 +89,7 @@
   /* 卡片底色深浅（0% 纯白 / 100% 最深）。设置 → 外观可拖动，JS 写 --card-depth。
      用 color-mix 实时混，切主题不用重算；不支持 color-mix 的旧内核由 .card 的
      var(--card-bg, --bg-elev) 兜底。 */
-  --card-depth: 45%;
+  --card-depth: 60%;
   --card-bg: color-mix(in srgb, #e1e9f5 var(--card-depth), #ffffff);
   /* 分类色混进卡片底子的强度：跟着深浅滑杆一起走（2% → 10%），
      默认档约 5.6%，比早期固定 3% 更能看出归属，又不至于整屏发粉。 */
