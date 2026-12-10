@@ -36,6 +36,7 @@ import { pickModelsForCategory } from './components/assign.js';
 import { mountMeshOpt } from './components/meshopt.js';
 import { mountEditMode, exitEditMode, isEditMode } from './components/editmode.js';
 import { mountQuickOpen, close as closeQuickOpen } from './components/quickopen.js';
+import { mountQuickPrint, closeQuickPrint } from './components/quickprint.js';
 import { isBambuAccountOpen, closeBambuAccount } from './components/bambuaccount.js';
 
 let started = false;
@@ -100,6 +101,7 @@ export function init() {
     mountMeshOpt();        // 尽早注册优化进度/完成事件，避免运行期间漏事件
     mountEditMode();       // 长按进入的编辑模式（操作条由它懒创建）
     mountQuickOpen();      // 「用切片软件打开」的悬停二层菜单
+    mountQuickPrint();     // 切片卡片「发送到打印机」的悬停二层菜单
     mountOnboarding();     // 首次启动向导（空库 + 未完成时才弹，见 maybeStartOnboarding）
 
     bindRefresh();
@@ -1336,6 +1338,9 @@ async function startScan(force) {
     showScanProgress(0, tr('正在扫描…'));
     updateStatusBar();
     await api.scanStart({ force: !!force });
+    state.scanning = false;
+    hideScanProgress();
+    updateStatusBar();
   } catch (_) {
     state.scanning = false;
     hideScanProgress();
@@ -1362,7 +1367,7 @@ function bindScanProgress() {
     const d = (e && e.detail) || {};
     // scanner 的最后一帧是 phase='done'，而 scan:done 事件可能比它晚到；
     // 只认 d.done 会让「扫描完成 100%」的进度条一直挂在页面上。
-    if (d.done || d.phase === 'done' || d.phase === 'cancelled') {
+    if (d.done || d.phase === 'done' || d.phase === 'cancelled' || d.phase === 'error' || d.phase === 'idle' || d.running === false) {
       state.scanning = false;
       hideScanProgress();
       updateStatusBar();
@@ -1435,14 +1440,14 @@ function bindDragDrop() {
     for (const f of Array.from(files)) {
       const p = f.path || '';   // Electron 下 File.path 可用
       if (!p) continue;
-      if (/\.3mf$/i.test(p)) {
-        dirs.add(p.replace(/[\\/][^\\/]*$/, '') || p); // .3mf 文件取其父目录
+      if (/\.(3mf|stl)$/i.test(p)) {
+        dirs.add(p.replace(/[\\/][^\\/]*$/, '') || p); // .3mf / .stl 文件取其父目录
       } else {
         dirs.add(p);
       }
     }
     if (!dirs.size) {
-      emitToast('warn', tr('无法识别拖入的路径，请在桌面应用中拖入文件夹或 .3mf 文件'));
+      emitToast('warn', tr('无法识别拖入的路径，请在桌面应用中拖入文件夹或 .3mf / .stl 文件'));
       return;
     }
     try {
@@ -1714,5 +1719,6 @@ function bindWindowClicks() {
       else window.dispatchEvent(new CustomEvent('shelf:selectionclear'));
     }
     closeQuickOpen();
+    closeQuickPrint();
   });
 }

@@ -52,7 +52,7 @@ const isPrintStatus = (s) => typeof s === 'string' && Object.prototype.hasOwnPro
  * special 模式给重复/变体/失效视图补齐路径、备注与变体角色。
  */
 const CARD_FIELDS = [
-  'id', 'title', 'fileName', 'thumbnail', 'size', 'printStatus', 'status',
+  'id', 'title', 'fileName', 'ext', 'format', 'thumbnail', 'size', 'printStatus', 'status',
   'duplicateGroup', 'categoryId', 'sourceUrl', 'favorite', 'createdAt',
   'path', 'note', 'tagIds', 'rating',
 ];
@@ -277,6 +277,11 @@ class LibraryService {
       }
       if (sizeMin != null && (Number(rec.size) || 0) < sizeMin) continue;
       if (sizeMax != null && (Number(rec.size) || 0) > sizeMax) continue;
+      if (Q.format) {
+        const wantFmt = String(Q.format).toLowerCase();
+        const recFmt = String(rec.format || rec.ext || (U.isModelStl(rec.path || rec.fileName) ? 'stl' : '3mf')).toLowerCase();
+        if (recFmt !== wantFmt) continue;
+      }
       if (Q.author) {
         const a = String(rec.author || (rec.meta && rec.meta.designer) || '').toLowerCase();
         if (!a.includes(String(Q.author).toLowerCase())) continue;
@@ -463,9 +468,10 @@ class LibraryService {
     const rec = models[id];
     if (!rec) throw new Error('模型记录不存在：' + id);
 
-    let base = U.safeFileName(String(newBaseName)).replace(/\.3mf$/i, '');
+    const origExt = U.isModelStl(rec.path || rec.fileName) ? 'stl' : '3mf';
+    let base = U.safeFileName(String(newBaseName)).replace(/\.(3mf|stl)$/i, '');
     base = U.safeFileName(base);
-    const finalName = base + '.3mf';
+    const finalName = base + '.' + origExt;
     const oldPath = rec.path;
     const newPath = path.join(path.dirname(String(oldPath)), finalName);
     const sameFile = U.normalizePath(newPath).toLowerCase() === U.normalizePath(oldPath).toLowerCase();
@@ -495,7 +501,8 @@ class LibraryService {
         const now = U.now();
         r.path = newPath;
         r.fileName = finalName;
-        r.ext = '3mf';
+        r.ext = origExt;
+        r.format = origExt;
         r.relativePath = recomputeRelative(r, newPath, settings);
         r.updatedAt = now;
         if (newId !== id) {
@@ -550,8 +557,8 @@ class LibraryService {
 
   async relink(id, newPath) {
     const target = U.normalizePath(newPath);
-    if (!U.isModel3mf(target)) {
-      throw new Error('重新定位失败：目标文件不是普通 .3mf 模型：' + target);
+    if (!U.isModelFile(target)) {
+      throw new Error('重新定位失败：目标文件不是 .3mf 或 .stl 模型：' + target);
     }
     let st;
     try { st = fs.statSync(target); }
@@ -638,7 +645,7 @@ class LibraryService {
           if (ignore.has(e.name.toLowerCase())) continue;
           await walk(full, depth + 1);
         } else if (e.isFile()) {
-          if (!U.isModel3mf(e.name)) continue;
+          if (!U.isModelFile(e.name)) continue;
           let stat;
           try { stat = await fsp.stat(full); } catch (_) { continue; }
           consider(full, e.name, stat);

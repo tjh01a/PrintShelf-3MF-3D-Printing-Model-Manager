@@ -73,11 +73,15 @@ function rng(seed) {
 
 // ---------------------------------------------------------------- 读网格
 
-/** 从 3MF 的全部 .model 条目里读出三角网格，合并成一份 { V, F, faces } */
+/** 从 3MF（或 STL）里读出三角网格，合并成一份 { V, F, faces } */
 function loadMeshes(filePath) {
   const st = fs.statSync(filePath);
   if (!st.isFile() || st.size === 0) return null;
   if (st.size > MAX_FILE_BYTES) return { skipped: 'too-large' };
+  if (/\.stl$/i.test(String(filePath || ''))) {
+    const { loadStlMesh } = require('./modelstl');
+    return loadStlMesh(filePath, { maxFaces: MAX_FACES });
+  }
   const zip = new AdmZip(filePath);
   const entries = zip.getEntries().filter((e) => e && !e.isDirectory
     && /\.(model|3dmodel)$/i.test(String(e.entryName || '')));

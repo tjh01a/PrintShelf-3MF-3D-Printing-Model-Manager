@@ -59,12 +59,50 @@ function quantile(sorted, q) {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
+function metricValue(m, metric) {
+  if (!m) return 0;
+  if (metric === 'plates') {
+    const p = num(m.meta && m.meta.plateCount);
+    return p > 0 ? p : 1;
+  }
+  return num(m.size);
+}
+
 /**
  * 当前集合的分布：对数尺度上的 P50 / P80 / P95 分位点。
  * 不用固定阈值 —— 固定阈值在「全库 1–3MB」或「全库 1MB–2GB」两种真实场景下都会退化成清一色。
  */
-export function distributionOf(items) {
+export function distributionOf(items, opts = {}) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const metric = opts && opts.metric === 'plates' ? 'plates' : 'size';
+  if (metric === 'plates') {
+    let min = Infinity;
+    let max = 0;
+    let known = 0;
+    const vals = [];
+    for (const m of list) {
+      const p = metricValue(m, 'plates');
+      if (!p) continue;
+      known++;
+      if (p < min) min = p;
+      if (p > max) max = p;
+      vals.push(p);
+    }
+    if (list.length >= MIN_ITEMS && known >= 2 && max >= 2 && max > min) {
+      return {
+        metric: 'plates',
+        total: list.length,
+        known,
+        min,
+        max,
+        p50: 2,
+        p80: 3,
+        p95: 5,
+        fallback: false,
+      };
+    }
+    // 全库都是单盘时优雅回退到按文件大小分档，避免拼贴突然全部变一样
+  }
   const logs = [];
   let min = Infinity;
   let max = 0;
@@ -80,6 +118,7 @@ export function distributionOf(items) {
   logs.sort((a, b) => a - b);
   const fallback = list.length < MIN_ITEMS || known < 2 || !(max / min >= MIN_SPREAD);
   return {
+    metric: 'size',
     total: list.length,
     known,
     min: known ? min : 0,
@@ -95,6 +134,12 @@ export function distributionOf(items) {
 export function tierOf(size, dist) {
   const s = num(size);
   if (!dist || dist.fallback || !s) return 's';
+  if (dist.metric === 'plates') {
+    if (s >= dist.p95) return 'xl';
+    if (s >= dist.p80) return 'l';
+    if (s >= dist.p50) return 'm';
+    return 's';
+  }
   const L = Math.log10(s);
   if (L >= dist.p95) return 'xl';
   if (L >= dist.p80) return 'l';
@@ -112,24 +157,28 @@ function entryOf(tier, id) {
 }
 
 /**
- * @param {Array<{id:string,size:number}>} items 当前可见 items（已按用户排序）
- * @param {{metric?:string}} opts  metric 预留：'size'（默认）| 'plates'，本期只实现 size
+ * @param {Array<{id:string,size:number,meta?:{plateCount?:number}}>} items 当前可见 items（已按用户排序）
+ * @param {{metric?:string}} opts  metric：'size'（默认）| 'plates'（按分盘数，全单盘自动回退 size）
  * @returns {Map<string,{tier:string,shape:string,col:number,row:number}>}
  */
 export function computeMosaic(items, opts = {}) {
   const list = Array.isArray(items) ? items.filter((m) => m && m.id != null) : [];
   const out = new Map();
-  const dist = distributionOf(list);
+  const dist = distributionOf(list, opts);
   if (dist.fallback) {
     for (const m of list) out.set(m.id, entryOf('s', m.id));
     return out;
   }
 
-  const rows = list.map((m) => ({ id: m.id, size: num(m.size), tier: tierOf(num(m.size), dist) }));
+  const usePlates = dist.metric === 'plates';
+  const rows = list.map((m) => {
+    const val = usePlates ? metricValue(m, 'plates') : num(m.size);
+    return { id: m.id, val, size: num(m.size), tier: tierOf(val, dist) };
+  });
 
   // 配额：xl ≤ XL_MAX、l ≤ 30%。超额的按「从大到小」降一档。
-  // 同大小用 id 兜底排序，保证结果与输入顺序无关、可复现。
-  const order = rows.slice().sort((a, b) => (b.size - a.size) ||
+  // 同值用文件大小与 id 兜底排序，保证结果与输入顺序无关、可复现。
+  const order = rows.slice().sort((a, b) => (b.val - a.val) || (b.size - a.size) ||
     (String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0)));
   const lMax = Math.max(1, Math.floor(list.length * L_MAX_RATIO));
   let xl = 0;
@@ -178,6 +227,11 @@ export function flyEnabled(state) {
   if (!state) return false;
   const ui = (state.settings && state.settings.ui) || {};
   return ui.sizeMosaicFly !== false;
+}
+
+export function mosaicMetricOf(state) {
+  const ui = (state && state.settings && state.settings.ui) || {};
+  return ui.sizeMosaicMetric === 'plates' ? 'plates' : 'size';
 }
 
 /** 卡片单元的行高：跟着「卡片尺寸」滑杆走，列宽仍由 --card-w 决定 */

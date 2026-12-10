@@ -42,11 +42,22 @@ function hslToHex(h, s, l) {
   return '#' + hex(f(0)) + hex(f(8)) + hex(f(4));
 }
 
-/** 取模型显示名首字；取不到回退 "3MF" */
+let _modelstl = null;
+function modelstl() {
+  if (!_modelstl) _modelstl = require('./modelstl');
+  return _modelstl;
+}
+
+/** 取模型显示名首字；取不到回退格式名 */
+function formatTag(record) {
+  const fmt = (record && (record.format || record.ext)) || '';
+  if (String(fmt).toLowerCase() === 'stl' || /\.stl$/i.test(String((record && record.path) || ''))) return 'STL';
+  return '3MF';
+}
 function firstGlyph(record) {
   const s = String((record && (record.title || record.fileName)) || '').trim();
   const ch = s ? Array.from(s)[0] : '';
-  return ch ? ch.toUpperCase() : '3MF';
+  return ch ? ch.toUpperCase() : formatTag(record);
 }
 
 /** 由内嵌条目名 / mime 决定缓存扩展名：统一为 .png 或 .jpg，不转码 */
@@ -85,10 +96,11 @@ function buildPlaceholderSvg(record, hashHex) {
   const hue = (parseInt(hashHex.slice(0, 8), 16) || 0) % 360;
   const c1 = hslToHex(hue, 18, 95);
   const c2 = hslToHex((hue + 24) % 360, 22, 86);
+  const fmtTag = formatTag(record);
   const label = firstGlyph(record);
   const glyph = xmlEscape(label);
-  const sub = label === '3MF' ? '' :
-    '  <text x="160" y="230" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#94a3b8" letter-spacing="4">3MF</text>\n';
+  const sub = label === fmtTag ? '' :
+    '  <text x="160" y="230" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#94a3b8" letter-spacing="4">' + fmtTag + '</text>\n';
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240" role="img" aria-label="3MF 模型占位图">',
     '  <defs>',
@@ -187,10 +199,12 @@ class ThumbnailService {
       let pr = parseResult;
       if (!pr) {
         try {
-          pr = await model3mf().parse3mf(record.path, { withThumbnail: true, withMeta: false });
+          pr = utils.isModelStl(record.path)
+            ? await modelstl().parseStl(record.path, { withThumbnail: true, withMeta: false })
+            : await model3mf().parse3mf(record.path, { withThumbnail: true, withMeta: false });
         } catch (e) {
           // 解析失败（含解析模块暂不可用）降级为占位图，而非中断调用方
-          console.warn('解析 3MF 失败，改用占位图：' + record.path + ' · ' + (e && e.message ? e.message : String(e)));
+          console.warn('解析模型失败，改用占位图：' + record.path + ' · ' + (e && e.message ? e.message : String(e)));
           pr = null;
         }
       }

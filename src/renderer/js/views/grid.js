@@ -15,8 +15,8 @@ import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
-import { motionEnabled, enterView, flyIn, flyInBatch, cancelFlyIn } from '../components/motion.js';
-import { computeMosaic, mosaicEnabled, flyEnabled } from '../components/size-mosaic.js';
+import { motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn } from '../components/motion.js';
+import { computeMosaic, mosaicEnabled, flyEnabled, mosaicMetricOf } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const PRINT_STATUS = {
@@ -67,19 +67,34 @@ let thumbIO = null;
  * appendMore 追加的卡片必须查同一张表，否则滚动时前面的卡会变档。
  */
 let activeMosaic = null;
-let mosaicCache = { source: null, map: null };
+let mosaicCache = { source: null, metric: 'size', map: null };
 function refreshMosaic() {
   if (!mosaicEnabled(state)) {
     activeMosaic = null;
-    mosaicCache = { source: null, map: null };
+    mosaicCache = { source: null, metric: 'size', map: null };
     return null;
   }
   const all = visibleItems();
-  if (mosaicCache.source !== all || !mosaicCache.map) {
-    mosaicCache = { source: all, map: computeMosaic(all, {}) };
+  const metric = mosaicMetricOf(state);
+  if (mosaicCache.source !== all || mosaicCache.metric !== metric || !mosaicCache.map) {
+    mosaicCache = { source: all, metric, map: computeMosaic(all, { metric }) };
   }
   activeMosaic = mosaicCache.map;
   return activeMosaic;
+}
+
+/** 47 · 根据 #content 实际可用宽度与 --card-w 同步列数档位，避免窄屏/大滑块下 xl(span 3) 横向溢出 */
+function syncMosaicCols(content) {
+  const root = document.documentElement;
+  if (!mosaicEnabled(state) || !content) {
+    delete root.dataset.mosaicCols;
+    return;
+  }
+  const w = content.clientWidth || 0;
+  if (!(w > 0)) return;
+  const cw = Math.max(120, Number(state.cardSize) || 220);
+  const cols = Math.max(1, Math.floor((w - 48 + 16) / (cw + 16)));
+  root.dataset.mosaicCols = cols <= 2 ? 'narrow' : (cols === 3 ? 'medium' : 'wide');
 }
 /**
  * 普通视图里「内容完全相同」的重复模型只显示一张卡（折叠），避免 P55_Logo 这类
@@ -450,6 +465,8 @@ function cardHtml(m) {
 
   const badges = ['<span class="badge status-' + st + tr('" data-act="status" title="点击切换打印状态">') +
     PRINT_STATUS[st].label + '</span>'];
+  const isStl = m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''));
+  if (isStl) badges.push('<span class="badge badge-stl" title="' + escapeHtml(tr('STL 三角网格模型')) + '">STL</span>');
   // 失效记录不会出现在普通视图（见 library.query），所以这里不再画「失效」徽标
   if (m.status === 'error') badges.push(tr('<span class="badge badge-warn">解析失败</span>'));
   if (m.duplicateGroup) {
@@ -500,7 +517,7 @@ function cardSig(m) {
     ...(Array.isArray(meta.filamentFaceCounts) ? meta.filamentFaceCounts : [])
       .map((f) => (f && f.color ? f.color + ':' + (f.faces || 0) : '')),
   ].join(',');
-  return [m.id, m.title || m.fileName || '', m.thumbnail || '', m.size,
+  return [m.id, m.title || m.fileName || '', m.format || m.ext || '', m.thumbnail || '', m.size,
     m.printStatus, m.status, m.duplicateGroup || '', m.categoryId || '',
     // 分类色也要进指纹：卡片底色读的是 --cat-color，改颜色但不改名字时必须重画这张卡
     cat ? cat.name : '', cat ? (cat.color || '') : '',
@@ -613,6 +630,7 @@ export function applyViewClass() {
   if (state.view === 'list') ensureAllQuickBars(content);
   // 网格/列表切换会改变媒体框比例：缩略图的 cover/contain 要重判
   refitThumbs(content);
+  syncMosaicCols(content);
 }
 
 // 轻量诊断计数：走查探针据此量化「全量重建 vs 增量替换」，常态开销只有一次 performance.now()
@@ -689,9 +707,8 @@ function appendMore() {
   observeThumbs(content);
   syncSelectionDom();
   refitThumbs(added);
-  // 42/46 · 滚动追加的批次也飞入：这是全局动效，不只在「进入视图」时播。
-  // 不锁滚动容器、不因滚动取消（用户正在滚），所以走 flyInBatch。
-  // 46 · 开关独立于「卡片大小拼贴」：拼贴关掉也照播。
+  // 42/46/47 · 滚动追加的批次也飞入：落在当前视口里的立刻播，落在视口下方的由 flyInBatch
+  // 转交给 observeScrollFly，等用户真正滚到那一行时再丝滑飞入。
   if (added.length && flyEnabled(state)) {
     flyInBatch(added, { container: content });
   }
@@ -729,6 +746,7 @@ function onResizeFill() {
   fillToScrollable();
   // 窗口缩放会改变卡片/媒体框比例：缩略图的 cover/contain 要重判
   refitThumbs();
+  syncMosaicCols(qs('#content'));
 }
 
 /**
@@ -769,6 +787,7 @@ export function renderGrid(opts = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const cls = gridCls();
   document.documentElement.style.setProperty('--card-w', state.cardSize + 'px');
+  syncMosaicCols(content);
 
   // 大库分批渲染：只画前 renderedCount 张，滚到底再由 appendMore() 追加。
   // 2000 个模型一次性 innerHTML 会产生十几万个节点，首屏明显卡；
@@ -860,6 +879,11 @@ export function renderGrid(opts = {}) {
     if (typeof window !== 'undefined' && window.__printshelfRender) {
       window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
     }
+  }
+  // 47 · 为所有落在首屏下方的卡片挂上连续滚动飞入观察器：
+  // 无论首屏 PAGE_SIZE=120 还是后续 appendMore 追加，只要往下滚，每一行进入视口的卡片都会持续飞入。
+  if (flyEnabled(state) && state.view === 'grid') {
+    observeScrollFly(qsa('.card', content), content);
   }
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) {
@@ -1002,9 +1026,11 @@ function handleAct(act, el, card, e) {
   const m = findItem(id) || {};
   switch (act) {
     case 'fav':
+      if (el) microSpring(el, 'star');
       api.update(id, { favorite: !m.favorite }).then(() => emitRefresh('fav')).catch(() => {});
       break;
     case 'status':
+      if (el) microSpring(el, 'pop');
       api.setPrintStatus([id], nextStatus(m.printStatus)).then(() => emitRefresh('status')).catch(() => {});
       break;
     case 'open': openModels([id]); break;

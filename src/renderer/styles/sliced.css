@@ -122,13 +122,177 @@
   white-space: nowrap;
 }
 
-/* 切片卡片只有 3 个动作，不抢满整条；居中更接近“全部模型”的视觉重心。 */
+/* 切片卡片主操作按钮：高亮「发送到打印机」按钮（与模型库 .q-open 同视觉层级） */
 .sliced-card .card-quick {
   justify-content: center;
 }
 
 .sliced-card .card-quick button {
   flex: 0 0 28px;
+}
+
+.sliced-card .card-quick button.q-print {
+  flex: 0 0 32px;
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+.sliced-card .card-quick button.q-print:hover {
+  background: var(--accent-hover);
+  color: var(--accent-text);
+}
+
+/* ---- 悬停一键打印二层菜单（.qprint-pop，复用 .qpop 基础壳） ---- */
+.qprint-pop {
+  width: 296px;
+  padding: 6px;
+}
+.qprint-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.qprint-head strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.qprint-head small {
+  font-size: 11px;
+  color: var(--text-mute);
+}
+.qprint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.qprint-item {
+  align-items: center;
+}
+.qprint-item.is-offline {
+  opacity: .56;
+}
+.qprint-led {
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+}
+.qp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: block;
+  background: var(--text-mute);
+}
+.qp-dot.is-idle { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+.qp-dot.is-busy { background: var(--info); box-shadow: 0 0 0 3px var(--info-soft); }
+.qp-dot.is-warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.qp-dot.is-off  { background: var(--text-mute); opacity: .5; }
+.qprint-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.qprint-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.qprint-tag.is-match { background: var(--success-soft); color: var(--success); }
+.qprint-tag.is-warn  { background: var(--warn-soft); color: var(--warn); }
+.qprint-empty {
+  padding: 14px 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.qprint-empty p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* ---- 选盘与发送确认弹窗 ---- */
+.qprint-dlg-sub {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  word-break: break-all;
+}
+.qprint-plates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 10px;
+}
+.qprint-plate-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--t-fast) var(--ease-ui), background var(--t-fast) var(--ease-ui), transform var(--dur-tap) var(--ease-ui);
+}
+.qprint-plate-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+.qprint-plate-btn strong { font-size: 13px; }
+.qprint-plate-btn span { font-size: 11px; color: var(--text-dim); }
+.qprint-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.qprint-confirm-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  font-size: 12.5px;
+}
+.qprint-confirm-row span { color: var(--text-dim); flex-shrink: 0; }
+.qprint-confirm-row strong { color: var(--text); text-align: right; word-break: break-all; }
+.qprint-confirm-tip {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.qprint-confirm-warn {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--st-queued-fg);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qprint-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  margin-top: 2px;
 }
 
 /* 多盘徽标和“已切片”并排；长标题不把徽标挤出去。 */

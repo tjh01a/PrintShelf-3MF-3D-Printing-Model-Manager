@@ -68,6 +68,7 @@ function place() {
   left = Math.max(margin, Math.min(left, window.innerWidth - WIDTH - margin));
   const below = window.innerHeight - r.bottom;
   const flip = below < 260 && r.top > 260;
+  pop.dataset.dir = flip ? 'up' : 'down';
   pop.style.left = Math.round(left) + 'px';
   if (flip) {
     pop.style.top = 'auto';

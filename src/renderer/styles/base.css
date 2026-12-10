@@ -101,13 +101,18 @@
   --t-slow: 220ms;
   --ease: ease;
 
-  /* 新增动效专用令牌（docs/11）：既有 transition 继续读 --ease，不改动它们的手感；
+  /* 新增动效专用令牌（docs/11 & Motion 2.0）：既有 transition 继续读 --ease，不改动它们的手感；
      只有 motion.css / motion.js 的新动效使用下面这些，语义化命名便于统一 A/B。 */
   --ease-ui: cubic-bezier(.2, .7, .3, 1);
+  --ease-spring: cubic-bezier(.22, 1.12, .36, 1);
+  --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
+  --ease-snap: cubic-bezier(.2, .9, .2, 1);
   --dur-tap: 80ms;
+  --dur-micro: 120ms;
   --dur-feedback: 160ms;
   --dur-enter: 180ms;
   --dur-surface: 160ms;
+  --dur-spring: 220ms;
 }
 
 /* --------------------------------------------------------------------------
@@ -181,13 +186,18 @@ html[data-theme="dark"] {
   --t-slow: 220ms;
   --ease: ease;
 
-  /* 新增动效专用令牌（docs/11）：既有 transition 继续读 --ease，不改动它们的手感；
+  /* 新增动效专用令牌（docs/11 & Motion 2.0）：既有 transition 继续读 --ease，不改动它们的手感；
      只有 motion.css / motion.js 的新动效使用下面这些，语义化命名便于统一 A/B。 */
   --ease-ui: cubic-bezier(.2, .7, .3, 1);
+  --ease-spring: cubic-bezier(.22, 1.12, .36, 1);
+  --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
+  --ease-snap: cubic-bezier(.2, .9, .2, 1);
   --dur-tap: 80ms;
+  --dur-micro: 120ms;
   --dur-feedback: 160ms;
   --dur-enter: 180ms;
   --dur-surface: 160ms;
+  --dur-spring: 220ms;
 }
 
 /* --------------------------------------------------------------------------

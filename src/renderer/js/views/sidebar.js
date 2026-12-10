@@ -11,6 +11,7 @@ import { setCategory, addTag as addTagTo, createCategoryWith, createTagWith, pic
 import { flyToTarget } from '../components/dropfx.js';
 import { openFilaments } from './filaments.js';
 import { openDeviceHub } from './device-hub.js';
+import { glideNavIndicator } from '../components/motion.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const SMART_VIEWS = [
@@ -50,7 +51,7 @@ const DEFAULT_TAG_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899
 const BROWSE_FILTER_KEYS = [
   'keyword', 'categoryId', 'tagIds', 'tagMode', 'printStatuses', 'favoritesOnly', 'ratingMin',
   'folderId', 'statuses', 'printedFrom', 'printedTo', 'createdFrom', 'createdTo',
-  'colorHues', 'filamentTypes', 'minColors', 'colorsCount', 'sizeMin', 'sizeMax', 'author',
+  'colorHues', 'filamentTypes', 'minColors', 'colorsCount', 'sizeMin', 'sizeMax', 'author', 'format',
 ];
 function withoutBrowseFilters(q, keep = []) {
   const next = { ...(q || {}) };
@@ -159,11 +160,18 @@ export function renderSidebar() {
   const lib = qs('#nav-library');
   // flashCategory 是一次性动效标记：它强制重渲染，但不写进签名，避免下次平白多刷一轮
   if (sig === lastNavSig && !state.flashCategory && lib && lib.children.length) return;
+  const sidebarEl = qs('#sidebar');
+  const prevActive = sidebarEl ? sidebarEl.querySelector('.nav-item.active') : null;
+  const prevRect = prevActive ? prevActive.getBoundingClientRect() : null;
   lastNavSig = sig;
   renderLibrary();
   renderCategories();
   renderTags();
   renderViews();
+  if (sidebarEl && prevRect) {
+    const nextActive = sidebarEl.querySelector('.nav-item.active');
+    if (nextActive) glideNavIndicator(sidebarEl, prevRect, nextActive);
+  }
 }
 
 function onClick(e) {

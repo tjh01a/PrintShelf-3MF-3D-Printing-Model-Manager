@@ -119,6 +119,9 @@ function renderFolders() {
         sw(tr('计算内容哈希（精确去重）'), scan.hashEnabled !== false, 'data-bind="scan.hashEnabled" data-kind="bool"')
       ) +
       row(
+        sw(tr('同时扫描 STL 模型文件（自动渲染 3D 预览图）'), scan.includeStl !== false, 'data-bind="scan.includeStl" data-kind="bool"')
+      ) +
+      row(
         sw(tr('后台比对同款缩略图（识别同款变体）'), scan.shapePrint !== false, 'data-bind="scan.shapePrint" data-kind="bool"')
       ) +
       row(
@@ -392,9 +395,10 @@ function renderAppearance() {
   const followSystem = ui.motionFollowSystem === true;
   const language = ui.language === 'en-US' ? 'en-US' : 'zh-CN';
   const region = ['auto', 'cn', 'global'].includes(ui.makerWorldRegion) ? ui.makerWorldRegion : 'auto';
-  // 42 · 卡片大小拼贴（Beta）：默认关闭；关掉时下面的飞入开关置灰。
+  // 42 · 卡片大小拼贴（Beta）：默认关闭；飞入开关已独立。
   const mosaic = ui.sizeMosaic === true;
   const mosaicFly = ui.sizeMosaicFly !== false;
+  const mosaicMetric = ui.sizeMosaicMetric === 'plates' ? 'plates' : 'size';
   return sec(tr('外观'),
     row(
       field(tr('主题'), '<select class="select" data-bind="ui.theme" data-kind="string">' +
@@ -462,6 +466,13 @@ function renderAppearance() {
   sec(tr('卡片大小拼贴（Beta）'),
     row(
       sw(tr('按文件大小自动排布卡片（Beta）'), mosaic, 'data-bind="ui.sizeMosaic" data-kind="bool"')
+    ) +
+    row(
+      field(tr('拼贴依据'),
+        '<select class="select" data-bind="ui.sizeMosaicMetric" data-kind="string"' + (mosaic ? '' : ' disabled') + '>' +
+          opt('size', tr('按文件大小'), mosaicMetric) +
+          opt('plates', tr('按分盘数（全单盘自动回退大小）'), mosaicMetric) +
+        '</select>')
     ) +
     tr('<p class="hint">卡片大小按 3MF 文件大小自动分四档，文件越大卡片越大，大卡小卡会互相咬合。') +
       tr('只作用于模型库的网格视图；列表视图、切片模型、重复 / 变体 / 回执等视图不受影响。') +
@@ -1123,14 +1134,16 @@ function applyUI(key, value) {
     applyCardSize(value);
   } else if (key === 'cardDepth') {
     applyCardDepth(value);
-  } else if (key === 'sizeMosaic') {
-    applyMosaic(value === true);
-    // 主开关变了：设置页要重画一次（飞入开关已独立，不再有置灰联动）
-    renderContent();
+  } else if (key === 'sizeMosaic' || key === 'sizeMosaicMetric') {
+    if (key === 'sizeMosaic') {
+      applyMosaic(value === true);
+      renderContent();
+    }
     // 「settings」是轻量刷新（只改 className，不会重画卡片），这里显式通知主区重排一次
     window.dispatchEvent(new CustomEvent('shelf:mosaic-changed'));
   } else if (key === 'sizeMosaicFly') {
-    // 只影响下一次进入模型库 / 滚动追加时播不播动画，不需要重绘
+    // 立即同步当前页面的滚动飞入观察器（开 → 立刻挂上，关 → 立刻收掉）
+    window.dispatchEvent(new CustomEvent('shelf:mosaic-changed'));
   } else if (key === 'showStats') {
     const bar = el('stats-bar');
     if (bar) bar.hidden = !value;

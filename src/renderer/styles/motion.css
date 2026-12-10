@@ -410,3 +410,150 @@ html[data-motion-effective="reduced"] .stat.bump .stat-value {
     animation-duration: 160ms !important;
   }
 }
+
+/* ==========================================================================
+   7. Motion 2.0 · 简约灵动微交互（2026-12-10）
+   审美：克制的物理感 + 空间连续性 + 轻呼吸生命感。
+   硬约束：全部仅动 transform / opacity，由 html[data-motion-effective="full"]
+   严格门控；reduced 与 off 档自动降级/零开销。
+   ========================================================================== */
+
+/* 7.1 网格卡片：缩略图极克制呼吸放大 + 顶部 1px 玻璃微高光 */
+html[data-motion-effective="full"] .content-grid .card {
+  position: relative;
+}
+html[data-motion-effective="full"] .content-grid .card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .65), transparent);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity var(--dur-enter) var(--ease-out-expo);
+}
+html[data-theme="dark"][data-motion-effective="full"] .content-grid .card::before {
+  background: linear-gradient(90deg, transparent, rgba(165, 180, 252, .38), transparent);
+}
+html[data-motion-effective="full"] .content-grid .card:hover::before {
+  opacity: 1;
+}
+html[data-motion-effective="full"] .content-grid .card .card-img {
+  transition: transform var(--dur-spring) var(--ease-out-expo);
+  will-change: auto;
+}
+html[data-motion-effective="full"] .content-grid .card:hover .card-img {
+  transform: scale(1.032);
+}
+
+/* 7.2 收藏星标与快捷按钮灵动反馈 */
+html[data-motion-effective="full"] .card-fav {
+  transition: transform var(--dur-micro) var(--ease-spring), opacity var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui), background-color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .card-fav:hover {
+  transform: scale(1.1);
+}
+html[data-motion-effective="full"] .card-fav:active {
+  transform: scale(.9);
+}
+
+/* 7.3 悬停二层菜单（切片打开 / 一键打印）：方向感知弹性伸展 */
+html[data-motion-effective="full"] .qpop[data-dir="down"] {
+  transform-origin: top center;
+  animation: qpop-down var(--dur-enter) var(--ease-out-expo) both;
+}
+html[data-motion-effective="full"] .qpop[data-dir="up"] {
+  transform-origin: bottom center;
+  animation: qpop-up var(--dur-enter) var(--ease-out-expo) both;
+}
+@keyframes qpop-down {
+  from { opacity: 0; transform: translateY(-6px) scale(.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes qpop-up {
+  from { opacity: 0; transform: translateY(6px) scale(.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+html[data-motion-effective="full"] .qpop-item {
+  transition: background-color var(--dur-micro) var(--ease-ui), transform var(--dur-micro) var(--ease-ui);
+}
+html[data-motion-effective="full"] .qpop-item:hover {
+  transform: translateX(2px);
+}
+
+/* 7.4 筛选面板 / 详情抽屉 / 批量浮条 / 弹窗：指数丝滑进出 */
+html[data-motion-effective="full"] #filter-panel:not([hidden]) {
+  transform-origin: top right;
+  animation: qpop-down var(--dur-enter) var(--ease-out-expo) both;
+}
+html[data-motion-effective="full"] #detail:not([hidden]) {
+  animation: detail-slide-in var(--dur-spring) var(--ease-out-expo) both;
+}
+@keyframes detail-slide-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+html[data-motion-effective="full"] #bulkbar:not([hidden]) {
+  animation: bulkbar-rise var(--dur-spring) var(--ease-spring) both;
+}
+@keyframes bulkbar-rise {
+  from { opacity: 0; transform: translate(-50%, 14px) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+html[data-motion-effective="full"] .modal,
+html[data-motion-effective="full"] .settings-window {
+  animation-timing-function: var(--ease-out-expo);
+}
+
+/* 7.5 侧栏激活指示条（由 motion.js glideNavIndicator 驱动纯 transform 滑动） */
+#sidebar {
+  position: relative;
+}
+#sidebar[data-gliding="1"] .nav-item.active::before {
+  opacity: 0;
+}
+.nav-glide-bar {
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 18px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 5;
+}
+
+/* 7.6 导航项与筛选胶囊：轻盈触感 */
+html[data-motion-effective="full"] .chip,
+html[data-motion-effective="full"] .tag-chip {
+  transition: transform var(--dur-micro) var(--ease-spring), background-color var(--t-fast) var(--ease-ui), border-color var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .chip:active,
+html[data-motion-effective="full"] .tag-chip:active {
+  transform: scale(.94);
+}
+html[data-motion-effective="full"] #view-switch button {
+  transition: background-color var(--dur-enter) var(--ease-snap), color var(--dur-enter) var(--ease-snap), transform var(--dur-tap) var(--ease-ui);
+}
+
+/* 7.7 实时打印设备生命感：运行中状态灯极柔呼吸（低频、仅 opacity） */
+html[data-motion-effective="full"] .qp-dot.is-busy,
+html[data-motion-effective="full"] .mon-card[data-state="printing"] .mon-dot {
+  animation: led-breathe 2.4s ease-in-out infinite;
+}
+@keyframes led-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .45; }
+}
+
+/* off 档总保险：彻底静音一切 Motion 2.0 规则 */
+html[data-motion-effective="off"] .content-grid .card:hover .card-img,
+html[data-motion-effective="off"] .card-fav:hover,
+html[data-motion-effective="off"] .qpop-item:hover {
+  transform: none;
+}
+html[data-motion-effective="off"] .nav-glide-bar { display: none; }
+

@@ -283,6 +283,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       if (err) throw new Error('打开切片文件失败：' + err);
       return { ok: true, path: rec.path };
     },
+    slicedSendToPrinter: (payload) => services.slicedSendToPrinter(payload || {}),
 
     // ---------------- 缩略图 ----------------
     thumbRegenerate: (ids, force) => services.thumbRegenerate(ids, force),

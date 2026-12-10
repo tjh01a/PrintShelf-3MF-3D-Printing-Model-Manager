@@ -2857,7 +2857,28 @@ html[data-mosaic="on"] .card[data-tier] .card-info { flex: 0 0 auto; }
 html[data-mosaic="on"] .card-extra { display: none; }
 html[data-mosaic="on"] .card[data-tier="l"] .card-extra,
 html[data-mosaic="on"] .card[data-tier="xl"] .card-extra { display: flex; }
-html[data-mosaic="on"] .card[data-tier="xl"] .card-title { -webkit-line-clamp: 3; font-size: 15px; }
+html[data-mosaic="on"] .card[data-tier="l"] .card-title { -webkit-line-clamp: 2; font-size: 14px; font-weight: 600; }
+html[data-mosaic="on"] .card[data-tier="xl"] .card-title { -webkit-line-clamp: 3; font-size: 15.5px; font-weight: 600; letter-spacing: -.01em; }
+/* 大卡底图加极轻的底部渐隐暗角，保证色板与快捷条在浅色缩略图上同样清晰 */
+html[data-mosaic="on"] .card[data-tier="l"] .card-media::after,
+html[data-mosaic="on"] .card[data-tier="xl"] .card-media::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 44px;
+  background: linear-gradient(to top, rgba(15, 23, 42, .22), transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+html[data-mosaic="on"] .card[data-tier="l"] .card-colors,
+html[data-mosaic="on"] .card[data-tier="xl"] .card-colors,
+html[data-mosaic="on"] .card[data-tier="l"] .card-quick,
+html[data-mosaic="on"] .card[data-tier="xl"] .card-quick { z-index: 3; }
+/* 47 · 按实际列数动态限宽：即使用户把卡片尺寸滑块拉大或缩窄窗口，也绝不横向溢出 */
+html[data-mosaic="on"][data-mosaic-cols="medium"] .card[data-tier="xl"] { grid-column: span 2; grid-row: span 3; }
+html[data-mosaic="on"][data-mosaic-cols="narrow"] .card[data-tier="xl"] { grid-column: span 2; grid-row: span 2; }
+html[data-mosaic="on"][data-mosaic-cols="narrow"] .card[data-tier="l"] { grid-column: span 2; grid-row: span 2; }
+html[data-mosaic="on"][data-mosaic-cols="narrow"] .card[data-tier="m"][data-shape="wide"] { grid-column: span 2; grid-row: span 2; }
 /* 窄屏没有 3 列可跨：巨块降级成 2 列，避免横向溢出 */
 @media (max-width: 900px) {
   html[data-mosaic="on"] .card[data-tier="xl"] { grid-column: span 2; grid-row: span 3; }
@@ -2877,6 +2898,18 @@ html[data-mosaic="on"] .card[data-tier="xl"] .card-title { -webkit-line-clamp: 3
   border: 1px solid var(--border);
   border-radius: 999px;
   white-space: nowrap;
+}
+
+.badge-stl {
+  background: rgba(15, 23, 42, .74);
+  color: #e2e8f0;
+  font-weight: 600;
+  letter-spacing: .04em;
+  backdrop-filter: blur(6px);
+}
+html[data-theme="dark"] .badge-stl {
+  background: rgba(56, 189, 248, .22);
+  color: #7dd3fc;
 }
 
 /* 42 · 飞入动画期间：卡片从容器外飞入，transform 撑出来的溢出区不能变成可滚动区域。

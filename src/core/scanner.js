@@ -11,6 +11,7 @@ const utils = require('./utils');
 const corePaths = require('./paths');
 const { IGNORE_DIRS, MAX_FILE_SIZE } = require('./constants');
 const model3mf = require('./model3mf');
+const modelstl = require('./modelstl');
 const ScanWorkerPool = require('./scan-worker-pool');
 const duplicates = require('./duplicates');
 const classify = require('./classify');
@@ -27,6 +28,7 @@ const DEFAULT_OPTIONS = {
   maxDepth: 12,
   hashEnabled: true,
   parseMeta: true,
+  includeStl: true,
 };
 
 /**
@@ -114,10 +116,16 @@ class Scanner extends EventEmitter {
         });
       } catch (_) { /* worker 崩了：本文件按主线程重试 */ }
     }
-    const parseResult = await model3mf.parse3mf(item.path, {
-      withThumbnail: true,
-      withMeta: opts.parseMeta !== false,
-    });
+    const isStl = utils.isModelStl(item.path);
+    const parseResult = isStl
+      ? await modelstl.parseStl(item.path, {
+        withThumbnail: true,
+        withMeta: opts.parseMeta !== false,
+      })
+      : await model3mf.parse3mf(item.path, {
+        withThumbnail: true,
+        withMeta: opts.parseMeta !== false,
+      });
     let hash = null;
     if (opts.hashEnabled) {
       try { hash = await utils.hashFile(item.path); } catch (_) { hash = null; }
@@ -244,9 +252,10 @@ class Scanner extends EventEmitter {
    * 不 walk 目录、不做 missing 检测，解析/缩略图/写库仍走同一套 _run 逻辑。
    */
   async scanFiles(filePaths) {
+    const opts = this._effectiveOptions();
     const list = (Array.isArray(filePaths) ? filePaths : [filePaths])
       .map((p) => utils.normalizePath(p))
-      .filter((p) => p && utils.isModel3mf(p));
+      .filter((p) => p && utils.isModelFile(p, { includeStl: opts.includeStl !== false }));
     if (!list.length) return { added: 0, updated: 0, unchanged: 0, missing: 0, removed: 0, failed: 0, duration: 0, files: [] };
     const settings = (typeof this.store.getSettings === 'function' && this.store.getSettings()) || {};
     const folders = (settings.folders || []).filter((f) => f && f.enabled !== false);
@@ -340,7 +349,7 @@ class Scanner extends EventEmitter {
             continue;
           }
           if (!de.isFile()) continue;
-          if (!utils.isModel3mf(de.name)) continue;         // 只收普通 .3mf；.gcode.3mf 归切片模型
+          if (!utils.isModelFile(de.name, { includeStl: opts.includeStl !== false })) continue; // 普通 .3mf 与 .stl；.gcode.3mf 归切片模型
           diskFiles.push({ path: full, name: de.name });
         }
       };
@@ -456,6 +465,7 @@ class Scanner extends EventEmitter {
           const id = utils.sha1(pk).slice(0, 20);
 
           const brokenKind = brokenKindOf(parseResult, item.path);
+          const fmt = utils.modelFormatOf(item.path);
 
           // 基于旧记录展开，保留全部人工字段；写回时还会跟当前库再合并一次。
           const record = {
@@ -464,7 +474,8 @@ class Scanner extends EventEmitter {
             id,
             path: item.path,
             fileName,
-            ext: '3mf',
+            ext: fmt,
+            format: fmt,
             folderId: item.folderId,
             relativePath: item.relativePath,
             size: item.size,
@@ -476,7 +487,7 @@ class Scanner extends EventEmitter {
             missingSince: null,
             parseError: parseResult.ok
               ? (brokenKind ? (quarantine.BROKEN_MESSAGES[brokenKind] || '文件结构异常') : null)
-              : (parseResult.error || '解析 3MF 失败'),
+              : (parseResult.error || (fmt === 'stl' ? '解析 STL 失败' : '解析 3MF 失败')),
             parseErrorKind: brokenKind,
             meta: parseResult.meta,
             thumbSource: parseResult.thumbnail ? parseResult.thumbnail.entry : null,

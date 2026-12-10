@@ -724,28 +724,82 @@ class PrinterService extends EventEmitter {
     return { ok: true };
   }
 
+  /** 从 .gcode.3mf 中抽取目标盘的纯 .gcode 到临时文件（供 Moonraker/Klipper 直接开打） */
+  _extractPlateGcode(filePath, plateIndex = 1) {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip(filePath);
+    const want = Math.max(1, Math.round(Number(plateIndex) || 1));
+    const entries = zip.getEntries().filter((e) => e && !e.isDirectory && /\.gcode$/i.test(String(e.entryName || '')));
+    if (!entries.length) throw new Error('该 .gcode.3mf 中没有找到可打印的 .gcode 条目');
+    const exactRe = new RegExp('(^|[\\/])plate_' + want + '\\.gcode$', 'i');
+    const entry = entries.find((e) => exactRe.test(String(e.entryName || ''))) || entries[0];
+    const base = path.basename(filePath).replace(/\.gcode\.3mf$/i, '').replace(/\.3mf$/i, '')
+      .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 80) || 'print';
+    const remoteName = entries.length > 1 ? (base + '_p' + want + '.gcode') : (base + '.gcode');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-send-'));
+    const tmpPath = path.join(tmpDir, remoteName);
+    fs.writeFileSync(tmpPath, entry.getData());
+    return {
+      tmpPath,
+      remoteName,
+      cleanup() { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {} },
+    };
+  }
+
   /** 上传文件并可选立即开始打印。 */
   async sendJob(id, filePath, opts = {}) {
     const p = this.get(id);
     if (!p) throw new Error('找不到这台打印机');
     if (!filePath || !fs.existsSync(filePath)) throw new Error('找不到要发送的文件：' + (filePath || ''));
+    const plateIndex = Math.max(1, Math.round(Number(opts.plateIndex) || 1));
     if (p.kind === 'snapmaker') {
       const mk = new Moonraker({ host: p.ip, port: p.port || 7125 });
-      const r = await mk.upload(filePath, path.basename(filePath), opts.start !== false);
-      setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 1200);
-      return r || { ok: true, started: opts.start !== false };
+      let uploadPath = filePath;
+      let uploadName = path.basename(filePath);
+      let cleanup = null;
+      if (/\.gcode\.3mf$/i.test(filePath) || /\.3mf$/i.test(filePath)) {
+        const ex = this._extractPlateGcode(filePath, plateIndex);
+        uploadPath = ex.tmpPath;
+        uploadName = ex.remoteName;
+        cleanup = ex.cleanup;
+      }
+      try {
+        const r = await mk.upload(uploadPath, uploadName, opts.start !== false);
+        setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 1200);
+        return { ...(r && typeof r === 'object' ? r : {}), ok: true, uploaded: uploadName, plateIndex, started: opts.start !== false };
+      } finally {
+        if (cleanup) cleanup();
+      }
     }
     if (p.kind === 'bambu') {
+      const ent = this._bambu.get(p.id);
+      const liveLan = ent && ent.via === 'lan' && ent.client && ent.client.connected ? ent.client : null;
       const a = createAdapter({
         id: p.id, kind: 'bambu', ip: p.ip, serial: p.serial, accessCode: p.accessCode, model: p.model,
       });
-      try { await a.connect(); return await a.sendJob(filePath, opts); }
-      finally { try { await a.disconnect(); } catch (_) { /* 忽略 */ } }
+      try {
+        if (!liveLan) await a.connect();
+        return await a.sendJob(filePath, { ...opts, plateIndex, client: liveLan });
+      } finally {
+        if (!liveLan) { try { await a.disconnect(); } catch (_) { /* 忽略 */ } }
+      }
     }
     const a = this._ensureAdapter(p);
-    const r = await a.sendJob(filePath, opts);
-    setTimeout(() => { this._pollAdapter(p).catch(() => {}); }, 1200);
-    return r;
+    let uploadPath = filePath;
+    let cleanup = null;
+    if ((p.kind === 'moonraker' || p.kind === 'creality' || p.adapter === 'moonraker')
+      && (/\.gcode\.3mf$/i.test(filePath) || /\.3mf$/i.test(filePath))) {
+      const ex = this._extractPlateGcode(filePath, plateIndex);
+      uploadPath = ex.tmpPath;
+      cleanup = ex.cleanup;
+    }
+    try {
+      const r = await a.sendJob(uploadPath, { ...opts, plateIndex });
+      setTimeout(() => { this._pollAdapter(p).catch(() => {}); }, 1200);
+      return r;
+    } finally {
+      if (cleanup) cleanup();
+    }
   }
 
   /** 单台测试连接，返回可读结论 */

@@ -62,6 +62,19 @@ function isSlicedFile(p) {
 function isModel3mf(p) {
   return /\.3mf$/i.test(String(p || '')) && !isSlicedFile(p);
 }
+/** 原生 .stl 模型文件。 */
+function isModelStl(p) {
+  return /\.stl$/i.test(String(p || ''));
+}
+/** 统一判定是否为模型库可收纳的模型文件（3MF / STL）。 */
+function isModelFile(p, { includeStl = true } = {}) {
+  if (isModel3mf(p)) return true;
+  if (includeStl !== false && isModelStl(p)) return true;
+  return false;
+}
+function modelFormatOf(p) {
+  return isModelStl(p) ? 'stl' : '3mf';
+}
 
 
 /** 归一化文件名，用于"疑似重复"判定 */
@@ -145,6 +158,6 @@ async function mapLimit(items, limit, worker) {
 module.exports = {
   sha1, sha1Buffer, hashFile, now, uid, normalizePath, pathKey,
   safeFileName, baseName, extName, similarNameKey, escapeRegExp, clamp,
-  isSlicedFile, isModel3mf,
+  isSlicedFile, isModel3mf, isModelStl, isModelFile, modelFormatOf,
   formatBytes, formatDate, formatRelative, debounce, withTimeout, mapLimit,
 };

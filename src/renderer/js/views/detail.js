@@ -279,15 +279,32 @@ function render(m) {
           '</div>' +
         '</div>' +
       '</div>' +
-      tr('<h4 class="section-title">3MF 内信息</h4>') +
-      '<div class="meta-grid">' +
-        metaCell(tr('对象数'), meta.objectCount) +
-        metaCell(tr('盘数 / 层数'), meta.plateCount) +
-        metaCell(tr('耗材数'), meta.filamentCount) +
-        metaCell(tr('打印机型号'), meta.printerModel) +
-        metaCell(tr('切片器版本'), meta.slicerVersion) +
-        metaCell(tr('是否多色'), meta.hasMultiColor == null ? null : (meta.hasMultiColor ? tr('是') : tr('否'))) +
-      '</div>' +
+      ((m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.path || m.fileName || '')))
+        ? (
+          '<h4 class="section-title">' + escapeHtml(tr('STL 模型信息')) + '</h4>' +
+          '<div class="meta-grid">' +
+            metaCell(tr('文件格式'), meta.stlKind ? ('STL (' + String(meta.stlKind).toUpperCase() + ')') : 'STL') +
+            metaCell(tr('三角面数'), meta.triangleCount != null ? Number(meta.triangleCount).toLocaleString('zh-CN') : null) +
+            metaCell(tr('尺寸 (mm)'), Array.isArray(meta.bboxMm) && meta.bboxMm.length === 3
+              ? meta.bboxMm.map((v) => Number(v).toFixed(1)).join(' × ')
+              : null) +
+            metaCell(tr('估算体积'), meta.volumeMm3 != null && Number(meta.volumeMm3) > 0
+              ? (Number(meta.volumeMm3) / 1000).toFixed(2) + ' cm³'
+              : null) +
+            metaCell(tr('导出头信息'), meta.stlHeader) +
+          '</div>'
+        )
+        : (
+          tr('<h4 class="section-title">3MF 内信息</h4>') +
+          '<div class="meta-grid">' +
+            metaCell(tr('对象数'), meta.objectCount) +
+            metaCell(tr('盘数 / 层数'), meta.plateCount) +
+            metaCell(tr('耗材数'), meta.filamentCount) +
+            metaCell(tr('打印机型号'), meta.printerModel) +
+            metaCell(tr('切片器版本'), meta.slicerVersion) +
+            metaCell(tr('是否多色'), meta.hasMultiColor == null ? null : (meta.hasMultiColor ? tr('是') : tr('否'))) +
+          '</div>'
+        )) +
     '</div>'
   );
 

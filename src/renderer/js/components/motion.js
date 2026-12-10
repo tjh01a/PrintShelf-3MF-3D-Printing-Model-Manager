@@ -38,9 +38,14 @@ const EASE = (() => {
 const diag = (typeof window !== 'undefined')
   ? (window.__printshelfMotion = {
     level: 'full', effective: 'full', vt: 0, vtFallback: 0,
-    enter: 0, pulse: 0, fly: 0, flyCards: 0, lastReason: '',
+    enter: 0, pulse: 0, fly: 0, flyCards: 0, flyScroll: 0, flyScrollCards: 0,
+    spring: 0, glide: 0, lastReason: '',
   })
-  : { level: 'full', effective: 'full', vt: 0, vtFallback: 0, enter: 0, pulse: 0, fly: 0, flyCards: 0, lastReason: '' };
+  : {
+    level: 'full', effective: 'full', vt: 0, vtFallback: 0,
+    enter: 0, pulse: 0, fly: 0, flyCards: 0, flyScroll: 0, flyScrollCards: 0,
+    spring: 0, glide: 0, lastReason: '',
+  };
 
 /** 用户设置的档位；未设置 / 非法值一律按 full */
 export function motionLevel() {
@@ -161,6 +166,87 @@ export function pulse(el, kind = 'ok') {
 }
 
 /**
+ * Motion 2.0 · 触感微弹簧（收藏星标 / 状态徽标 / 计数变化）。
+ * full 档使用 2%–14% 克制微过冲；reduced 档纯透明度微闪；off 档零 animate()。
+ */
+export function microSpring(el, kind = 'pop') {
+  if (!el || typeof el.animate !== 'function') return null;
+  const l = effectiveLevel();
+  if (l === 'off') return null;
+  if (l === 'reduced') {
+    diag.spring++;
+    return el.animate([{ opacity: 1 }, { opacity: 0.62 }, { opacity: 1 }],
+      { duration: 140, easing: EASE, fill: 'none' });
+  }
+  const frames = kind === 'star'
+    ? [
+      { transform: 'scale(.82) rotate(-8deg)' },
+      { transform: 'scale(1.18) rotate(5deg)', offset: 0.55 },
+      { transform: 'scale(1) rotate(0deg)' },
+    ]
+    : [
+      { transform: 'scale(.92)' },
+      { transform: 'scale(1.08)', offset: 0.52 },
+      { transform: 'scale(1)' },
+    ];
+  diag.spring++;
+  return el.animate(frames, { duration: 210, easing: 'cubic-bezier(.22, 1.12, .36, 1)', fill: 'none' });
+}
+
+let glideAnim = null;
+
+/**
+ * Motion 2.0 · 侧栏激活项滑动指示条（纯 transform，零 Observer）。
+ * 滑动期间隐藏静态 .nav-item.active::before，并把 .nav-glide-bar 对齐到完全一致的
+ * 坐标与 3×18px 尺寸，结束后无缝交回 ::before，绝不会出现两条紫条重影。
+ */
+export function glideNavIndicator(sidebarEl, prevRect, nextEl) {
+  if (!sidebarEl || !nextEl || !prevRect || typeof nextEl.getBoundingClientRect !== 'function') return null;
+  const l = effectiveLevel();
+  if (l !== 'full') return null;
+  const nr = nextEl.getBoundingClientRect();
+  if (!(nr.height > 0) || !(prevRect.height > 0)) return null;
+  const dy = (prevRect.top + prevRect.height / 2) - (nr.top + nr.height / 2);
+  if (Math.abs(dy) < 2 || Math.abs(dy) > 900) return null;
+
+  if (glideAnim) {
+    try { glideAnim.cancel(); } catch (_) {}
+    glideAnim = null;
+  }
+
+  let bar = sidebarEl.querySelector('.nav-glide-bar');
+  if (!bar) {
+    bar = document.createElement('span');
+    bar.className = 'nav-glide-bar';
+    bar.setAttribute('aria-hidden', 'true');
+    sidebarEl.appendChild(bar);
+  }
+  const sr = sidebarEl.getBoundingClientRect();
+  const h = 18;
+  const top = nr.top - sr.top + sidebarEl.scrollTop + (nr.height - h) / 2;
+  const left = nr.left - sr.left;
+  bar.style.left = Math.round(left) + 'px';
+  bar.style.top = Math.round(top) + 'px';
+  bar.style.height = h + 'px';
+  bar.style.opacity = '1';
+  sidebarEl.dataset.gliding = '1';
+  diag.glide++;
+  const anim = bar.animate([
+    { transform: 'translateY(' + dy.toFixed(1) + 'px)' },
+    { transform: 'translateY(0px)' },
+  ], { duration: 190, easing: 'cubic-bezier(.2, .9, .2, 1)', fill: 'none' });
+  glideAnim = anim;
+  const done = () => {
+    if (glideAnim !== anim) return;
+    glideAnim = null;
+    if (bar.isConnected) bar.style.opacity = '0';
+    delete sidebarEl.dataset.gliding;
+  };
+  anim.finished.then(done, done);
+  return anim;
+}
+
+/**
  * 视图切换转场。update 必须是**同步**的 DOM 更新函数，回调内不得 await。
  *
  * 降级路径（都直接 update，不产生任何动画）：
@@ -221,8 +307,25 @@ export function motionDiag() {
 // ---------- 42 · 拼贴飞入（唯一允许 >220ms 的动效，且只在 full 档） ----------
 /** 正在进行的「进入视图」飞入；同一时间只允许一组，避免连点侧栏时动画叠加 */
 let flyHandle = null;
-/** 滚动追加批次的飞入句柄：可以有多组（连续滚就会连续追加），换视图时一起收掉 */
+/** 滚动追加/滚动入视批次的飞入句柄：可以有多组（连续滚就会连续播），换视图时一起收掉 */
 const appendHandles = new Set();
+/** 47 · 连续滚动飞入观察器（严格限定在 #content 容器内，不是全局 Mutation/ResizeObserver） */
+let scrollFlyIO = null;
+let scrollFlyContainer = null;
+let scrollFlySeen = new WeakSet();
+let scrollFlyGen = 0;
+let scrollFlyTimer = null;
+
+function stopScrollFly() {
+  scrollFlyGen++;
+  if (scrollFlyTimer) { clearTimeout(scrollFlyTimer); scrollFlyTimer = null; }
+  if (scrollFlyIO) {
+    try { scrollFlyIO.disconnect(); } catch (_) { /* 忽略 */ }
+    scrollFlyIO = null;
+  }
+  scrollFlyContainer = null;
+  scrollFlySeen = new WeakSet();
+}
 
 /** 只收「进入视图」那一组：追加批次和它互不干扰。 */
 function cancelEnterFlyIn() {
@@ -235,6 +338,7 @@ function cancelEnterFlyIn() {
 /** 立刻取消全部飞入（换视图 / 骨架屏 / 卸载）。没有进行中的动画时什么都不做。 */
 export function cancelFlyIn() {
   cancelEnterFlyIn();
+  stopScrollFly();
   if (!appendHandles.size) return;
   for (const h of Array.from(appendHandles)) {
     try { h.cancel(); } catch (_) { /* 同上 */ }
@@ -477,7 +581,9 @@ export function flyInBatch(cards, opts = {}) {
   const level = effectiveLevel();
   const list = Array.isArray(cards) ? cards.filter((c) => c && typeof c.animate === 'function') : [];
   const max = Number.isFinite(opts.maxCards) ? opts.maxCards : 60;
-  const margin = Number.isFinite(opts.margin) ? opts.margin : 1200;
+  // 只立刻播「已经落在当前视口内（少量外扩）」的新增卡片；其余落在视口下方的交给
+  // observeScrollFly，等用户真正往下滚到那一行时再飞入，避免在屏幕外提前播完。
+  const margin = Number.isFinite(opts.margin) ? opts.margin : 80;
   let anims = [];
   const handle = {
     count: 0,
@@ -494,20 +600,178 @@ export function flyInBatch(cards, opts = {}) {
   }
 
   const { box, picked } = pickCards(list, container, margin, max);
-  if (!picked.length) return handle;
-  anims = buildAnims(picked, box, level, APPEND_TUNE);
-  handle.count = picked.length;
-  appendHandles.add(handle);
-  Promise.allSettled(anims.map((a) => a.finished)).then(() => { appendHandles.delete(handle); });
+  const pickedSet = new Set();
+  if (picked.length) {
+    anims = buildAnims(picked, box, level, APPEND_TUNE);
+    handle.count = picked.length;
+    for (const m of picked) {
+      pickedSet.add(m.el);
+      scrollFlySeen.add(m.el);
+    }
+    appendHandles.add(handle);
+    Promise.allSettled(anims.map((a) => a.finished)).then(() => { appendHandles.delete(handle); });
 
-  diag.flyAppend = (diag.flyAppend || 0) + 1;
-  diag.flyAppendCards = picked.length;
-  const d = typeof window !== 'undefined' ? window.__printshelfRender : null;
-  if (d) {
-    d.flyAppend = (d.flyAppend || 0) + 1;
-    d.flyAppendCards = picked.length;
+    diag.flyAppend = (diag.flyAppend || 0) + 1;
+    diag.flyAppendCards = picked.length;
+    const d = typeof window !== 'undefined' ? window.__printshelfRender : null;
+    if (d) {
+      d.flyAppend = (d.flyAppend || 0) + 1;
+      d.flyAppendCards = picked.length;
+    }
+  }
+  const rest = list.filter((el) => !pickedSet.has(el));
+  if (rest.length && container) {
+    observeScrollFly(rest, container);
   }
   return handle;
+}
+
+/** 滚动入视（向下滚动时每行新进入视口的卡片持续丝滑飞入） */
+const SCROLL_EASE = 'cubic-bezier(.16, 1, .3, 1)';
+const SCROLL_TUNE = { dxMax: 96, dyBase: 76, dyBig: 96, dur: 400, durBig: 460, stepMax: 24, spread: 240 };
+
+function animateScrollCards(entries, container) {
+  const level = effectiveLevel();
+  if (level === 'off' || !entries.length) return null;
+  const cr = container && typeof container.getBoundingClientRect === 'function'
+    ? container.getBoundingClientRect()
+    : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  const cx = cr.left + cr.width / 2;
+  const halfW = Math.max(120, cr.width / 2);
+
+  // 按视觉阅读顺序（从上到下、从左到右）排好再错峰，视觉上像波浪一样接连飞入
+  const ordered = entries.slice().sort((a, b) => {
+    const rowDiff = Math.abs(a.top - b.top);
+    if (rowDiff > 24) return a.top - b.top;
+    return a.left - b.left;
+  }).slice(0, 36);
+
+  const stepDelay = ordered.length > 1
+    ? Math.min(SCROLL_TUNE.stepMax, SCROLL_TUNE.spread / (ordered.length - 1))
+    : 0;
+  const anims = [];
+  ordered.forEach((m, i) => {
+    if (!m.el || !m.el.isConnected || typeof m.el.animate !== 'function') return;
+    if (level === 'reduced') {
+      anims.push(m.el.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 160, delay: Math.round(i * 12), easing: EASE, fill: 'backwards' }));
+      return;
+    }
+    const relX = Math.max(-1, Math.min(1, ((m.left + m.width / 2) - cx) / halfW));
+    const dx = relX * SCROLL_TUNE.dxMax;
+    const big = m.area > 120000;
+    const dy = big ? SCROLL_TUNE.dyBig : SCROLL_TUNE.dyBase;
+    const rot = (relX === 0 ? ((i % 2 === 0) ? 1 : -1) : Math.sign(relX)) * 3.2;
+    anims.push(m.el.animate([
+      {
+        transform: 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(.84) rotate(' + rot.toFixed(1) + 'deg)',
+        opacity: 0,
+      },
+      { transform: 'translate(0px,0px) scale(1) rotate(0deg)', opacity: 1 },
+    ], {
+      duration: big ? SCROLL_TUNE.durBig : SCROLL_TUNE.dur,
+      delay: Math.round(i * stepDelay),
+      easing: SCROLL_EASE,
+      fill: 'backwards',
+    }));
+  });
+  if (!anims.length) return null;
+  const handle = {
+    count: anims.length,
+    cancel() {
+      for (const a of anims) { try { a.cancel(); } catch (_) { /* 已结束 */ } }
+      appendHandles.delete(handle);
+    },
+  };
+  appendHandles.add(handle);
+  Promise.allSettled(anims.map((a) => a.finished)).then(() => { appendHandles.delete(handle); });
+  diag.flyScroll = (diag.flyScroll || 0) + 1;
+  diag.flyScrollCards = (diag.flyScrollCards || 0) + anims.length;
+  const d = typeof window !== 'undefined' ? window.__printshelfRender : null;
+  if (d) {
+    d.flyScroll = (d.flyScroll || 0) + 1;
+    d.flyScrollCards = (d.flyScrollCards || 0) + anims.length;
+  }
+  return handle;
+}
+
+function ensureScrollFlyIO(container) {
+  if (scrollFlyIO && scrollFlyContainer === container) return scrollFlyIO;
+  if (scrollFlyIO) {
+    try { scrollFlyIO.disconnect(); } catch (_) { /* 忽略 */ }
+    scrollFlyIO = null;
+  }
+  scrollFlyContainer = container;
+  if (typeof IntersectionObserver === 'undefined') return null;
+  scrollFlyIO = new IntersectionObserver((entries) => {
+    if (effectiveLevel() === 'off') { stopScrollFly(); return; }
+    const incoming = [];
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const el = en.target;
+      if (scrollFlyIO) scrollFlyIO.unobserve(el);
+      if (!el || !el.isConnected || scrollFlySeen.has(el)) continue;
+      scrollFlySeen.add(el);
+      const r = en.boundingClientRect || el.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) continue;
+      incoming.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height });
+    }
+    if (incoming.length) animateScrollCards(incoming, container);
+  }, { root: container || null, rootMargin: '0px 0px 48px 0px', threshold: 0.02 });
+  return scrollFlyIO;
+}
+
+/**
+ * 47 · 连续滚动飞入：解决 PAGE_SIZE=120 首屏已渲染但下方卡片滚动时不再飞入、
+ * 以及 appendMore 提前 900px 触发导致动画在视口外提前播完的问题。
+ *
+ * 规则：
+ *   - 已经在首屏可见（或视口上方）的卡片直接标为 seen，不二次闪烁；
+ *   - 落在视口下方的卡片交给 #content 级 IntersectionObserver，每次滚进视口就流畅飞入；
+ *   - immediateVisible=true（用于滚动追加恰好落进视口的新批卡片）立即播飞入；
+ *   - off 档完全不建观察器、不调用 animate()。
+ */
+export function observeScrollFly(cards, container, opts = {}) {
+  const level = effectiveLevel();
+  const list = Array.isArray(cards) ? cards.filter((c) => c && c.isConnected && !scrollFlySeen.has(c)) : [];
+  if (!list.length || !container || level === 'off' || typeof IntersectionObserver === 'undefined') {
+    return { observed: 0, immediate: 0 };
+  }
+  const gen = scrollFlyGen;
+  const run = (attempt) => {
+    if (gen !== scrollFlyGen || effectiveLevel() === 'off' || !container.isConnected) return { observed: 0, immediate: 0 };
+    const cr = container.getBoundingClientRect();
+    if (!(cr.width > 0) || !(cr.height > 0)) {
+      if (attempt < 4) {
+        requestAnimationFrame(() => run(attempt + 1));
+        scrollFlyTimer = setTimeout(() => run(attempt + 1), 70);
+      }
+      return { observed: 0, immediate: 0 };
+    }
+    const io = ensureScrollFlyIO(container);
+    if (!io) return { observed: 0, immediate: 0 };
+
+    const immediate = [];
+    const below = [];
+    // 一次性批量读布局，避免读写交替
+    for (const el of list) {
+      if (!el.isConnected || scrollFlySeen.has(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) continue;
+      if (r.top >= cr.bottom - 8) {
+        below.push(el);
+      } else {
+        scrollFlySeen.add(el);
+        if (opts.immediateVisible && r.bottom > cr.top) {
+          immediate.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height });
+        }
+      }
+    }
+    for (const el of below) io.observe(el);
+    if (immediate.length) animateScrollCards(immediate, container);
+    return { observed: below.length, immediate: immediate.length };
+  };
+  return run(0);
 }
 
 /** 仅探针：在 fn 执行期间强制某个档位，结束自动恢复。不触碰 settings.json。 */
@@ -535,8 +799,11 @@ if (typeof window !== 'undefined') {
     withViewTransition,
     enterView,
     pulse,
+    microSpring,
+    glideNavIndicator,
     flyIn,
     flyInBatch,
+    observeScrollFly,
     cancelFlyIn,
     applyMotionPrefs,
     motionDiag,

@@ -17,11 +17,11 @@ No upload, no sign-up. The index, thumbnails, notes and settings stay on your ma
 
 ## What you get
 
-- **See everything at a glance**: thumbnail grid / list, search, filters and sorting for libraries of any size.
+- **See everything at a glance**: supports `.3mf` and native `.stl` (auto-rendered 3D thumbnails locally), grid / list, size mosaic & scroll fly-in, search, filters and sorting.
 - **Drag to organize**: drop a card onto a category or tag in the sidebar.
 - **Duplicates and variants stay out of the way**: byte-identical files merge into one record; recolored, scaled or re-exported versions are grouped by identical thumbnails.
 - **Open in your slicer**: configure Bambu Studio, OrcaSlicer or Snapmaker Orca and open a model right from its card.
-- **Sliced models in their own library**: `.gcode` / `.gcode.3mf` stay under “Sliced Models” instead of mixing into All Models; the slicer is detected and shown on each card.
+- **Sliced models & one-click print**: `.gcode` / `.gcode.3mf` stay under “Sliced Models” with slicer badges; hover to send straight to matching LAN printers and start printing.
 - **Damaged files have a home**: retry parsing, attempt a repair, quarantine, or send to the Recycle Bin instead of leaving a dead placeholder.
 - **Print receipts and costs**: track status, time, material, cost, receipts and temperature history; successful prints can deduct filament inventory automatically.
 - **Find models faster**: natural-language search (“green box printed last month”) and search by image.
@@ -33,8 +33,8 @@ No upload, no sign-up. The index, thumbnails, notes and settings stay on your ma
 
 Get the latest build from [Releases](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest):
 
-- **Installer**: `3MF-Model-Manager-1.3.0-setup.exe` — run it and follow the wizard.
-- **Portable**: `3MF-Model-Manager-1.3.0-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
+- **Installer**: `3MF-Model-Manager-1.4.0-setup.exe` — run it and follow the wizard.
+- **Portable**: `3MF-Model-Manager-1.4.0-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
 
 > Release asset names are ASCII for GitHub compatibility. The app name, window title and shortcut remain Chinese.
 

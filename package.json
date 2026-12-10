@@ -1,7 +1,7 @@
 {
   "name": "3mf-manager",
   "productName": "3MF模型管理器",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "本地 3MF 模型库 —— 扫描、分类、预览、去重、一键送切片软件，数据 100% 留在本机",
   "main": "electron/main.js",
   "author": "PrintShelf",
@@ -22,7 +22,7 @@
     "test:onboarding:lang": "node tools/onboarding-language-e2e.js",
     "test:onboarding:a11y": "node tools/onboarding-a11y.js",
     "smoke": "node tests/e2e-smoke.js",
-    "selftest": "node tools/syntax-check.js && node tests/run-tests.js && node tests/e2e-smoke.js && node tests/meshopt-tests.js && node tests/u1-tests.js && node tests/printer-tests.js && node tests/device-adapter-tests.js && node tests/discovery-tests.js && node tests/camera-tests.js && node tests/robustness-tests.js && node tests/bambucloud-tests.js && node tests/classify-tests.js && node tests/source-url-tests.js && node tests/monitor-tests.js && node tests/filaments-tests.js && node tests/weights-tests.js && node tests/sliced-tests.js && node tests/core-hardening-tests.js && node tests/quarantine-tests.js && node tests/merge-tests.js && node tests/duplicates-tests.js && node tests/shapeprint-tests.js && node tests/thumbprint-tests.js && node tests/stock-tests.js && node tests/nlquery-tests.js && node tests/imghash-tests.js && node tests/report-tests.js && node tests/receipts-ledger-tests.js && node tests/updater-tests.js && node tools/check-ipc-contract.js && node tests/size-mosaic-tests.js && node tests/hardening-129-tests.js",
+    "selftest": "node tools/syntax-check.js && node tests/run-tests.js && node tests/e2e-smoke.js && node tests/meshopt-tests.js && node tests/u1-tests.js && node tests/printer-tests.js && node tests/device-adapter-tests.js && node tests/discovery-tests.js && node tests/camera-tests.js && node tests/robustness-tests.js && node tests/bambucloud-tests.js && node tests/classify-tests.js && node tests/source-url-tests.js && node tests/monitor-tests.js && node tests/filaments-tests.js && node tests/weights-tests.js && node tests/sliced-tests.js && node tests/core-hardening-tests.js && node tests/quarantine-tests.js && node tests/merge-tests.js && node tests/duplicates-tests.js && node tests/shapeprint-tests.js && node tests/thumbprint-tests.js && node tests/stock-tests.js && node tests/nlquery-tests.js && node tests/imghash-tests.js && node tests/report-tests.js && node tests/receipts-ledger-tests.js && node tests/updater-tests.js && node tools/check-ipc-contract.js && node tests/size-mosaic-tests.js && node tests/stl-tests.js && node tests/sliced-send-tests.js && node tests/hardening-129-tests.js",
     "build": "node tools/build-all.js --force",
     "setup": "node tools/build-setup.js",
     "setup:rebuild": "node tools/build-setup.js --rebuild",

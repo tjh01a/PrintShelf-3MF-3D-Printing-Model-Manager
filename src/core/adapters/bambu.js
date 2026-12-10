@@ -6,6 +6,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const BambuMqtt = require('../bambu-mqtt');
 const { PrinterAdapter, clamp, num, round1 } = require('./base');
 const catalog = require('../device-catalog');
@@ -116,9 +117,13 @@ class BambuAdapter extends PrinterAdapter {
   }
 
   async sendJob(filePath, opts = {}) {
-    if (!this.client || !this.client.connected) await this.connect();
-    if (!/\.3mf$/i.test(filePath)) throw new Error('拓竹发送任务只支持切片后的 .3mf 文件');
+    const extClient = opts && opts.client && opts.client.connected ? opts.client : null;
+    if (!extClient && (!this.client || !this.client.connected)) await this.connect();
+    const is3mf = /\.3mf$/i.test(filePath);
+    const isGcode = /\.gcode$/i.test(filePath);
+    if (!is3mf && !isGcode) throw new Error('拓竹发送任务只支持 .gcode.3mf / .3mf 或 .gcode 文件');
     const name = path.basename(filePath);
+    const md5 = await fileMd5(filePath);
     let Client;
     try { ({ Client } = require('basic-ftp')); } catch (_) { throw new Error('缺少 basic-ftp，无法上传到拓竹'); }
     const c = new Client(30000);
@@ -131,24 +136,16 @@ class BambuAdapter extends PrinterAdapter {
     } finally {
       try { c.close(); } catch (_) { /* 忽略 */ }
     }
-    if (opts.start === false) return { ok: true, uploaded: name, started: false };
-    this._startProject(name);
-    return { ok: true, uploaded: name, started: true };
+    const plateIndex = Math.max(1, Math.round(Number(opts.plateIndex) || 1));
+    if (opts.start === false) return { ok: true, uploaded: name, plateIndex, md5, started: false };
+    const mqtt = extClient || this.client;
+    const payload = buildStartPayload(name, { ...opts, plateIndex, md5, isGcode });
+    mqtt.publish(payload);
+    return { ok: true, uploaded: name, plateIndex, md5, started: true };
   }
 
-  _startProject(name) {
-    const seq = String(Date.now());
-    this.client.publish({
-      print: {
-        sequence_id: seq, command: 'project_file',
-        param: 'Metadata/plate_1.gcode', subtask_name: name,
-        url: 'ftp:///' + name, file: name, md5: '',
-        profile_id: '0', project_id: '0', task_id: '0',
-        use_ams: false, bed_type: 'auto', timelapse: false,
-        flow_calibration: false, ams_mapping: [0],
-        ams_mapping2: [{ ams_id: 0, slot_id: 0 }],
-      },
-    });
+  _startProject(name, opts = {}) {
+    this.client.publish(buildStartPayload(name, opts));
   }
 
   async getCameraStream() { return { kind: 'frame' }; }
@@ -178,5 +175,55 @@ function argbToHex(v) {
   return '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+function fileMd5(filePath) {
+  return new Promise((resolve) => {
+    try {
+      const h = crypto.createHash('md5');
+      const s = fs.createReadStream(filePath);
+      s.on('data', (c) => h.update(c));
+      s.on('end', () => resolve(h.digest('hex')));
+      s.on('error', () => resolve(''));
+    } catch (_) { resolve(''); }
+  });
+}
+
+function buildStartPayload(name, opts = {}) {
+  const seq = String(opts.sequenceId || Date.now());
+  if (opts.isGcode) {
+    return {
+      print: {
+        sequence_id: seq,
+        command: 'gcode_file',
+        param: name,
+      },
+    };
+  }
+  const plate = Math.max(1, Math.round(Number(opts.plateIndex) || 1));
+  const useAms = opts.useAms === true;
+  const mapping = Array.isArray(opts.amsMapping) && opts.amsMapping.length ? opts.amsMapping : [0];
+  return {
+    print: {
+      sequence_id: seq,
+      command: 'project_file',
+      param: 'Metadata/plate_' + plate + '.gcode',
+      subtask_name: name,
+      url: 'ftp:///' + name,
+      file: name,
+      md5: String(opts.md5 || ''),
+      profile_id: '0',
+      project_id: '0',
+      task_id: '0',
+      use_ams: useAms,
+      bed_type: String(opts.bedType || 'auto'),
+      bed_levelling: opts.bedLeveling !== false,
+      timelapse: opts.timelapse === true,
+      flow_calibration: opts.flowCalibration === true,
+      ams_mapping: mapping,
+      ams_mapping2: mapping.map((slot) => ({ ams_id: 0, slot_id: Number(slot) || 0 })),
+    },
+  };
+}
+
 module.exports = BambuAdapter;
 module.exports.deepMerge = deepMerge;
+module.exports.buildStartPayload = buildStartPayload;

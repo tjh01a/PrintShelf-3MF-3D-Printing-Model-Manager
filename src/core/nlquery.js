@@ -182,6 +182,15 @@ function parseNL(input, opts) {
     }
   }
 
+  // ---- 文件格式（3MF / STL） ----
+  if (/(^|[^a-z0-9])stl([^a-z0-9]|$)/i.test(text)) {
+    text = text.replace(/(^|[^a-z0-9])\.?stl([^a-z0-9]|$)/ig, '$1 $2');
+    add('format', '格式：STL', 'stl');
+  } else if (/(^|[^a-z0-9])3mf([^a-z0-9]|$)/i.test(text)) {
+    text = text.replace(/(^|[^a-z0-9])\.?3mf([^a-z0-9]|$)/ig, '$1 $2');
+    add('format', '格式：3MF', '3mf');
+  }
+
   // ---- 理工视图 ----
   if (/有重复的|重复的|duplicates?/i.test(text)) {
     text = text.replace(/有重复的|重复的|duplicates?/ig, ' ');

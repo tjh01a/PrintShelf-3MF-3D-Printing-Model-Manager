@@ -16,7 +16,7 @@ const METHODS = [
   'scanStart', 'scanCancel', 'scanStatus',
   'folders', 'folderAdd', 'folderUpdate', 'folderRemove', 'watchRefresh',
   'slicedList', 'slicedStats', 'slicedFolders', 'slicedFolderAdd', 'slicedFolderRemove',
-  'slicedScan', 'slicedScanStatus', 'slicedGet', 'slicedRemove', 'slicedReveal', 'slicedOpen',
+  'slicedScan', 'slicedScanStatus', 'slicedGet', 'slicedRemove', 'slicedReveal', 'slicedOpen', 'slicedSendToPrinter',
   'drivesList',
   'thumbRegenerate', 'thumbStats', 'thumbPrune',
   'slicers', 'slicerDetect', 'slicerAdd', 'slicerUpdate', 'slicerRemove',

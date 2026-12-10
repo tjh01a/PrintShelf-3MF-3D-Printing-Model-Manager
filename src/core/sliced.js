@@ -645,6 +645,19 @@ class SlicedService extends EventEmitter {
     return { removed };
   }
 
+  /** 记录最近一次发送到打印机的时间与设备，便于卡片与历史展示 */
+  async recordSent(id, printerId, printerName) {
+    const rec = this._data.items[String(id)];
+    if (!rec) return null;
+    rec.lastSentAt = Date.now();
+    rec.lastPrinterId = String(printerId || '');
+    rec.lastPrinterName = String(printerName || '');
+    rec.updatedAt = rec.lastSentAt;
+    await this._save();
+    this.emit('changed', { reason: 'sent', id: rec.id, stats: this.stats() });
+    return { ...rec };
+  }
+
   /** 清理不再被引用、也不在保留集合中的缩略图（供后续维护入口用） */
   async pruneThumbs() {
     const refs = new Set(Object.values(this._data.items).map((r) => r.thumbnail).filter(Boolean));
@@ -660,6 +673,29 @@ class SlicedService extends EventEmitter {
   }
 }
 
+/**
+ * 判断一份切片记录与目标打印机是否可能兼容。
+ * 只做明确的品牌提示（不硬拦截，由用户最终决定）。
+ */
+function checkPrinterCompatibility(rec, printer) {
+  const slicer = String((rec && rec.slicer) || '').toLowerCase();
+  const model = String((rec && (rec.printerModel || rec.printerModelId)) || '').toLowerCase();
+  const kind = String((printer && (printer.kind || printer.brand)) || '').toLowerCase();
+  if (!kind) return { compatible: true, level: 'unknown', reason: '' };
+  if (slicer === 'bambu' || /bambu|x1c|p1s|p1p|a1\b|h2d/i.test(model)) {
+    if (kind === 'bambu') return { compatible: true, level: 'match', reason: '' };
+    return { compatible: false, level: 'mismatch', reason: '此切片来自拓竹，可能与当前打印机不兼容' };
+  }
+  if (slicer === 'snapmaker' || /snapmaker|u1\b|j1\b/i.test(model)) {
+    if (kind === 'snapmaker' || kind === 'moonraker') return { compatible: true, level: 'match', reason: '' };
+    return { compatible: false, level: 'mismatch', reason: '此切片来自快造，可能与当前打印机不兼容' };
+  }
+  if (slicer === 'creality' && kind === 'creality') return { compatible: true, level: 'match', reason: '' };
+  if (slicer === 'anycubic' && kind === 'anycubic') return { compatible: true, level: 'match', reason: '' };
+  return { compatible: true, level: 'unknown', reason: '' };
+}
+
 module.exports = SlicedService;
 module.exports.idFor = idFor;
 module.exports.normalizeData = normalizeData;
+module.exports.checkPrinterCompatibility = checkPrinterCompatibility;

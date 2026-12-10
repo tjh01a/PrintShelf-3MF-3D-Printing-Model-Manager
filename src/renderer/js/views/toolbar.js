@@ -33,7 +33,7 @@ function hasFilters() {
     q.folderId || (q.statuses && q.statuses.length) ||
     q.printedFrom || q.createdFrom || (q.colorHues && q.colorHues.length) ||
     (q.filamentTypes && q.filamentTypes.length) || q.minColors > 0 || q.colorsCount > 0 ||
-    q.sizeMin || q.sizeMax || q.author);
+    q.sizeMin || q.sizeMax || q.author || q.format);
 }
 
 /**
@@ -53,6 +53,7 @@ function activeConditionCount() {
   if (q.statuses && q.statuses.length) n += q.statuses.length;
   if (q.sizeMin) n++;
   if (q.sizeMax) n++;
+  if (q.format) n++;
   if (q.author) n++;
   if (q.colorHues && q.colorHues.length) n++;
   if (q.filamentTypes && q.filamentTypes.length) n++;
@@ -105,6 +106,14 @@ function filterPanelHtml() {
             'placeholder="' + tr('最大') + '" value="' + escapeHtml(mb(q.sizeMax)) + '">' +
         '</div>' +
       '</div>' +
+    '</div>' +
+    '<div class="filter-row">' +
+      '<label class="filter-label" for="filter-format">' + tr('文件格式') + '</label>' +
+      '<select id="filter-format" class="select" data-f-format>' +
+        '<option value=""' + (!q.format ? ' selected' : '') + '>' + tr('全部格式') + '</option>' +
+        '<option value="3mf"' + (q.format === '3mf' ? ' selected' : '') + '>3MF</option>' +
+        '<option value="stl"' + (q.format === 'stl' ? ' selected' : '') + '>STL</option>' +
+      '</select>' +
     '</div>' +
     '<div class="filter-row">' +
       '<label class="filter-label" for="filter-author">' + tr('作者') + '</label>' +
@@ -174,6 +183,7 @@ function filterChipsHtml() {
   if (q.colorsCount > 0) add('colorsCount', tr('正好 ') + q.colorsCount + tr(' 色'));
   if (q.sizeMin) add('sizeMin', tr('大于 ') + Math.round(q.sizeMin / 1048576) + ' MB');
   if (q.sizeMax) add('sizeMax', tr('小于 ') + Math.round(q.sizeMax / 1048576) + ' MB');
+  if (q.format) add('format', tr('格式：') + String(q.format).toUpperCase());
   if (q.author) add('author', tr('作者：') + q.author);
   return chips.join('');
 }
@@ -311,7 +321,7 @@ function clearFilters() {
       favoritesOnly: false, ratingMin: 0, folderId: null, statuses: [], smart: 'all',
       printedFrom: undefined, printedTo: undefined, createdFrom: undefined, createdTo: undefined,
       colorHues: [], filamentTypes: [], minColors: 0, colorsCount: 0,
-      sizeMin: undefined, sizeMax: undefined, author: undefined,
+      sizeMin: undefined, sizeMax: undefined, author: undefined, format: undefined,
     },
   }, 'query');
   const input = qs('#search-input');
@@ -446,6 +456,7 @@ export function mountToolbar() {
     else if (key === 'colorsCount') q.colorsCount = 0;
     else if (key === 'sizeMin') q.sizeMin = undefined;
     else if (key === 'sizeMax') q.sizeMax = undefined;
+    else if (key === 'format') q.format = undefined;
     else if (key === 'author') q.author = undefined;
     setState({ query: q }, 'query');
     if (key === 'keyword' && input) input.value = '';
@@ -497,6 +508,7 @@ export function mountToolbar() {
       const el = e.target;
       if (!el) return;
       if (el.matches('[data-f-category]')) applyPatch({ categoryId: el.value || null });
+      else if (el.matches('[data-f-format]')) applyPatch({ format: el.value || undefined });
       else if (el.matches('[data-f-rating]')) applyPatch({ ratingMin: Number(el.value) || 0 });
       else if (el.matches('[data-f-fav]')) applyPatch({ favoritesOnly: !!el.checked });
     }, mo);

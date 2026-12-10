@@ -113,6 +113,11 @@ function classifyParseError(message, filePath) {
   try { st = fs.statSync(filePath); } catch (_) { return 'truncated'; }
   if (!st.isFile()) return 'not-3mf';
   if (st.size === 0) return 'truncated';
+  if (/\.stl$/i.test(String(filePath || ''))) {
+    if (/截断|不完整/i.test(m)) return 'truncated';
+    if (/不包含.*三角面|有效顶点|不是有效的 STL/i.test(m)) return 'no-model';
+    return 'unknown';
+  }
   return headIsZip(filePath) ? 'truncated' : 'not-3mf';
 }
 

@@ -262,6 +262,30 @@ test('mosaicRowHeight 跟随卡片尺寸且有上下限', () => {
   ok(M.mosaicRowHeight(1000) <= 200, '上限 200');
   ok(M.mosaicRowHeight(10) >= 60, '下限 60');
 });
+test('plates 分档：按分盘数分四档，全单盘自动回退到按大小', () => {
+  const multi = [
+    { id: 'p1', size: 1e6, meta: { plateCount: 1 } },
+    { id: 'p2', size: 1e6, meta: { plateCount: 1 } },
+    { id: 'p3', size: 1e6, meta: { plateCount: 1 } },
+    { id: 'p4', size: 1e6, meta: { plateCount: 1 } },
+    { id: 'p5', size: 1e6, meta: { plateCount: 2 } },
+    { id: 'p6', size: 1e6, meta: { plateCount: 2 } },
+    { id: 'p7', size: 1e6, meta: { plateCount: 3 } },
+    { id: 'p8', size: 1e6, meta: { plateCount: 6 } },
+  ];
+  const m = M.computeMosaic(multi, { metric: 'plates' });
+  eq(m.get('p1').tier, 's');
+  eq(m.get('p5').tier, 'm');
+  eq(m.get('p7').tier, 'l');
+  eq(m.get('p8').tier, 'xl');
+  // 全单盘时自动回退到按文件大小分档
+  const singleOnly = [];
+  for (let i = 0; i < 12; i++) singleOnly.push({ id: 's' + i, size: 1e6 * (i + 1), meta: { plateCount: 1 } });
+  const fallbackDist = M.distributionOf(singleOnly, { metric: 'plates' });
+  eq(fallbackDist.metric, 'size', '全单盘应回退到 size');
+  eq(M.mosaicMetricOf({ settings: { ui: { sizeMosaicMetric: 'plates' } } }), 'plates');
+  eq(M.mosaicMetricOf({ settings: { ui: {} } }), 'size');
+});
 
 console.log('\n' + '='.repeat(60));
 console.log('卡片大小拼贴分档：' + passed + ' 通过 / ' + failures.length + ' 失败');

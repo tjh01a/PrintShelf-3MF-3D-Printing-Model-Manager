@@ -10,6 +10,7 @@ import { api, emitRefresh, emitToast } from '../api.js';
 import { state } from '../state.js';
 import { confirmDialog, selectDialog } from './modal.js';
 import { openModelsWithChoice } from './openwith.js';
+import { microSpring } from './motion.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const PRINT_STATUS = {
@@ -221,7 +222,11 @@ export function syncBulkbar() {
   const bar = document.getElementById('bulkbar');
   if (bar) {
     const count = document.getElementById('bulk-count');
-    if (count) count.textContent = String(n);
+    if (count) {
+      const prevTxt = count.textContent;
+      count.textContent = String(n);
+      if (n > 0 && prevTxt !== String(n) && !bar.hidden) microSpring(count, 'pop');
+    }
     bar.hidden = n === 0 || noBulk;
   }
   // 顶部统计条右侧的批量删除区：勾选后浮出，取消勾选即隐藏（对应截图里的空白位）

@@ -691,6 +691,32 @@ class Services extends EventEmitter {
   printerAction(id, cmd) { return this.printers.action(id, cmd); }
   printerSetTemp(id, temps) { return this.printers.setTemp(id, temps || {}); }
   printerSendJob(id, filePath, opts) { return this.printers.sendJob(id, filePath, opts || {}); }
+
+  /** 从切片模型库一键发送文件到指定打印机开始打印 */
+  async slicedSendToPrinter({ slicedId, printerId, plateIndex = 1, start = true, useAms } = {}) {
+    const rec = this.sliced.get(slicedId);
+    if (!rec) throw new Error('找不到该切片记录，可能已被移除');
+    if (!rec.path || !fs.existsSync(rec.path)) throw new Error('切片源文件不存在：' + (rec.path || ''));
+    const printer = this.printers.get(printerId);
+    if (!printer) throw new Error('找不到目标打印机，请先在设备中心确认');
+    const plate = Math.max(1, Math.round(Number(plateIndex) || 1));
+    const result = await this.printers.sendJob(printer.id, rec.path, {
+      plateIndex: plate,
+      start: start !== false,
+      useAms: useAms === true,
+    });
+    try { await this.sliced.recordSent(rec.id, printer.id, printer.name); } catch (_) { /* 记录历史失败不影响发单 */ }
+    return {
+      ok: true,
+      slicedId: rec.id,
+      printerId: printer.id,
+      printerName: printer.name,
+      plateIndex: plate,
+      started: start !== false,
+      result,
+    };
+  }
+
   printersDiscover(opts) { return this.printers.discover(opts || {}); }
 
   // ---- 打印监控（曲线 / 通知）----
@@ -1614,7 +1640,12 @@ class Services extends EventEmitter {
       const rec = this.library.get(id);
       if (!rec) { failedConv.push({ id, error: '找不到该模型' }); continue; }
       const p = String(rec.path || '');
-      if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf 文件' }); continue; }
+      // STL 原生被拓竹 / 快造 Orca / 官方 Orca 直接支持，不需要走 U1 3MF 转换
+      if (/\.stl$/i.test(p)) {
+        converted.push({ id, srcPath: p, outPath: p, native: true, cached: true, report: null });
+        continue;
+      }
+      if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf 或 .stl 文件' }); continue; }
       // 本来就是快造的项目文件，直接开原文件，没必要再转一遍
       if (this.u1.isAlreadyU1(p)) {
         converted.push({ id, srcPath: p, outPath: p, native: true, cached: true, report: null });

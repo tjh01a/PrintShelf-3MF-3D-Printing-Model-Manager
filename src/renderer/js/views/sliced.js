@@ -10,8 +10,13 @@ import { state } from '../state.js';
 import { api, emitRefresh, emitToast } from '../api.js';
 import { escapeHtml, fmtBytes, fmtRelative, icon, qs } from '../utils.js';
 import { confirmDialog, customDialog } from '../components/modal.js';
-import { flyIn, cancelFlyIn } from '../components/motion.js';
+import { flyIn, observeScrollFly, cancelFlyIn, pulse } from '../components/motion.js';
 import { flyEnabled } from '../components/size-mosaic.js';
+import {
+  showQuickPrint, hideQuickPrintSoon, cancelQuickPrintHide,
+  quickPrintContains, closeQuickPrint,
+} from '../components/quickprint.js';
+import { openDeviceHub } from './device-hub.js';
 
 const SAFE_HEX = /^#[0-9a-f]{3,8}$/i;
 const MAX_SWATCHES = 7;
@@ -99,6 +104,8 @@ function slicerBadgeHtml(rec) {
 let mounted = false;
 let mountAbort = null;
 let progressTimer = null;
+let sessionSkipSendConfirm = false;
+let sendingJob = false;
 
 function fmtDuration(sec) {
   const n = Number(sec);
@@ -160,6 +167,7 @@ function cardHtml(rec) {
       badgesHtml(rec) +
       colorsHtml(rec) +
       '<div class="card-quick">' +
+        '<button type="button" class="q-print" data-sliced-act="send-print" title="' + escapeHtml(tr('发送到打印机开始打印（悬停选择打印机）')) + '">' + icon('i-printer') + '</button>' +
         '<button type="button" data-sliced-act="open" title="' + escapeHtml(tr('打开切片文件')) + '">' + icon('i-play') + '</button>' +
         '<button type="button" data-sliced-act="reveal" title="' + escapeHtml(tr('在文件夹中显示')) + '">' + icon('i-folder-open') + '</button>' +
         '<button type="button" data-sliced-act="remove" class="q-del" title="' + escapeHtml(tr('移除索引（不删除源文件）')) + '">' + icon('i-trash') + '</button>' +
@@ -202,11 +210,125 @@ export function renderSliced(opts = {}) {
       window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
     }
   }
+  if (flyEnabled(state) && state.view === 'grid') {
+    observeScrollFly(Array.from(content.querySelectorAll('.card')), content);
+  }
 }
 
 function cardId(el) {
   const card = el && el.closest ? el.closest('.sliced-card') : null;
   return card ? card.dataset.id : null;
+}
+
+function findSliced(id) {
+  return (state.slicedItems || []).find((x) => String(x.id) === String(id)) || null;
+}
+
+/** 选盘 + 轻确认 + 发送到指定打印机开始打印 */
+async function sendToPrinterFlow({ rec, printer, status, compat, cardEl }) {
+  if (sendingJob) {
+    emitToast('info', tr('上一个打印任务正在上传，请稍候…'));
+    return;
+  }
+  if (!rec || !printer) return;
+  const online = !!(status && status.online);
+  const busy = online && (status.state === 'printing' || status.state === 'preparing' || status.state === 'busy');
+  const printerName = printer.name || printer.model || printer.ip || tr('打印机');
+
+  let fullRec = rec;
+  let plateIndex = 1;
+  if (Number(rec.plateCount) > 1) {
+    try { fullRec = (await api.slicedGet(rec.id)) || rec; } catch (_) {}
+    const plates = Array.isArray(fullRec.plates) && fullRec.plates.length
+      ? fullRec.plates
+      : Array.from({ length: Number(rec.plateCount) || 1 }, (_, i) => ({ index: i + 1 }));
+    const picked = await customDialog({
+      title: tr('选择要打印的盘 · ') + printerName,
+      width: 520,
+      body:
+        '<p class="qprint-dlg-sub">' + escapeHtml(rec.title || rec.fileName || '') + '</p>' +
+        '<div class="qprint-plates">' +
+          plates.map((p, idx) => {
+            const pNo = Number(p.index) || (idx + 1);
+            const meta = [
+              Number(p.weightG) > 0 ? Number(p.weightG).toFixed(1) + ' g' : '',
+              fmtDuration(p.predictionSec),
+            ].filter(Boolean).join(' · ');
+            return '<button type="button" class="qprint-plate-btn" data-pick-plate="' + pNo + '">' +
+              '<strong>' + escapeHtml(tr('第 ') + pNo + tr(' 盘')) + '</strong>' +
+              '<span>' + escapeHtml(meta || (p.gcodeEntry || '')) + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>',
+      foot: '<button type="button" class="btn btn-ghost" data-plate-cancel>' + escapeHtml(tr('取消')) + '</button>',
+      onMount(modal, close) {
+        modal.querySelectorAll('[data-pick-plate]').forEach((b) => {
+          b.addEventListener('click', () => close(Number(b.dataset.pickPlate) || 1));
+        });
+        const cancel = modal.querySelector('[data-plate-cancel]');
+        if (cancel) cancel.addEventListener('click', () => close(null));
+      },
+    });
+    if (!picked) return;
+    plateIndex = picked;
+  }
+
+  const needWarn = !online || busy || (compat && compat.level === 'mismatch');
+  if (needWarn || !sessionSkipSendConfirm) {
+    const warns = [];
+    if (!online) warns.push(tr('该打印机当前显示离线，上传可能会失败。'));
+    if (busy) warns.push(tr('该打印机当前正在打印中，强行发送可能干扰现有任务。'));
+    if (compat && compat.level === 'mismatch' && compat.reason) warns.push(compat.reason);
+
+    const confirmed = await customDialog({
+      title: tr('发送到打印机开始打印'),
+      width: 460,
+      body:
+        '<div class="qprint-confirm">' +
+          '<div class="qprint-confirm-row"><span>' + escapeHtml(tr('切片文件')) + '</span><strong>' + escapeHtml(rec.title || rec.fileName || '') + '</strong></div>' +
+          '<div class="qprint-confirm-row"><span>' + escapeHtml(tr('目标设备')) + '</span><strong>' + escapeHtml(printerName) + '</strong></div>' +
+          (Number(rec.plateCount) > 1
+            ? '<div class="qprint-confirm-row"><span>' + escapeHtml(tr('打印盘号')) + '</span><strong>' + escapeHtml(tr('第 ') + plateIndex + tr(' 盘')) + '</strong></div>'
+            : '') +
+          (warns.length
+            ? '<div class="qprint-confirm-warn">' + warns.map((w) => '<div>' + escapeHtml(w) + '</div>').join('') + '</div>'
+            : '<p class="qprint-confirm-tip">' + escapeHtml(tr('上传完成后打印机将立即开始加热并打印，请先确认热床已清空。')) + '</p>') +
+          (!needWarn
+            ? '<label class="qprint-skip"><input type="checkbox" id="qp-skip-confirm"><span>' + escapeHtml(tr('本次会话直接发送，不再提示')) + '</span></label>'
+            : '') +
+        '</div>',
+      foot:
+        '<button type="button" class="btn btn-ghost" data-qp-act="cancel">' + escapeHtml(tr('取消')) + '</button>' +
+        '<button type="button" class="btn btn-primary" data-qp-act="send">' + icon('i-printer') + '<span>' + escapeHtml(tr('立即发送并打印')) + '</span></button>',
+      onMount(modal, close) {
+        modal.querySelector('[data-qp-act="cancel"]').addEventListener('click', () => close(false));
+        modal.querySelector('[data-qp-act="send"]').addEventListener('click', () => {
+          const cb = modal.querySelector('#qp-skip-confirm');
+          if (cb && cb.checked) sessionSkipSendConfirm = true;
+          close(true);
+        });
+      },
+    });
+    if (!confirmed) return;
+  }
+
+  sendingJob = true;
+  emitToast('info', tr('正在上传并发送到 ') + printerName + tr('…'));
+  try {
+    await api.slicedSendToPrinter({
+      slicedId: rec.id,
+      printerId: printer.id,
+      plateIndex,
+      start: true,
+    });
+    emitToast('success', tr('已发送到 ') + printerName + tr(' 并开始打印'));
+    if (cardEl && cardEl.isConnected) pulse(cardEl, 'ok');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('发送打印任务失败'));
+    if (cardEl && cardEl.isConnected) pulse(cardEl, 'error');
+  } finally {
+    sendingJob = false;
+  }
 }
 
 async function removeRecord(id) {
@@ -275,7 +397,8 @@ async function showDetail(id) {
   '</div>';
   const foot = '<button type="button" class="btn btn-ghost" data-sliced-detail-act="close">' + escapeHtml(tr('关闭')) + '</button>' +
     '<button type="button" class="btn btn-ghost" data-sliced-detail-act="reveal">' + escapeHtml(tr('在文件夹中显示')) + '</button>' +
-    '<button type="button" class="btn btn-primary" data-sliced-detail-act="open">' + escapeHtml(tr('打开切片文件')) + '</button>';
+    '<button type="button" class="btn btn-ghost" data-sliced-detail-act="open">' + escapeHtml(tr('打开切片文件')) + '</button>' +
+    '<button type="button" class="btn btn-primary" data-sliced-detail-act="send-print">' + icon('i-printer') + '<span>' + escapeHtml(tr('发送到打印机')) + '</span></button>';
   await customDialog({
     title: tr('切片详情'),
     body,
@@ -286,6 +409,19 @@ async function showDetail(id) {
         btn.addEventListener('click', async () => {
           const act = btn.dataset.slicedDetailAct;
           if (act === 'close') { close(null); return; }
+          if (act === 'send-print') {
+            showQuickPrint(btn, rec, {
+              onPick: (picked) => {
+                close(null);
+                sendToPrinterFlow({ ...picked, cardEl: null });
+              },
+              onOpenDevices: () => {
+                close(null);
+                openDeviceHub();
+              },
+            });
+            return;
+          }
           try {
             if (act === 'reveal') await api.slicedReveal(rec.id);
             else if (act === 'open') await api.slicedOpen(rec.id);
@@ -304,7 +440,16 @@ async function onClick(e) {  const act = e.target && e.target.closest ? e.target
     if (!id) return;
     const action = act.dataset.slicedAct;
     try {
-      if (action === 'open') await api.slicedOpen(id);
+      if (action === 'send-print') {
+        const rec = findSliced(id);
+        const cardEl = act.closest('.sliced-card');
+        if (rec) {
+          showQuickPrint(act, rec, {
+            onPick: (picked) => sendToPrinterFlow({ ...picked, cardEl }),
+            onOpenDevices: () => openDeviceHub(),
+          });
+        }
+      } else if (action === 'open') await api.slicedOpen(id);
       else if (action === 'reveal') await api.slicedReveal(id);
       else if (action === 'remove') await removeRecord(id);
     } catch (_) { /* api 层已统一提示 */ }
@@ -331,7 +476,7 @@ function onKeyDown(e) {
   }
 }
 
-function onProgress(e) {  if (state.contentMode !== 'sliced') return;
+function onProgress(e) {
   const p = (e && e.detail) || {};
   const box = qs('#scan-progress');
   const label = qs('#scan-label');
@@ -339,17 +484,46 @@ function onProgress(e) {  if (state.contentMode !== 'sliced') return;
   const percent = qs('#scan-percent');
   if (!box) return;
   clearTimeout(progressTimer);
+  if (state.contentMode !== 'sliced') {
+    if (!p.running && !state.scanning) box.hidden = true;
+    return;
+  }
   if (p.running || p.phase === 'done') {
     box.hidden = false;
-    if (label) label.textContent = p.message || tr('正在扫描切片…');
-    if (bar) bar.style.width = Math.max(0, Math.min(100, Number(p.percent) || 0)) + '%';
-    if (percent) percent.textContent = (Number(p.percent) || 0) + '%';
+    const pct = p.phase === 'done' ? 100 : Math.max(0, Math.min(100, Number(p.percent) || 0));
+    if (label) label.textContent = p.message || (p.phase === 'done' ? tr('扫描完成') : tr('正在扫描切片…'));
+    if (bar) bar.style.width = pct + '%';
+    if (percent) percent.textContent = Math.round(pct) + '%';
   }
   if (!p.running) {
     progressTimer = setTimeout(() => {
-      if (box && state.contentMode === 'sliced') box.hidden = true;
+      // 切走视图时也要能收起，避免切回「全部模型」后进度条一直挂在顶部
+      if (box && !state.scanning) box.hidden = true;
     }, 700);
   }
+}
+
+function onMouseOver(e) {
+  if (state.contentMode !== 'sliced') return;
+  const btn = e.target && e.target.closest ? e.target.closest('[data-sliced-act="send-print"]') : null;
+  if (!btn) return;
+  const cardEl = btn.closest('.sliced-card');
+  const rec = cardEl ? findSliced(cardEl.dataset.id) : null;
+  if (!rec) return;
+  cancelQuickPrintHide();
+  showQuickPrint(btn, rec, {
+    onPick: (picked) => sendToPrinterFlow({ ...picked, cardEl }),
+    onOpenDevices: () => openDeviceHub(),
+  });
+}
+
+function onMouseOut(e) {
+  if (state.contentMode !== 'sliced') return;
+  const btn = e.target && e.target.closest ? e.target.closest('[data-sliced-act="send-print"]') : null;
+  if (!btn) return;
+  const to = e.relatedTarget;
+  if (to && (quickPrintContains(to) || btn.contains(to))) return;
+  hideQuickPrintSoon();
 }
 
 export function mountSliced() {
@@ -360,6 +534,8 @@ export function mountSliced() {
   mountAbort = new AbortController();
   const { signal } = mountAbort;
   content.addEventListener('click', onClick, { signal });
+  content.addEventListener('mouseover', onMouseOver, { signal });
+  content.addEventListener('mouseout', onMouseOut, { signal });
   content.addEventListener('keydown', onKeyDown, { signal });
   window.addEventListener('shelf:slicedprogress', onProgress, { signal });
   window.addEventListener('shelf:slicedchanged', () => {
@@ -369,6 +545,7 @@ export function mountSliced() {
 
 export function unmountSliced() {
   mounted = false;
+  closeQuickPrint();
   if (mountAbort) {
     mountAbort.abort();
     mountAbort = null;

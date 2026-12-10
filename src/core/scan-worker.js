@@ -5,17 +5,21 @@
  */
 const { parentPort } = require('worker_threads');
 const model3mf = require('./model3mf');
+const modelstl = require('./modelstl');
 const utils = require('./utils');
 
 parentPort.on('message', async (msg) => {
   const id = msg && msg.id;
   const filePath = msg && msg.filePath;
   try {
-    const parseResult = await model3mf.parse3mf(filePath, {
+    const parseOpts = {
       // 扫描需要缩略图；后台回填只要 meta，传 withThumbnail:false 可少解压一张 PNG。
       withThumbnail: msg.withThumbnail !== false,
       withMeta: msg.withMeta !== false,
-    });
+    };
+    const parseResult = utils.isModelStl(filePath)
+      ? await modelstl.parseStl(filePath, parseOpts)
+      : await model3mf.parse3mf(filePath, parseOpts);
     let hash = null;
     if (msg.hashEnabled !== false) {
       try { hash = await utils.hashFile(filePath); } catch (_) { hash = null; }
