@@ -246,14 +246,9 @@ on('farm:event', (p) => {
 
 on('scan:done', (report) => {
   const r = report || {};
-  const parts = [];
-  if (r.added) parts.push('新增 ' + r.added);
-  if (r.updated) parts.push('更新 ' + r.updated);
-  if (r.missing) parts.push('失效 ' + r.missing);
-  if (r.failed) parts.push('失败 ' + r.failed);
-  emitToast('success', parts.length ? '扫描完成：' + parts.join('、') : '扫描完成，没有变化');
+  // 扫描完成不再在右下角弹「扫描完成，没有变化 / 新增 xxx」提示，改由卡片聚拢旋转与果冻甩飞动效呈现反馈
   emitRefresh('scan:done');
-  // 随进度事件下发 done 标记，通知 app.js 收起进度条
+  // 随进度事件下发 done 标记，通知 app.js 收起扫描动效与进度条
   window.dispatchEvent(new CustomEvent('shelf:scanprogress', { detail: { done: true, report: r } }));
 });
 

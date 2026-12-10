@@ -15,6 +15,7 @@ import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice } from '../components/openwith.js';
 import { enterView, motionEnabled } from '../components/motion.js';
 import { openLightbox } from './lightbox.js';
+import { optimisticRemoveCards } from './grid.js';
 
 const esc = (v) => escapeHtml(v == null ? '' : String(v));
 // constants.js 为 CommonJS，按冻结值内联
@@ -699,23 +700,18 @@ async function removeFromIndex(id, m) {
   } catch (e) { toastErr(e); }
 }
 
-async function trashModel(id, m) {
-  const ok = await confirmDialog({
-    title: tr('移入回收站'), message: tr('确定把该文件移入回收站？此操作会移动磁盘文件，可从系统回收站恢复。'),
-    detail: tr('以下文件将被移入回收站：'), items: [m.path || m.fileName || id],
-    danger: true, confirmText: tr('移入回收站'),
-  });
-  if (!ok) return;
+async function trashModel(id) {
+  optimisticRemoveCards([id]);
+  closeDetail();
   try {
     const res = await api.trash([id]);
     if (res && Array.isArray(res.failed) && res.failed.length) {
       emitToast('error', (res.failed[0] && res.failed[0].error) || tr('移入回收站失败'));
     } else {
-      closeDetail();
-      emitToast('success', tr('已移入回收站'));
-      emitRefresh('trash');
+      emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
     }
-  } catch (e) { toastErr(e); }
+    emitRefresh('trash');
+  } catch (e) { toastErr(e); emitRefresh('trash'); }
 }
 
 async function relink(id, m) {
@@ -865,22 +861,17 @@ function onDetailKey(e) {
   stepDuplicate(e.key === 'ArrowRight' ? 1 : -1);
 }
 
-/** 只把这一个副本移入回收站；其他副本及各自的备注/状态不受影响 */
+/** 直接把这一个副本移入回收站（免确认弹窗）；其他副本及各自的备注/状态不受影响 */
 async function trashDuplicate(id) {
   const m = itemById(id);
   if (!m) return;
-  const ok = await confirmDialog({
-    title: tr('删除这个副本'),
-    message: tr('确定只把这一个副本移入回收站吗？同组其他文件不受影响，之后可从系统回收站恢复。'),
-    detail: tr('将被删除的文件：'), items: [m.path || m.fileName || id],
-    danger: true, confirmText: tr('移入回收站'),
-  });
-  if (!ok) return;
+  optimisticRemoveCards([id]);
   let res;
-  try { res = await api.trash([id]); } catch (e) { toastErr(e); return; }
+  try { res = await api.trash([id]); } catch (e) { toastErr(e); emitRefresh('dup-trash'); return; }
   const failed = (res && res.failed) || [];
   if (failed.length) {
     emitToast('error', (failed[0] && failed[0].error) || tr('删除失败'));
+    emitRefresh('dup-trash');
     return;
   }
   // 删的正是当前查看的副本：先切到同组剩下的一个（没有就关抽屉），

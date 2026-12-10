@@ -10,6 +10,7 @@ import { api, emitRefresh, emitToast } from '../api.js';
 import { state } from '../state.js';
 import { confirmDialog, selectDialog } from './modal.js';
 import { openModelsWithChoice } from './openwith.js';
+import { optimisticRemoveCards } from '../views/grid.js';
 import { microSpring } from './motion.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
@@ -170,34 +171,19 @@ async function bulkRemove() {
 async function bulkTrash() {
   const list = selectedIds();
   if (!list.length) return;
-  const paths = list.map((id) => {
-    const m = findItem(id);
-    return m ? (m.path || m.fileName || id) : id;
-  });
-  let ok = false;
-  try {
-    ok = await confirmDialog({
-      title: tr('删除到回收站'),
-      message: tr('确定删除选中的 ') + list.length + tr(' 个文件吗？文件会被移入系统回收站，之后可以从回收站还原。'),
-      detail: tr('以下文件将被移入回收站：'),
-      items: paths,
-      danger: true,
-      confirmText: tr('移入回收站'),
-    });
-  } catch (_) { return; }
-  if (!ok) return;
-  let res = null;
-  try { res = await api.trash(list); }
-  catch (e) { emitToast('error', (e && e.message) || tr('删除失败')); return; }
-  const done = (res && res.ok) || [];
-  const failed = (res && res.failed) || [];
+  optimisticRemoveCards(list);
   state.selection.clear();
   syncBulkbar();
+  let res = null;
+  try { res = await api.trash(list); }
+  catch (e) { emitToast('error', (e && e.message) || tr('删除失败')); emitRefresh('trash'); return; }
+  const done = (res && res.ok) || [];
+  const failed = (res && res.failed) || [];
   if (failed.length) {
     emitToast(failed.length === list.length ? 'error' : 'warn',
       failed.length + tr(' 个文件删除失败：') + ((failed[0] && failed[0].error) || tr('未知原因')));
   }
-  if (done.length) emitToast('success', tr('已删除 ') + done.length + tr(' 个文件（可在回收站还原）'));
+  if (done.length) emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
   emitRefresh('trash');
 }
 

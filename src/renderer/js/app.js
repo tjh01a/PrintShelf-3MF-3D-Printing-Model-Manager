@@ -11,7 +11,7 @@ import { applySidebar, toggleSidebar, initNarrowSidebar } from './components/sid
 import { applyViewClass, invalidateGridCache } from './views/grid.js';
 import { finishBoot, bootFailed, setStage as setBootStage } from './components/boot.js';
 import { applyIconSet } from './components/icon-set.js';
-import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled } from './components/motion.js';
+import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled, startScanVortex, isScanVortexActive, cancelScanVortex } from './components/motion.js';
 import { mountToolbar, syncToolbar, unmountToolbar } from './views/toolbar.js';
 import { mountDetail, openDetail, closeDetail, refreshDetail, unmountDetail } from './views/detail.js';
 import { mountSettings, openSettings, closeSettings, isSettingsOpen } from './views/settings.js';
@@ -37,6 +37,7 @@ import { mountMeshOpt } from './components/meshopt.js';
 import { mountEditMode, exitEditMode, isEditMode } from './components/editmode.js';
 import { mountQuickOpen, close as closeQuickOpen } from './components/quickopen.js';
 import { mountQuickPrint, closeQuickPrint } from './components/quickprint.js';
+import { mountAnimIcons } from './components/anim-icons.js';
 import { mountFarm, isFarmMode } from './views/farm.js';
 import { isBambuAccountOpen, closeBambuAccount } from './components/bambuaccount.js';
 
@@ -49,6 +50,11 @@ let pendingReason = 'init';
 let pendingHeavy = true;
 let bootDone = false;
 let skeletonTimer = null;
+let scanVortex = null;
+let scanVortexDeferredRefresh = false;
+// 只有用户主动切换导航/搜索/筛选/排序/视图模式时，才打断正在旋转的扫描漩涡；
+// 扫描期 store/watcher/api 触发的任意后台刷新（如 'scan' / 'lib:changed' / 'scan:done' / 'watcher'）一律延后，绝不把漩涡提前掐断。
+const VORTEX_ABORT_REASONS = new Set(['nav', 'search', 'filter', 'stat-filter', 'view', 'viewmode', 'sort']);
 
 /**
  * 纯 UI 变更（切网格/列表、主题、默认折叠、卡片尺寸…）不需要重新查库。
@@ -103,6 +109,7 @@ export function init() {
     mountEditMode();       // 长按进入的编辑模式（操作条由它懒创建）
     mountQuickOpen();      // 「用切片软件打开」的悬停二层菜单
     mountQuickPrint();     // 切片卡片「发送到打印机」的悬停二层菜单
+    mountAnimIcons();      // 控件图标本体 Q 弹微动效（全局委托 + 顶栏静态图标升级）
     mountFarm();           // 3D 打印农场工作台（左上角点击切换）
     mountOnboarding();     // 首次启动向导（空库 + 未完成时才弹，见 maybeStartOnboarding）
 
@@ -306,6 +313,16 @@ function querySignature(q) {
 
 function scheduleRefresh(reason) {
   const r = reason || 'refresh';
+  // 扫描卡片漩涡全生命周期（聚拢 → 旋转 → 甩飞 → 名字淡显归位）内：
+  // 只放行用户主动导航类操作（打断漩涡）；其余后台刷新一律延后到动效彻底结束，杜绝收尾 1 秒被后台重绘卡一下。
+  if (scanVortex && !scanVortex.cancelled) {
+    if (VORTEX_ABORT_REASONS.has(r)) {
+      abortScanVortex();
+    } else if (!UI_ONLY_REASONS.has(r)) {
+      if (r !== 'scan:done') scanVortexDeferredRefresh = true;
+      return;
+    }
+  }
   pendingReason = r;
   // 合并窗口里只要有一个「需要查库」的原因，这一轮就按完整刷新跑，别把数据刷新丢了
   if (!UI_ONLY_REASONS.has(r)) pendingHeavy = true;
@@ -444,6 +461,7 @@ function bindRefresh() {
   // 这里显式重排一次；只有模型库网格会真的变样，其它视图照旧。
   window.addEventListener('shelf:mosaic-changed', () => {
     if (state.contentMode === 'normal') renderGrid();
+    else if (state.contentMode === 'sliced') renderSliced();
   });
   // 首次向导完成后，可选配置入口直接打开对应面板（onboarding 不反向 import 设置页）。
   window.addEventListener('shelf:open-setup', (e) => {
@@ -1341,6 +1359,87 @@ async function addDemo() {
     await api.scanStart({});
   } catch (_) { /* api 层已统一提示 */ }
 }
+function setScanBtnSpinning(on) {
+  const btn = qs('#btn-scan');
+  if (btn) btn.classList.toggle('is-scanning', !!on);
+}
+
+function abortScanVortex() {
+  if (!scanVortex) return;
+  scanVortex = null;
+  scanVortexDeferredRefresh = false;
+  cancelScanVortex();
+  setScanBtnSpinning(false);
+}
+
+async function warmVisibleCardThumbs(content, maxWaitMs = 130) {
+  if (!content) return;
+  const imgs = qsa('.card .card-img', content).slice(0, 24);
+  const waits = [];
+  for (const img of imgs) {
+    const ds = img.getAttribute('data-src');
+    if (ds) {
+      img.removeAttribute('data-src');
+      img.loading = 'eager';
+      img.src = ds;
+    }
+    if (!img.complete && (img.currentSrc || img.getAttribute('src'))) {
+      waits.push(imageReady(img));
+    }
+  }
+  if (waits.length) {
+    await Promise.race([
+      Promise.all(waits),
+      new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+    ]);
+  }
+}
+
+async function completeScanVortex(report) {
+  const v = scanVortex;
+  if (!v || v.finishing || v.cancelled) return;
+  v.finishing = true;
+  const r = report || {};
+  try {
+    // 情况 1（机械硬盘/长扫描）：已超出最短时长，立刻进入甩飞归位；
+    // 情况 2（快速扫描/无变化）：走完紧凑顺滑的固定聚拢+旋转节奏再甩飞归位。
+    await v.waitMinOrbit();
+    if (v.cancelled || scanVortex !== v) return;
+
+    // 只有真的发生新增/更新/失效，才静默重查库并更新隐藏在漩涡下的真实网格；
+    // 无变化时 0 次 IPC、0 次 DOM 重建，旋转无缝衔接果冻甩飞，彻底零卡顿。
+    const hasChanges = !!(r.added || r.updated || r.missing);
+    v.releasing = true;
+    if (hasChanges) {
+      dropViewSnapshots();
+      while (refreshRunning) {
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      if (v.cancelled || scanVortex !== v) return;
+      const content = qs('#content');
+      // 新增 3MF 时先回到顶部再刷新网格，保证 renderGrid 保持 scrollTop=0 且前排新卡就位
+      if (r.added > 0 && content) content.scrollTop = 0;
+      await doRefresh('scan:vortex');
+      if (v.cancelled || scanVortex !== v) return;
+      await warmVisibleCardThumbs(content, 130);
+    }
+    if (v.cancelled || scanVortex !== v) return;
+    scanVortexDeferredRefresh = false;
+    await v.release();
+  } finally {
+    const needFollowup = scanVortexDeferredRefresh;
+    if (scanVortex === v) {
+      scanVortex = null;
+      scanVortexDeferredRefresh = false;
+    }
+    state.scanning = false;
+    setScanBtnSpinning(false);
+    hideScanProgress();
+    updateStatusBar();
+    if (needFollowup) scheduleRefresh('deferred-after-scan');
+  }
+}
+
 async function startScan(force) {
   try {
     if (state.contentMode === 'sliced') {
@@ -1350,17 +1449,46 @@ async function startScan(force) {
       emitRefresh('sliced-scan');
       return;
     }
+    if (state.scanning || isScanVortexActive()) return;
     state.scanning = true;
-    showScanProgress(0, tr('正在扫描…'));
+    setScanBtnSpinning(true);
     updateStatusBar();
-    await api.scanStart({ force: !!force });
-    state.scanning = false;
-    hideScanProgress();
-    updateStatusBar();
+
+    // 模型库网格视图下启动「卡片聚拢旋转 + 果冻 Q 弹甩飞归位」，
+    // 不弹出顶部 #scan-progress 进度条，彻底消除卡片墙上下跳动与闪屏卡顿。
+    const content = qs('#content');
+    const canVortex = state.contentMode === 'normal' && state.view === 'grid' && !isFarmMode() && !isDeviceHubOpen();
+    const v = canVortex ? startScanVortex(content) : null;
+    if (v && v.active) {
+      scanVortex = v;
+      scanVortexDeferredRefresh = false;
+      hideScanProgress();
+    } else {
+      showScanProgress(0, tr('正在扫描…'));
+    }
+
+    const res = await api.scanStart({ force: !!force });
+    // api.scanStart 异步派发扫描任务，真正结束以 scan:done 事件为准；
+    // 只有未启动成功（如已在扫描中）才需要在这里收尾。
+    if (res && res.started === false) {
+      if (scanVortex) {
+        completeScanVortex({});
+      } else {
+        state.scanning = false;
+        setScanBtnSpinning(false);
+        hideScanProgress();
+        updateStatusBar();
+      }
+    }
   } catch (_) {
-    state.scanning = false;
-    hideScanProgress();
-    updateStatusBar();
+    if (scanVortex) {
+      completeScanVortex({});
+    } else {
+      state.scanning = false;
+      setScanBtnSpinning(false);
+      hideScanProgress();
+      updateStatusBar();
+    }
   }
 }
 async function roulette() {
@@ -1381,15 +1509,24 @@ function toggleTheme() {
 function bindScanProgress() {
   window.addEventListener('shelf:scanprogress', (e) => {
     const d = (e && e.detail) || {};
+    // 卡片漩涡接管扫描反馈期间：绝不弹出 #scan-progress 推动布局，等 scan:done（或取消/出错）统一甩飞收尾
+    if (scanVortex && !scanVortex.cancelled) {
+      if (d.done || d.phase === 'cancelled' || d.phase === 'error') {
+        completeScanVortex(d.report || {});
+      }
+      return;
+    }
     // scanner 的最后一帧是 phase='done'，而 scan:done 事件可能比它晚到；
     // 只认 d.done 会让「扫描完成 100%」的进度条一直挂在页面上。
     if (d.done || d.phase === 'done' || d.phase === 'cancelled' || d.phase === 'error' || d.phase === 'idle' || d.running === false) {
       state.scanning = false;
+      setScanBtnSpinning(false);
       hideScanProgress();
       updateStatusBar();
       return;
     }
     state.scanning = true;
+    setScanBtnSpinning(true);
     const pct = clamp(d.percent || 0, 0, 100);
     showScanProgress(pct, d.message || tr('正在扫描…'));
     updateStatusBar();

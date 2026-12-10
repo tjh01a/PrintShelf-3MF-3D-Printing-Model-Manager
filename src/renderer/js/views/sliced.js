@@ -212,6 +212,8 @@ export function renderSliced(opts = {}) {
   }
   if (flyEnabled(state) && state.view === 'grid') {
     observeScrollFly(Array.from(content.querySelectorAll('.card')), content);
+  } else {
+    cancelFlyIn();
   }
 }
 

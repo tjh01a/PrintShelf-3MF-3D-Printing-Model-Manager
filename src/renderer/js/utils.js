@@ -1,5 +1,6 @@
 'use strict';
 import { t as tr } from './i18n.js';
+import { hasAnimIcon, renderAnimIcon } from './components/anim-icons.js';
 
 /** 渲染层纯函数：转义、图标、格式化、DOM helper。constants.js 为 CommonJS，渲染层不可 import。 */
 
@@ -17,7 +18,13 @@ export function escapeHtml(s) {
 export function icon(name, cls = 'ico') {
   const raw = String(name == null ? '' : name);
   const id = raw.startsWith('i-') ? raw : 'i-' + raw;
-  return '<svg class="' + escapeHtml(cls) + '"><use href="#' + escapeHtml(id) + '"/></svg>';
+  const safeCls = escapeHtml(cls);
+  const isLegacy = typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.iconset === 'legacy';
+  if (!isLegacy && hasAnimIcon(id)) {
+    const html = renderAnimIcon(id, safeCls);
+    if (html) return html;
+  }
+  return '<svg class="' + safeCls + '"><use href="#' + escapeHtml(id) + '"/></svg>';
 }
 
 export function fmtBytes(n) {

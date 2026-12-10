@@ -15,7 +15,7 @@ import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
-import { motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn } from '../components/motion.js';
+import { motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn, attachSmoothScroll, detachSmoothScroll, animateCardsRemove } from '../components/motion.js';
 import { computeMosaic, mosaicEnabled, flyEnabled, mosaicMetricOf } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
@@ -819,10 +819,14 @@ export function renderGrid(opts = {}) {
   const prev = lastRender;
   const cards = qsa('.card', content);
   content.className = cls;
-  const canPatch = prev.sig.length === items.length && cards.length === items.length && items.length > 0;
+  // 支持「等长原地补丁」以及「删除补位后仅末尾补入新卡」两种零闪烁路径，避免整墙重建闪屏
+  const tailAppend = items.length > prev.sig.length && prev.sig.length === cards.length && prev.sig.length > 0 &&
+    (items.length - prev.sig.length) <= 24;
+  const canPatch = (prev.sig.length === items.length && cards.length === items.length && items.length > 0) || tailAppend;
   const diff = [];
   if (canPatch) {
-    for (let i = 0; i < items.length; i++) {
+    const commonLen = Math.min(prev.sig.length, items.length);
+    for (let i = 0; i < commonLen; i++) {
       if (prev.sig[i] !== sig[i] || cards[i].dataset.id !== items[i].id) diff.push(i);
     }
   }
@@ -843,6 +847,13 @@ export function renderGrid(opts = {}) {
         observeThumbs(next);
         if (animateIn) enterView(next, { duration: 160, distance: 6 });
       }
+    }
+    if (tailAppend) {
+      const holder = document.createElement('div');
+      holder.innerHTML = items.slice(prev.sig.length).map(cardHtml).join('');
+      const frag = document.createDocumentFragment();
+      while (holder.firstChild) frag.appendChild(holder.firstChild);
+      content.appendChild(frag);
     }
   } else {
     content.className = cls;
@@ -880,10 +891,12 @@ export function renderGrid(opts = {}) {
       window.__printshelfRender.lastFly = { count: fly.count, total: fly.total };
     }
   }
-  // 47 · 为所有落在首屏下方的卡片挂上连续滚动飞入观察器：
-  // 无论首屏 PAGE_SIZE=120 还是后续 appendMore 追加，只要往下滚，每一行进入视口的卡片都会持续飞入。
+  // 47/48 · 双向方向感知滚动飞入严格绑定「卡片飞入动画」开关：
+  // 打开时所有卡片纳入观察器（上下滚出再滚回都会按方向飞入）；关闭时立刻解绑，仅保留丝滑惯性滚轮与弹性落位。
   if (flyEnabled(state) && state.view === 'grid') {
     observeScrollFly(qsa('.card', content), content);
+  } else {
+    cancelFlyIn();
   }
   const diag = typeof window !== 'undefined' ? window.__printshelfRender : null;
   if (diag) {
@@ -949,31 +962,55 @@ async function removeModels(ids) {
   api.remove(ids).then(() => emitRefresh('remove')).catch(() => {});
 }
 
-/** 删除到系统回收站：会真正移动磁盘文件，所以必须二次确认并逐条报告失败原因。 */
+/**
+ * 乐观移出被删卡片：立刻播放「卡片飞走 + 邻卡 Q 弹撞击补位」动画，
+ * 并同步更新 lastRender / state.items，后续 lib:changed 到达时走零闪烁补丁路径。
+ */
+export function optimisticRemoveCards(ids) {
+  const idSet = new Set(Array.isArray(ids) ? ids : []);
+  if (!idSet.size) return;
+  const content = qs('#content');
+  if (content && gridAttached && state.contentMode === 'normal') {
+    const els = qsa('.card', content).filter((el) => idSet.has(el.dataset.id));
+    if (els.length) {
+      animateCardsRemove(els, content);
+      const keepItems = [];
+      const keepSig = [];
+      for (let i = 0; i < lastRender.items.length; i++) {
+        if (!idSet.has(lastRender.items[i].id)) {
+          keepItems.push(lastRender.items[i]);
+          keepSig.push(lastRender.sig[i]);
+        }
+      }
+      lastRender = { cls: lastRender.cls, items: keepItems, sig: keepSig };
+      renderedCount = Math.max(0, renderedCount - els.length);
+    }
+  }
+  if (Array.isArray(state.items) && state.items.length) {
+    state.items = state.items.filter((m) => !idSet.has(m.id));
+  }
+}
+
+/** 直接移入系统回收站（免确认弹窗）：卡片飞走 + 邻卡 Q 弹撞击补位，失败时刷新还原。 */
 async function trashModels(ids) {
   if (!ids.length) return;
-  let ok = false;
-  try {
-    ok = await confirmDialog({
-      title: tr('删除到回收站'),
-      message: tr('确定删除选中的 ') + ids.length + tr(' 个文件吗？文件会被移入系统回收站，之后可以从回收站还原。'),
-      detail: tr('以下文件将被移入回收站：'),
-      items: ids.map((id) => { const m = findItem(id); return m ? (m.path || m.fileName || id) : id; }),
-      danger: true, confirmText: tr('移入回收站'),
-    });
-  } catch (_) { return; }
-  if (!ok) return;
+  optimisticRemoveCards(ids);
+  for (const id of ids) state.selection.delete(id);
+  syncBulkbar();
   let res = null;
-  try { res = await api.trash(ids); } catch (_) { return; }
+  try { res = await api.trash(ids); }
+  catch (e) {
+    emitToast('error', (e && e.message) || tr('删除失败'));
+    emitRefresh('trash');
+    return;
+  }
   const done = (res && res.ok) || [];
   const failed = (res && res.failed) || [];
   if (failed.length) {
     emitToast(failed.length === ids.length ? 'error' : 'warn',
       failed.length + tr(' 个文件删除失败：') + ((failed[0] && failed[0].error) || tr('未知原因')));
   }
-  if (done.length) emitToast('success', tr('已删除 ') + done.length + tr(' 个文件（可在回收站还原）'));
-  for (const id of ids) state.selection.delete(id);
-  syncBulkbar();
+  if (done.length) emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
   emitRefresh('trash');
 }
 
@@ -1345,6 +1382,8 @@ export function mountGrid() {
   content.addEventListener('pointerleave', onPointerUp);
   // 大库分批：滚到接近底部时追加下一批卡片
   content.addEventListener('scroll', onScroll, { passive: true });
+  // 48 · 丝滑物理惯性滚轮 + 柔和弹性落位（默认打开，独立于飞入开关）
+  attachSmoothScroll(content);
   // 窗口变大后一屏能装更多卡片：同样补到「可滚动」为止
   window.addEventListener('resize', onResizeFill);
   // 「用切片软件打开」悬停菜单
@@ -1394,6 +1433,7 @@ export function unmountGrid() {
   window.removeEventListener('shelf:selectall', onSelectAll);
   window.removeEventListener('shelf:selectionclear', onSelectionClear);
   if (thumbIO) { thumbIO.disconnect(); thumbIO = null; }
+  detachSmoothScroll();
   cancelFlyIn();
   cancelPress();
   if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }

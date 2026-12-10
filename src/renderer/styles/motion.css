@@ -549,11 +549,262 @@ html[data-motion-effective="full"] .mon-card[data-state="printing"] .mon-dot {
   50%      { opacity: .45; }
 }
 
+/* ==========================================================================
+   8. 全站控件物理微动效（Tactile Spring Hover & Press）
+      仅在 full 档生效；纯 GPU transform + 弹性贝塞尔，零重排、不撑横向滚动条。
+   ========================================================================== */
+:root {
+  --ease-tactile: cubic-bezier(.22, 1.32, .36, 1);
+  --ease-press: cubic-bezier(.2, 0, 0, 1);
+}
+
+/* 8.1 侧栏导航项 & 设置侧栏：用矢量友好的 padding-left 弹性右移代替 GPU transform，文字与 16px 图标全程 100% 锐利 */
+.sidebar-scroll {
+  overflow-x: hidden;
+}
+html[data-motion-effective="full"] .nav-item,
+html[data-motion-effective="full"] .settings-nav-item {
+  transition:
+    padding-left 220ms var(--ease-tactile),
+    background-color var(--t-fast) var(--ease-ui),
+    color var(--t-fast) var(--ease-ui),
+    box-shadow 220ms var(--ease-ui);
+}
+html[data-motion-effective="full"] .nav-item:hover,
+html[data-motion-effective="full"] .settings-nav-item:hover {
+  padding-left: 14px;
+}
+html[data-motion-effective="full"] .nav-item:active,
+html[data-motion-effective="full"] .settings-nav-item:active {
+  padding-left: 12px;
+  transition-duration: 80ms;
+  transition-timing-function: var(--ease-press);
+}
+html[data-motion-effective="full"] .nav-item .ico,
+html[data-motion-effective="full"] .nav-item > svg,
+html[data-motion-effective="full"] .settings-nav-item .ico,
+html[data-motion-effective="full"] .nav-item .nav-count,
+html[data-motion-effective="full"] .nav-item .badge {
+  transition: color var(--t-fast) var(--ease-ui), background-color var(--t-fast) var(--ease-ui);
+}
+
+/* 侧栏分组小加号 / 折叠按钮 */
+html[data-motion-effective="full"] .mini-btn,
+html[data-motion-effective="full"] #sidebar-toggle {
+  transition: background-color var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui), box-shadow 200ms var(--ease-ui);
+}
+html[data-motion-effective="full"] .mini-btn:hover,
+html[data-motion-effective="full"] #sidebar-toggle:hover {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .12);
+}
+
+/* 8.2 全站按钮（主按钮 / 幽灵按钮 / 图标按钮 / 视图切换）：用弹性阴影与高光替代位图 transform，确保图标与小字零模糊 */
+html[data-motion-effective="full"] .btn,
+html[data-motion-effective="full"] .dh-btn,
+html[data-motion-effective="full"] .dh-mini-btn,
+html[data-motion-effective="full"] .fbtn {
+  transition:
+    background-color var(--t-fast) var(--ease-ui),
+    border-color var(--t-fast) var(--ease-ui),
+    color var(--t-fast) var(--ease-ui),
+    box-shadow 220ms var(--ease-tactile);
+}
+html[data-motion-effective="full"] .btn:hover:not(:disabled),
+html[data-motion-effective="full"] .dh-btn:hover:not(:disabled),
+html[data-motion-effective="full"] .dh-mini-btn:hover:not(:disabled),
+html[data-motion-effective="full"] .fbtn:hover:not(:disabled) {
+  box-shadow: 0 4px 12px -2px rgba(15, 23, 42, .14);
+}
+html[data-motion-effective="full"] .btn-primary:hover:not(:disabled) {
+  box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--accent) 52%, transparent);
+}
+html[data-motion-effective="full"] .btn:active:not(:disabled),
+html[data-motion-effective="full"] .dh-btn:active:not(:disabled),
+html[data-motion-effective="full"] .dh-mini-btn:active:not(:disabled),
+html[data-motion-effective="full"] .fbtn:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, .18);
+  transition-duration: 85ms;
+}
+
+html[data-motion-effective="full"] .icon-btn,
+html[data-motion-effective="full"] .dh-icon-btn {
+  transition:
+    background-color var(--t-fast) var(--ease-ui),
+    color var(--t-fast) var(--ease-ui),
+    box-shadow 200ms var(--ease-tactile);
+}
+html[data-motion-effective="full"] .icon-btn:hover:not(:disabled),
+html[data-motion-effective="full"] .dh-icon-btn:hover:not(:disabled) {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .1);
+}
+
+/* 8.3 统计栏胶囊、快捷网站链接、筛选标签胶囊、卡片悬浮动作按钮 */
+html[data-motion-effective="full"] .stat[data-stat-filter],
+html[data-motion-effective="full"] .site-link,
+html[data-motion-effective="full"] .site-add-btn,
+html[data-motion-effective="full"] .farm-tab {
+  transition:
+    background-color var(--t-fast) var(--ease-ui),
+    border-color var(--t-fast) var(--ease-ui),
+    color var(--t-fast) var(--ease-ui),
+    box-shadow 210ms var(--ease-tactile);
+}
+html[data-motion-effective="full"] .stat[data-stat-filter]:hover,
+html[data-motion-effective="full"] .site-link:hover,
+html[data-motion-effective="full"] .site-add-btn:hover,
+html[data-motion-effective="full"] .farm-tab:hover {
+  box-shadow: 0 3px 10px rgba(15, 23, 42, .09);
+}
+
+html[data-motion-effective="full"] .card-act,
+html[data-motion-effective="full"] .qbar-btn {
+  transition: background-color var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui), box-shadow 180ms var(--ease-tactile);
+}
+html[data-motion-effective="full"] .card-act:hover,
+html[data-motion-effective="full"] .qbar-btn:hover {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .18);
+}
+
+/* 8.4 表单下拉、开关、右键菜单、设备与农场卡片触感 */
+html[data-motion-effective="full"] .select,
+html[data-motion-effective="full"] .search-box {
+  transition: border-color var(--t-fast) var(--ease-ui), box-shadow 220ms var(--ease-ui);
+}
+html[data-motion-effective="full"] .switch-track::after,
+html[data-motion-effective="full"] .switch-track::before {
+  transition: transform 240ms var(--ease-tactile), background-color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .menu-item,
+html[data-motion-effective="full"] .ctx-item,
+html[data-motion-effective="full"] .app-more-item {
+  transition: padding-left 180ms var(--ease-tactile), background-color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .menu-item:hover,
+html[data-motion-effective="full"] .ctx-item:hover,
+html[data-motion-effective="full"] .app-more-item:hover {
+  padding-left: 14px;
+}
+html[data-motion-effective="full"] .dh-card,
+html[data-motion-effective="full"] .fleet-card,
+html[data-motion-effective="full"] .farm-model-item,
+html[data-motion-effective="full"] .farm-preset-card {
+  transition: border-color var(--t-fast) var(--ease-ui), box-shadow 220ms var(--ease-ui), background-color var(--t-fast) var(--ease-ui);
+}
+
 /* off 档总保险：彻底静音一切 Motion 2.0 规则 */
 html[data-motion-effective="off"] .content-grid .card:hover .card-img,
 html[data-motion-effective="off"] .card-fav:hover,
-html[data-motion-effective="off"] .qpop-item:hover {
+html[data-motion-effective="off"] .qpop-item:hover,
+html[data-motion-effective="off"] .nav-item:hover,
+html[data-motion-effective="off"] .btn:hover,
+html[data-motion-effective="off"] .icon-btn:hover,
+html[data-motion-effective="off"] .stat:hover {
   transform: none;
 }
 html[data-motion-effective="off"] .nav-glide-bar { display: none; }
+
+/* --------------------------------------------------------------------------
+   9. 扫描卡片漩涡聚拢旋转 + 果冻 Q 弹甩飞归位（Scan Vortex v2）
+   扫描期间用 fixed GPU 替身舞台承载卡片：
+     · 聚拢时白色底板 / 边框 / 底部文字区 / 角标渐隐为全透明，只留纯净圆角缩略图高速旋转；
+     · 固定层级 + 极轻柔阴影，彻底消除相交处黑色条纹闪烁；
+     · 甩飞归位后半段底板与文字区平滑淡回不透明，像素级无痕交接回真实网格。
+   -------------------------------------------------------------------------- */
+#content[data-scan-vortex="1"] > .card {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+#content[data-scan-vortex="reduced"] {
+  opacity: 0.72;
+  transition: opacity 200ms var(--ease-ui);
+}
+.scan-vortex-stage {
+  position: fixed;
+  pointer-events: none;
+  z-index: 15;
+  overflow: hidden;
+  contain: strict;
+}
+.scan-vortex-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0 !important;
+  pointer-events: none !important;
+  box-sizing: border-box;
+  transform-origin: center center;
+  will-change: transform;
+  /* 关键：彻底切断从 .card 继承来的 transition: transform 180ms！
+     否则 rAF 每帧写 transform 都会新建并打断 44 条 CSS 过渡，导致画面滞后 180ms 并在结束瞬间猛跳卡顿 */
+  transition: none !important;
+  /* 外壳完全透明，卡片底色与边框交给独立子层 .sv-shell-bg 做 1→0→1 渐变 */
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+.scan-vortex-ghost::before,
+.scan-vortex-ghost::after {
+  display: none !important;
+}
+.scan-vortex-ghost .sv-shell-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  opacity: 1;
+  transition: opacity 420ms cubic-bezier(.4,0,.2,1);
+}
+.scan-vortex-ghost > :not(.sv-shell-bg) {
+  position: relative;
+  z-index: 1;
+}
+.scan-vortex-ghost .card-media {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  /* 保持与真实卡片完全一致的顶部圆角与无阴影，避免飞行中切换 border-radius/box-shadow 触发重绘掉帧 */
+  border-radius: 12px 12px 0 0;
+  box-shadow: none;
+}
+.scan-vortex-ghost .card-info,
+.scan-vortex-ghost .card-body {
+  position: relative;
+  z-index: 1;
+  transition: opacity 420ms cubic-bezier(.4,0,.2,1);
+}
+/* 注意：绝不在这里写 opacity: 1，以免覆盖未收藏 .card-fav(0) 与 .card-check(0.45) 的原生透明度 */
+.scan-vortex-ghost .card-media > :not(.card-img):not(.card-ph):not(img) {
+  transition: opacity 420ms cubic-bezier(.4,0,.2,1);
+}
+/* 单向透明隐藏规则：聚拢时淡为 0；落位加上 .is-restored 后规则自动撤销，
+   所有子元素平滑过渡回它们各自在原样式表里的真实默认透明度，零差异无闪烁 */
+.scan-vortex-stage.is-transparent .scan-vortex-ghost:not(.is-restored) .sv-shell-bg,
+.scan-vortex-stage.is-transparent .scan-vortex-ghost:not(.is-restored) .card-info,
+.scan-vortex-stage.is-transparent .scan-vortex-ghost:not(.is-restored) .card-body,
+.scan-vortex-stage.is-transparent .scan-vortex-ghost:not(.is-restored) .card-media > :not(.card-img):not(.card-ph):not(img) {
+  opacity: 0;
+}
+.scan-vortex-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 280px;
+  height: 280px;
+  margin-left: -140px;
+  margin-top: -140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 68%);
+  opacity: 0;
+  transform: scale(.65);
+  transition: opacity 260ms var(--ease-ui), transform 320ms var(--ease-ui);
+  pointer-events: none;
+}
+.scan-vortex-stage.is-orbiting .scan-vortex-halo {
+  opacity: 1;
+  transform: scale(1);
+}
+
+
 

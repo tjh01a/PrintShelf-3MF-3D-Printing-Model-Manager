@@ -18,6 +18,7 @@
  * 诊断：window.__printshelfMotion（探针 probe-motion.js 读取）。
  */
 import { state } from '../state.js';
+import { startScanVortex as runScanVortex, isScanVortexActive, cancelScanVortex } from './scan-vortex.js';
 
 const LEVELS = new Set(['full', 'reduced', 'off']);
 const MAX_VT_CARDS = 150;
@@ -309,10 +310,12 @@ export function motionDiag() {
 let flyHandle = null;
 /** 滚动追加/滚动入视批次的飞入句柄：可以有多组（连续滚就会连续播），换视图时一起收掉 */
 const appendHandles = new Set();
-/** 47 · 连续滚动飞入观察器（严格限定在 #content 容器内，不是全局 Mutation/ResizeObserver） */
+/** 47/48 · 双向方向感知滚动飞入观察器（严格限定在 #content 容器内，随「卡片飞入动画」开关启停） */
 let scrollFlyIO = null;
 let scrollFlyContainer = null;
-let scrollFlySeen = new WeakSet();
+let scrollFlyObserved = new WeakSet();
+let scrollFlyArmed = new WeakSet();
+let scrollFlyAnimating = new WeakSet();
 let scrollFlyGen = 0;
 let scrollFlyTimer = null;
 
@@ -324,7 +327,9 @@ function stopScrollFly() {
     scrollFlyIO = null;
   }
   scrollFlyContainer = null;
-  scrollFlySeen = new WeakSet();
+  scrollFlyObserved = new WeakSet();
+  scrollFlyArmed = new WeakSet();
+  scrollFlyAnimating = new WeakSet();
 }
 
 /** 只收「进入视图」那一组：追加批次和它互不干扰。 */
@@ -458,6 +463,7 @@ export function flyIn(cards, opts = {}) {
   let started = false;
   let attempts = 0;
   let anims = [];
+  let pickedEls = [];
   let restorePadding = null;
   let hiddenByUs = false;
   let onUserScroll = null;
@@ -473,6 +479,8 @@ export function flyIn(cards, opts = {}) {
   };
 
   function cleanup() {
+    for (const el of pickedEls) scrollFlyAnimating.delete(el);
+    pickedEls = [];
     if (container) {
       delete container.dataset.flying;
       if (hiddenByUs) { container.style.visibility = ''; hiddenByUs = false; }
@@ -534,6 +542,12 @@ export function flyIn(cards, opts = {}) {
 
     const { box, picked } = pickCards(list, container, margin, max);
     if (!picked.length) { cleanup(); return; }
+    // 登记进 scrollFlyAnimating：防止紧随其后的 observeScrollFly 读到「飞在半空、仍在视口外」的坐标而二次触发抽搐
+    pickedEls = picked.map((m) => m.el);
+    for (const el of pickedEls) {
+      scrollFlyArmed.delete(el);
+      scrollFlyAnimating.add(el);
+    }
     anims = buildAnims(picked, box, level, ENTER_TUNE);
 
     handle.count = picked.length;
@@ -602,14 +616,23 @@ export function flyInBatch(cards, opts = {}) {
   const { box, picked } = pickCards(list, container, margin, max);
   const pickedSet = new Set();
   if (picked.length) {
-    anims = buildAnims(picked, box, level, APPEND_TUNE);
-    handle.count = picked.length;
     for (const m of picked) {
       pickedSet.add(m.el);
-      scrollFlySeen.add(m.el);
+      scrollFlyArmed.delete(m.el);
+      scrollFlyAnimating.add(m.el);
     }
+    anims = buildAnims(picked, box, level, APPEND_TUNE);
+    handle.count = picked.length;
+    handle.cancel = () => {
+      for (const a of anims) { try { a.cancel(); } catch (_) { /* 已结束 */ } }
+      for (const el of pickedSet) scrollFlyAnimating.delete(el);
+      appendHandles.delete(handle);
+    };
     appendHandles.add(handle);
-    Promise.allSettled(anims.map((a) => a.finished)).then(() => { appendHandles.delete(handle); });
+    Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+      for (const el of pickedSet) scrollFlyAnimating.delete(el);
+      appendHandles.delete(handle);
+    });
 
     diag.flyAppend = (diag.flyAppend || 0) + 1;
     diag.flyAppendCards = picked.length;
@@ -626,9 +649,9 @@ export function flyInBatch(cards, opts = {}) {
   return handle;
 }
 
-/** 滚动入视（向下滚动时每行新进入视口的卡片持续丝滑飞入） */
-const SCROLL_EASE = 'cubic-bezier(.16, 1, .3, 1)';
-const SCROLL_TUNE = { dxMax: 96, dyBase: 76, dyBig: 96, dur: 400, durBig: 460, stepMax: 24, spread: 240 };
+/** 48 · 双向滚动入视（向下/向上滚动时，离开视口再重新进入的卡片按滚动方向丝滑落位，无过冲抖动） */
+const SCROLL_SPRING_EASE = 'cubic-bezier(.16, 1, .3, 1)';
+const SCROLL_TUNE = { dxMax: 32, dyBase: 38, dyBig: 48, dur: 340, durBig: 390, stepMax: 18, spread: 160 };
 
 function animateScrollCards(entries, container) {
   const level = effectiveLevel();
@@ -639,41 +662,48 @@ function animateScrollCards(entries, container) {
   const cx = cr.left + cr.width / 2;
   const halfW = Math.max(120, cr.width / 2);
 
-  // 按视觉阅读顺序（从上到下、从左到右）排好再错峰，视觉上像波浪一样接连飞入
+  // 判断本批主方向：向上滚入（dir < 0）按从下往上的行序错峰，向下滚入（dir > 0）按从上往下错峰
+  const avgDir = entries.reduce((acc, m) => acc + (m.dir || 1), 0) < 0 ? -1 : 1;
   const ordered = entries.slice().sort((a, b) => {
     const rowDiff = Math.abs(a.top - b.top);
-    if (rowDiff > 24) return a.top - b.top;
+    if (rowDiff > 24) return avgDir < 0 ? (b.top - a.top) : (a.top - b.top);
     return a.left - b.left;
-  }).slice(0, 36);
+  }).slice(0, 32);
 
+  // 一次涌入太多（快速甩滚）时自动收窄位移与错峰，保持 60fps 灵动不眼花
+  const fastScale = ordered.length > 10 ? 0.62 : 1;
   const stepDelay = ordered.length > 1
-    ? Math.min(SCROLL_TUNE.stepMax, SCROLL_TUNE.spread / (ordered.length - 1))
+    ? Math.min(SCROLL_TUNE.stepMax, (SCROLL_TUNE.spread * fastScale) / (ordered.length - 1))
     : 0;
   const anims = [];
   ordered.forEach((m, i) => {
     if (!m.el || !m.el.isConnected || typeof m.el.animate !== 'function') return;
     if (level === 'reduced') {
       anims.push(m.el.animate([{ opacity: 0 }, { opacity: 1 }],
-        { duration: 160, delay: Math.round(i * 12), easing: EASE, fill: 'backwards' }));
+        { duration: 150, delay: Math.round(i * 10), easing: EASE, fill: 'backwards' }));
       return;
     }
+    const dir = m.dir < 0 ? -1 : 1;
     const relX = Math.max(-1, Math.min(1, ((m.left + m.width / 2) - cx) / halfW));
-    const dx = relX * SCROLL_TUNE.dxMax;
+    const dx = relX * SCROLL_TUNE.dxMax * fastScale;
     const big = m.area > 120000;
-    const dy = big ? SCROLL_TUNE.dyBig : SCROLL_TUNE.dyBase;
-    const rot = (relX === 0 ? ((i % 2 === 0) ? 1 : -1) : Math.sign(relX)) * 3.2;
-    anims.push(m.el.animate([
+    const dy = dir * (big ? SCROLL_TUNE.dyBig : SCROLL_TUNE.dyBase) * fastScale;
+    const rot = dir * (relX === 0 ? ((i % 2 === 0) ? 1 : -1) : Math.sign(relX)) * 2.4 * fastScale;
+    scrollFlyAnimating.add(m.el);
+    const a = m.el.animate([
       {
-        transform: 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(.84) rotate(' + rot.toFixed(1) + 'deg)',
+        transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(.92) rotate(' + rot.toFixed(1) + 'deg)',
         opacity: 0,
       },
-      { transform: 'translate(0px,0px) scale(1) rotate(0deg)', opacity: 1 },
+      { transform: 'translate3d(0px,0px,0) scale(1) rotate(0deg)', opacity: 1 },
     ], {
-      duration: big ? SCROLL_TUNE.durBig : SCROLL_TUNE.dur,
+      duration: Math.round((big ? SCROLL_TUNE.durBig : SCROLL_TUNE.dur) * (fastScale < 1 ? 0.86 : 1)),
       delay: Math.round(i * stepDelay),
-      easing: SCROLL_EASE,
+      easing: SCROLL_SPRING_EASE,
       fill: 'backwards',
-    }));
+    });
+    a.finished.catch(() => {}).finally(() => { scrollFlyAnimating.delete(m.el); });
+    anims.push(a);
   });
   if (!anims.length) return null;
   const handle = {
@@ -705,35 +735,43 @@ function ensureScrollFlyIO(container) {
   if (typeof IntersectionObserver === 'undefined') return null;
   scrollFlyIO = new IntersectionObserver((entries) => {
     if (effectiveLevel() === 'off') { stopScrollFly(); return; }
+    const cr = container && typeof container.getBoundingClientRect === 'function'
+      ? container.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight, height: window.innerHeight };
+    const midY = cr.top + cr.height / 2;
     const incoming = [];
     for (const en of entries) {
-      if (!en.isIntersecting) continue;
       const el = en.target;
-      if (scrollFlyIO) scrollFlyIO.unobserve(el);
-      if (!el || !el.isConnected || scrollFlySeen.has(el)) continue;
-      scrollFlySeen.add(el);
+      if (!el || !el.isConnected) continue;
+      if (!en.isIntersecting) {
+        // 动画播放期间起帧位移会把卡片短暂推出视口边界，绝不能此时重新武装（否则飞完会二次触发抖动）
+        if (!scrollFlyAnimating.has(el)) {
+          scrollFlyArmed.add(el);
+        }
+        continue;
+      }
+      if (!scrollFlyArmed.has(el) || scrollFlyAnimating.has(el)) continue;
+      scrollFlyArmed.delete(el);
       const r = en.boundingClientRect || el.getBoundingClientRect();
       if (!(r.width > 0) || !(r.height > 0)) continue;
-      incoming.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height });
+      const centerY = r.top + r.height / 2;
+      const dir = centerY < midY ? -1 : 1;
+      incoming.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height, dir });
     }
     if (incoming.length) animateScrollCards(incoming, container);
-  }, { root: container || null, rootMargin: '0px 0px 48px 0px', threshold: 0.02 });
+  }, { root: container || null, rootMargin: '0px 0px 24px 0px', threshold: 0.02 });
   return scrollFlyIO;
 }
 
 /**
- * 47 · 连续滚动飞入：解决 PAGE_SIZE=120 首屏已渲染但下方卡片滚动时不再飞入、
- * 以及 appendMore 提前 900px 触发导致动画在视口外提前播完的问题。
- *
- * 规则：
- *   - 已经在首屏可见（或视口上方）的卡片直接标为 seen，不二次闪烁；
- *   - 落在视口下方的卡片交给 #content 级 IntersectionObserver，每次滚进视口就流畅飞入；
- *   - immediateVisible=true（用于滚动追加恰好落进视口的新批卡片）立即播飞入；
- *   - off 档完全不建观察器、不调用 animate()。
+ * 47/48 · 双向方向感知滚动飞入（严格绑定「卡片飞入动画」开关）：
+ *   - 已经在首屏可见的卡片不原地重闪，但仍纳入观察器：滚出视口再滚回来时会从上方飞入；
+ *   - 落在视口外的卡片立即武装，滚入视口时按进入方向（下进上浮 / 上进下滑）弹性飞入；
+ *   - 关掉「卡片飞入动画」或「界面动效=关闭」时不建观察器、不播双向飞入。
  */
 export function observeScrollFly(cards, container, opts = {}) {
   const level = effectiveLevel();
-  const list = Array.isArray(cards) ? cards.filter((c) => c && c.isConnected && !scrollFlySeen.has(c)) : [];
+  const list = Array.isArray(cards) ? cards.filter((c) => c && c.isConnected && !scrollFlyObserved.has(c)) : [];
   if (!list.length || !container || level === 'off' || typeof IntersectionObserver === 'undefined') {
     return { observed: 0, immediate: 0 };
   }
@@ -752,26 +790,269 @@ export function observeScrollFly(cards, container, opts = {}) {
     if (!io) return { observed: 0, immediate: 0 };
 
     const immediate = [];
-    const below = [];
-    // 一次性批量读布局，避免读写交替
+    let armedCount = 0;
     for (const el of list) {
-      if (!el.isConnected || scrollFlySeen.has(el)) continue;
+      if (!el.isConnected || scrollFlyObserved.has(el)) continue;
+      scrollFlyObserved.add(el);
+      // 正在播进场/追加飞入的卡片不要量它半空中的位置、更不要武装，只挂观察器供后续真正滚出后再用
+      if (scrollFlyAnimating.has(el)) {
+        io.observe(el);
+        continue;
+      }
       const r = el.getBoundingClientRect();
       if (!(r.width > 0) || !(r.height > 0)) continue;
-      if (r.top >= cr.bottom - 8) {
-        below.push(el);
-      } else {
-        scrollFlySeen.add(el);
-        if (opts.immediateVisible && r.bottom > cr.top) {
-          immediate.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height });
-        }
+      const inView = r.bottom > cr.top + 4 && r.top < cr.bottom - 8;
+      if (!inView) {
+        scrollFlyArmed.add(el);
+        armedCount++;
+      } else if (opts.immediateVisible) {
+        immediate.push({ el, left: r.left, top: r.top, width: r.width, area: r.width * r.height, dir: 1 });
       }
+      io.observe(el);
     }
-    for (const el of below) io.observe(el);
     if (immediate.length) animateScrollCards(immediate, container);
-    return { observed: below.length, immediate: immediate.length };
+    return { observed: armedCount, immediate: immediate.length };
   };
   return run(0);
+}
+
+/**
+ * 48 · 丝滑物理惯性滚轮（默认打开，独立于「卡片飞入动画」开关）：
+ *   - 针对 Windows 鼠标滚轮离散步进（一格瞬移 100px），用帧率无关指数阻尼实现丝滑滑行与柔和刹停；
+ *   - 仅在 wheel 事件触发时更新 maxY，rAF 循环内不做任何全树样式写入或布局强读，保持满帧丝滑；
+ *   - 高精度触控板（小步幅像素滚动）、Ctrl 缩放、拖动滚动条与键盘翻页原样放行，绝不抢控制权；
+ *   - 界面动效设为「精简 / 关闭」时自动降级，零开销。
+ */
+let smoothState = null;
+
+export function detachSmoothScroll() {
+  if (!smoothState) return;
+  const s = smoothState;
+  smoothState = null;
+  if (s.raf) cancelAnimationFrame(s.raf);
+  try {
+    s.el.removeEventListener('wheel', s.onWheel);
+    s.el.removeEventListener('scroll', s.onScroll);
+    s.el.removeEventListener('pointerdown', s.onInterrupt);
+  } catch (_) { /* 忽略 */ }
+}
+
+export function attachSmoothScroll(container) {
+  if (!container || typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
+  if (smoothState && smoothState.el === container) return;
+  detachSmoothScroll();
+
+  let targetY = container.scrollTop;
+  let currentY = container.scrollTop;
+  let cachedMaxY = 0;
+  let raf = 0;
+  let lastTs = 0;
+  let driving = false;
+
+  const stopWheelDrive = () => {
+    driving = false;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (smoothState) smoothState.raf = 0;
+    currentY = container.scrollTop;
+    targetY = currentY;
+  };
+
+  const step = (ts) => {
+    raf = 0;
+    if (smoothState) smoothState.raf = 0;
+    if (!container.isConnected || effectiveLevel() !== 'full') {
+      stopWheelDrive();
+      return;
+    }
+    const dt = lastTs ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : 0.016;
+    lastTs = ts;
+
+    const diff = targetY - currentY;
+    if (Math.abs(diff) < 0.5) {
+      currentY = targetY;
+      container.scrollTop = targetY;
+      driving = false;
+      return;
+    }
+    const factor = 1 - Math.exp(-dt * 14);
+    currentY += diff * factor;
+    container.scrollTop = currentY;
+    raf = requestAnimationFrame(step);
+    if (smoothState) smoothState.raf = raf;
+  };
+
+  const onWheel = (e) => {
+    if (effectiveLevel() !== 'full') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (!e.deltaY) return;
+    if (e.target && e.target !== container && e.target.closest && e.target.closest('.qpop, .context-menu, .modal')) return;
+    cachedMaxY = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (cachedMaxY <= 2) return;
+
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 34;
+    else if (e.deltaMode === 2) dy *= container.clientHeight * 0.85;
+    if (e.deltaMode === 0 && Math.abs(dy) < 42) return;
+
+    e.preventDefault();
+    if (!driving) {
+      currentY = container.scrollTop;
+      targetY = currentY;
+      lastTs = 0;
+      driving = true;
+    }
+    targetY = Math.max(0, Math.min(cachedMaxY, targetY + dy * 1.05));
+    if (!raf) {
+      raf = requestAnimationFrame(step);
+      if (smoothState) smoothState.raf = raf;
+    }
+  };
+
+  const onScroll = () => {
+    if (!driving) {
+      currentY = container.scrollTop;
+      targetY = currentY;
+    }
+  };
+
+  const onInterrupt = () => {
+    stopWheelDrive();
+  };
+
+  container.addEventListener('wheel', onWheel, { passive: false });
+  container.addEventListener('scroll', onScroll, { passive: true });
+  container.addEventListener('pointerdown', onInterrupt, { passive: true });
+  smoothState = { el: container, onWheel, onScroll, onInterrupt, raf: 0 };
+}
+
+/**
+ * 49 · 删除卡片「飞走 + 右侧邻卡 Q 弹撞击补位」（FLIP 物理动画）：
+ *   1. 对被删卡片创建 fixed 飞行替身，蓄力轻弹后向右上方甩飞旋转淡出；
+ *   2. 同步把原节点移出 DOM，读取剩余可见兄弟卡片的新坐标；
+ *   3. 用 FLIP 算出每张邻卡位移差，按波浪顺序撞击过来补位，到位时带轻微碰撞挤压与 Q 弹回弹；
+ *   4. 零整墙重建、零闪烁；off 档只做同步移除不播动画。
+ */
+export function animateCardsRemove(removeEls, container) {
+  const targets = Array.isArray(removeEls) ? removeEls.filter((el) => el && el.isConnected) : [];
+  if (!targets.length || !container || !container.isConnected) return { removed: 0, moved: 0 };
+
+  const level = effectiveLevel();
+  const targetSet = new Set(targets);
+  const cr = container.getBoundingClientRect();
+
+  // 1) First：记录被删卡片和视口附近保留兄弟卡片的原始位置
+  const removeRects = new Map();
+  for (const el of targets) removeRects.set(el, el.getBoundingClientRect());
+
+  const allCards = Array.from(container.querySelectorAll('.card'));
+  const beforeRects = new Map();
+  if (level !== 'off') {
+    for (const el of allCards) {
+      if (targetSet.has(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom >= cr.top - 280 && r.top <= cr.bottom + 280 && r.width > 0 && r.height > 0) {
+        beforeRects.set(el, r);
+      }
+    }
+  }
+
+  // 2) 为被删卡片生成脱离文档流的飞行替身并播「飞走」动画
+  if (level !== 'off') {
+    targets.forEach((el, idx) => {
+      const r = removeRects.get(el);
+      if (!r || !(r.width > 0) || !(r.height > 0)) return;
+      const ghost = el.cloneNode(true);
+      ghost.removeAttribute('id');
+      ghost.style.position = 'fixed';
+      ghost.style.left = r.left + 'px';
+      ghost.style.top = r.top + 'px';
+      ghost.style.width = r.width + 'px';
+      ghost.style.height = r.height + 'px';
+      ghost.style.margin = '0';
+      ghost.style.zIndex = '60';
+      ghost.style.pointerEvents = 'none';
+      ghost.style.boxSizing = 'border-box';
+      document.body.appendChild(ghost);
+      const cleanupGhost = () => { try { ghost.remove(); } catch (_) { /* 忽略 */ } };
+      if (typeof ghost.animate !== 'function') { cleanupGhost(); return; }
+      const anim = level === 'reduced'
+        ? ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: EASE, fill: 'forwards' })
+        : ghost.animate([
+            { transform: 'translate3d(0, 0, 0) scale(1) rotate(0deg)', opacity: 1, offset: 0 },
+            { transform: 'translate3d(-8px, -14px, 0) scale(1.05) rotate(-4deg)', opacity: 1, offset: 0.24 },
+            { transform: 'translate3d(150px, -110px, 0) scale(0.42) rotate(18deg)', opacity: 0, offset: 1 },
+          ], {
+            duration: 560,
+            delay: Math.min(idx * 36, 180),
+            easing: 'cubic-bezier(.22, .61, .36, 1)',
+            fill: 'forwards',
+          });
+      anim.finished.catch(() => {}).finally(cleanupGhost);
+    });
+  }
+
+  // 3) 立即将原卡片移出 DOM，触发网格自然收口
+  for (const el of targets) {
+    scrollFlyArmed.delete(el);
+    scrollFlyAnimating.delete(el);
+    el.remove();
+  }
+
+  // 4) Invert & Play：右侧/下方邻卡按波浪顺序撞击过来 Q 弹补位
+  if (level === 'off' || !beforeRects.size) return { removed: targets.length, moved: 0 };
+  const movers = [];
+  for (const [el, prev] of beforeRects.entries()) {
+    if (!el.isConnected || typeof el.animate !== 'function') continue;
+    const next = el.getBoundingClientRect();
+    const dx = prev.left - next.left;
+    const dy = prev.top - next.top;
+    if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+      movers.push({ el, dx, dy, top: next.top, left: next.left });
+    }
+  }
+  if (!movers.length) return { removed: targets.length, moved: 0 };
+
+  // 按视觉从上到下、从左到右排序，形成右侧紧邻卡片先撞过来、后面的依次跟撞的多米诺 Q 弹感
+  movers.sort((a, b) => (Math.abs(a.top - b.top) > 20 ? a.top - b.top : a.left - b.left));
+  const stepDelay = movers.length > 1 ? Math.min(36, 260 / (movers.length - 1)) : 0;
+
+  movers.forEach((m, i) => {
+    scrollFlyArmed.delete(m.el);
+    scrollFlyAnimating.add(m.el);
+    // 稍等 70ms 让被删卡片先起飞，再依次撞击补位，节奏更舒展 Q 弹
+    const delay = 70 + Math.round(i * stepDelay);
+    let anim;
+    if (level === 'reduced') {
+      anim = m.el.animate([
+        { transform: 'translate3d(' + m.dx.toFixed(1) + 'px,' + m.dy.toFixed(1) + 'px,0)' },
+        { transform: 'translate3d(0,0,0)' },
+      ], { duration: 300, delay, easing: EASE, fill: 'backwards' });
+    } else {
+      const sameRow = Math.abs(m.dy) < 12;
+      const bumpX = m.dx > 0 ? -10 : (m.dx < 0 ? 10 : 0);
+      const bumpY = sameRow ? 0 : -6;
+      anim = m.el.animate([
+        { transform: 'translate3d(' + m.dx.toFixed(1) + 'px,' + m.dy.toFixed(1) + 'px,0) scale3d(1,1,1)', offset: 0 },
+        { transform: 'translate3d(' + bumpX + 'px,' + bumpY + 'px,0) scale3d(0.945,1.04,1)', offset: 0.6 },
+        { transform: 'translate3d(' + (-bumpX * 0.4).toFixed(1) + 'px,' + (-bumpY * 0.35).toFixed(1) + 'px,0) scale3d(1.022,0.982,1)', offset: 0.82 },
+        { transform: 'translate3d(0,0,0) scale3d(1,1,1)', offset: 1 },
+      ], {
+        duration: 680,
+        delay,
+        easing: 'cubic-bezier(.22, 1, .36, 1)',
+        fill: 'backwards',
+      });
+    }
+    anim.finished.catch(() => {}).finally(() => { scrollFlyAnimating.delete(m.el); });
+  });
+  return { removed: targets.length, moved: movers.length };
+}
+
+/** 50 · 扫描卡片漩涡动效（独立模块 scan-vortex.js，由 motion.js 统一透传档位与取消钩子） */
+export { isScanVortexActive, cancelScanVortex };
+export function startScanVortex(container, opts = {}) {
+  return runScanVortex(container, { ...opts, level: effectiveLevel(), cancelFlyIn });
 }
 
 /** 仅探针：在 fn 执行期间强制某个档位，结束自动恢复。不触碰 settings.json。 */
@@ -805,6 +1086,12 @@ if (typeof window !== 'undefined') {
     flyInBatch,
     observeScrollFly,
     cancelFlyIn,
+    attachSmoothScroll,
+    detachSmoothScroll,
+    animateCardsRemove,
+    startScanVortex,
+    isScanVortexActive,
+    cancelScanVortex,
     applyMotionPrefs,
     motionDiag,
   };

@@ -532,13 +532,11 @@
   align-items: stretch;
   align-content: start;
   gap: 16px;
-  padding: 20px 24px 40px;
+  padding: 20px 24px 80px;
 }
-/* 大库首屏：视口外的卡片跳过布局与绘制，滚动时才按需渲染；
-   auto 关键字让卡片首次渲染后记住真实高度，避免滚动条反复跳动 */
+/* 用 contain: layout style 隔离单卡重排；避免 content-visibility 估算高度与真实高度差导致滚动条上下抖动 */
 #content.content-grid > .card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
+  contain: layout style;
   align-self: stretch;           /* 覆盖 .card 的 align-self:start，网格里要等高 */
 }
 /* 等高之后信息区吃掉多余高度，把「大小 · 时间 · 价格」压到卡片底部对齐 */

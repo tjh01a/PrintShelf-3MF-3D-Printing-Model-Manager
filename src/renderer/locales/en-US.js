@@ -2362,6 +2362,9 @@ export default {
   "已启动无头批量切片任务": "Headless batch slice started",
   "已取消批量切片任务": "Batch slice cancelled",
   "已发送下一盘到打印机并开始打印": "Next plate dispatched to printer",
+  "上下滚动浏览时，滚出视口再重新出现的卡片也会按滚动方向双向弹性飞入。": "When scrolling up or down, cards leaving and re-entering the viewport also fly back in with directional spring motion.",
+  "关闭此开关后仅关闭卡片飞入，默认仍保留丝滑惯性滚轮与柔和落位。": "Turning this off disables card fly-in while keeping smooth inertial wheel scrolling and soft settle active by default.",
+  "已移入回收站（可在系统回收站还原）": "Moved to Recycle Bin (can be restored from system Recycle Bin)",
 };
 
 

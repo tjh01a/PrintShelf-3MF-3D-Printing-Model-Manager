@@ -118,6 +118,20 @@ node launch.js --capture="C:\Users\10104\AppData\Local\Temp\uiwalk\xxx.png" `
 
 - 中文、直接、结果导向；能做完就直接做完交付，不要只给方案或教程。
 - 涉及删除 / 覆盖 / 发送 / 发布 / 打包等不可逆操作，**先确认**。
+
+## 9. Q 弹物理动效美学规范（全项目长期标准）
+
+本项目的所有交互与过渡动效统一遵循 **「简约、灵动、Q 弹、零闪烁、零模糊」** 五大原则：
+
+1. **Q 弹物理质感（Spring & Squash-Stretch）**
+   - 卡片增删、补位、开关滑块、悬浮菜单与侧栏响应均带柔和的物理弹性（如删除卡片时：被删卡蓄力轻弹后向右上方甩飞淡出，右侧与下方邻卡通过 FLIP 依次撞击过来补位，到位瞬间伴随轻微挤压 `scale3d(0.955, 1.032, 1)` 与 Q 弹回弹）。
+   - 物理惯性滚轮默认开启（`attachSmoothScroll`），告别 Windows 离散滚轮的僵硬跳动；双向飞入严格绑定「卡片飞入动画」开关（`ui.sizeMosaicFly`），所有动效统一受 `html[data-motion-effective]` 档位控制（`off` 档零开销彻底静音）。
+2. **零闪烁增量更新（FLIP + 尾补丁）**
+   - 删除模型默认直接移入系统回收站（免确认弹窗，回收站可还原），采用乐观移除 `optimisticRemoveCards` + `animateCardsRemove` FLIP 补位，配合 `renderGrid` 的原地补丁 / 末尾补卡路径，杜绝删一张卡整墙重建闪屏。
+3. **Chromium 防模糊与防抖动铁律**
+   - **禁止对 16px 小 SVG 图标与文字行做悬停 `scale()` / `rotate()` 合成层提升**（会触发 Chromium 位图拉伸与 ClearType 次像素抗锯齿短暂丢失导致“先糊再清”）；侧栏/菜单悬停位移用矢量友好的 `padding-left` 弹性过渡，按钮/胶囊用弹性阴影反馈。
+   - 滚动容器 `#content` 必须保持 `overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; overflow-anchor: none;`，防止飞入动画撑出底部横向滚动条引发整页重排抖动。
+   - 进场飞入 `flyIn` 与滚动观察器 `observeScrollFly` 共用 `scrollFlyAnimating` 互斥集合，避免卡片飞到半空被重复武装二次抽搐。
 - 事实不确定先核实；不编造、不隐瞒失败。
 - 复杂任务给简短计划再执行；每轮结束给交接摘要（本轮结论 / 已确认事实 / 待确认项 / 下一轮建议）。
 - 用户接受「做得比现状更明显」的默认值，但**新功能默认必须关闭、不影响现有 UI**。

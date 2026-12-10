@@ -1,0 +1,361 @@
+/* ============================================================================
+ * 控件图标本体 Q 弹微动效（Animated Vector Icons）
+ *
+ * 所有规则严格限定在 html[data-motion-effective="full"]:not([data-iconset="legacy"])
+ * 全部在 24×24 SVG 内部矢量空间运动，零外部位图拉伸，图标与同行文字全程锐利。
+ * ============================================================================ */
+
+.ico-anim {
+  overflow: visible;
+  shape-rendering: geometricPrecision;
+}
+.ico-anim * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* --------------------------------------------------------------------------
+   1. 全部模型（i-grid）：四个小正方形向中心 Q 弹撞击再弹回
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-grid[data-play="1"] .ai-grid-tl {
+  animation: ai-grid-tl 540ms cubic-bezier(.22, 1, .36, 1) both;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-grid[data-play="1"] .ai-grid-tr {
+  animation: ai-grid-tr 540ms cubic-bezier(.22, 1, .36, 1) both;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-grid[data-play="1"] .ai-grid-bl {
+  animation: ai-grid-bl 540ms cubic-bezier(.22, 1, .36, 1) both;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-grid[data-play="1"] .ai-grid-br {
+  animation: ai-grid-br 540ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes ai-grid-tl {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(-1px, -1px); }
+  50%  { transform: translate(2.1px, 2.1px) scale(.92); }
+  74%  { transform: translate(-0.8px, -0.8px) scale(1.04); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+@keyframes ai-grid-tr {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(1px, -1px); }
+  50%  { transform: translate(-2.1px, 2.1px) scale(.92); }
+  74%  { transform: translate(0.8px, -0.8px) scale(1.04); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+@keyframes ai-grid-bl {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(-1px, 1px); }
+  50%  { transform: translate(2.1px, -2.1px) scale(.92); }
+  74%  { transform: translate(-0.8px, 0.8px) scale(1.04); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+@keyframes ai-grid-br {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(1px, 1px); }
+  50%  { transform: translate(-2.1px, -2.1px) scale(.92); }
+  74%  { transform: translate(0.8px, 0.8px) scale(1.04); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   2. 收藏（i-star）：五角星 Q 弹膨胀点亮暖金填充 + 三颗星芒微闪
+   -------------------------------------------------------------------------- */
+.ico-anim-star .ai-star-s1,
+.ico-anim-star .ai-star-s2,
+.ico-anim-star .ai-star-s3 {
+  opacity: 0;
+  color: #f59e0b;
+  transition: opacity 220ms ease, transform 320ms cubic-bezier(.22, 1.4, .36, 1);
+}
+.ico-anim-star .ai-star-body {
+  fill: rgba(245, 158, 11, 0);
+  transition: fill 260ms ease, stroke 220ms ease, transform 340ms cubic-bezier(.22, 1.45, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item, .stat):hover .ico-anim-star .ai-star-body {
+  stroke: #f59e0b;
+  fill: rgba(245, 158, 11, .32);
+  transform: scale(1.13);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item, .stat):hover .ico-anim-star .ai-star-s1 {
+  opacity: 1;
+  transform: translate(-1.5px, -1.5px) scale(1.2);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item, .stat):hover .ico-anim-star .ai-star-s2 {
+  opacity: 1;
+  transform: translate(1.5px, -1.5px) scale(1.2);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item, .stat):hover .ico-anim-star .ai-star-s3 {
+  opacity: 1;
+  transform: translate(1.5px, 1.5px) scale(1.15);
+}
+
+/* --------------------------------------------------------------------------
+   3. 最近打开（i-clock）：表盘不动，独立分针快扫回弹 + 时针 Q 弹摆动
+   -------------------------------------------------------------------------- */
+.ico-anim-clock .ai-clock-hour,
+.ico-anim-clock .ai-clock-min {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-clock[data-play="1"] .ai-clock-min {
+  animation: ai-clock-min 640ms cubic-bezier(.22, 1, .36, 1) both;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-clock[data-play="1"] .ai-clock-hour {
+  animation: ai-clock-hour 640ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes ai-clock-min {
+  0%   { transform: rotate(0deg); }
+  74%  { transform: rotate(382deg); }
+  90%  { transform: rotate(352deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes ai-clock-hour {
+  0%   { transform: rotate(0deg); }
+  35%  { transform: rotate(42deg); }
+  72%  { transform: rotate(-16deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* --------------------------------------------------------------------------
+   4. 切片模型（i-slice）：箱盖/顶层 Q 弹掀开 + 中层微浮，移开平滑合盖
+   -------------------------------------------------------------------------- */
+.ico-anim-slice .ai-slice-lid {
+  transform-box: fill-box;
+  transform-origin: 20% 80%;
+  transition: transform 340ms cubic-bezier(.22, 1.42, .36, 1);
+}
+.ico-anim-slice .ai-slice-mid {
+  transition: transform 300ms cubic-bezier(.22, 1.32, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item):hover .ico-anim-slice .ai-slice-lid {
+  transform: translate(0.6px, -2.6px) rotate(-11deg);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item):hover .ico-anim-slice .ai-slice-mid {
+  transform: translateY(-1px);
+}
+
+/* --------------------------------------------------------------------------
+   5. 耗材管理（i-box）：纸箱顶盖 Q 弹掀开，移开平滑合盖
+   -------------------------------------------------------------------------- */
+.ico-anim-box .ai-box-lid {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transition: transform 340ms cubic-bezier(.22, 1.42, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item, .icon-btn):hover .ico-anim-box .ai-box-lid {
+  transform: translateY(-2.4px) rotate(-8deg);
+}
+
+/* --------------------------------------------------------------------------
+   6. 同款变体（i-layers）：三层菱形手风琴式上下舒展，移开合拢
+   -------------------------------------------------------------------------- */
+.ico-anim-layers .ai-layers-top,
+.ico-anim-layers .ai-layers-bot {
+  transition: transform 320ms cubic-bezier(.22, 1.4, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item):hover .ico-anim-layers .ai-layers-top {
+  transform: translateY(-2px);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .nav-item):hover .ico-anim-layers .ai-layers-bot {
+  transform: translateY(1.8px);
+}
+
+/* --------------------------------------------------------------------------
+   7. 设备中心（i-printer）：出纸/打印件轻吐回弹
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-printer[data-play="1"] .ai-printer-sheet {
+  animation: ai-printer-sheet 520ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes ai-printer-sheet {
+  0%   { transform: translateY(0); }
+  45%  { transform: translateY(2.2px); }
+  78%  { transform: translateY(-0.6px); }
+  100% { transform: translateY(0); }
+}
+
+/* --------------------------------------------------------------------------
+   8. 重复文件（i-copy）：前后两张卡片轻错开再贴合
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-copy[data-play="1"] .ai-copy-front {
+  animation: ai-copy-front 480ms cubic-bezier(.22, 1, .36, 1) both;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-copy[data-play="1"] .ai-copy-back {
+  animation: ai-copy-back 480ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes ai-copy-front {
+  0%   { transform: translate(0, 0); }
+  46%  { transform: translate(1.8px, 1.6px); }
+  78%  { transform: translate(-0.6px, -0.5px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes ai-copy-back {
+  0%   { transform: translate(0, 0); }
+  46%  { transform: translate(-1.6px, -1.4px); }
+  78%  { transform: translate(0.5px, 0.4px); }
+  100% { transform: translate(0, 0); }
+}
+
+/* --------------------------------------------------------------------------
+   9. 损坏文件（i-wrench）：扳手轻快拧动
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-wrench[data-play="1"] .ai-wrench-body {
+  animation: ai-wrench-turn 520ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes ai-wrench-turn {
+  0%   { transform: rotate(0deg); }
+  32%  { transform: rotate(-20deg); }
+  68%  { transform: rotate(10deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* --------------------------------------------------------------------------
+   10. 打印回执（i-check）：对勾丝滑一笔重绘并微弹
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) .ico-anim-check[data-play="1"] .ai-check-mark {
+  stroke-dasharray: 26;
+  animation: ai-check-draw 480ms cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes ai-check-draw {
+  0%   { stroke-dashoffset: 26; transform: scale(.9); }
+  70%  { stroke-dashoffset: 0; transform: scale(1.08); }
+  100% { stroke-dashoffset: 0; transform: scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   11. 顶栏核心按钮：刷新循环转动 / 箱子打开 / 双骰子摇动 / 中↔EN / 月亮↔太阳 / 齿轮转动
+   -------------------------------------------------------------------------- */
+.ico-anim-refresh .ai-refresh-spin,
+.ico-anim-settings .ai-gear-spin,
+.ico-anim-theme-dual .ai-theme-moon,
+.ico-anim-theme-dual .ai-theme-sun {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+/* 刷新：鼠标放上去顺时针持续循环转动；扫描进行中则稍快持续旋转 */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .icon-btn):hover .ico-anim-refresh .ai-refresh-spin {
+  animation: ai-refresh-loop 1.15s linear infinite;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-scan.is-scanning .ico-anim-refresh .ai-refresh-spin {
+  animation: ai-refresh-loop 0.82s linear infinite;
+}
+@keyframes ai-refresh-loop {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* 齿轮：鼠标放上去顺时针优雅持续转动 */
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .icon-btn):hover .ico-anim-settings .ai-gear-spin {
+  animation: ai-gear-loop 2.4s linear infinite;
+}
+@keyframes ai-gear-loop {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* 两个骰子：悬停时前后两颗骰子反方向 Q 弹摇动 */
+.ico-anim-dice .ai-dice-front {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ico-anim-dice .ai-dice-back {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .icon-btn):hover .ico-anim-dice .ai-dice-front {
+  animation: ai-dice-front-shake 560ms cubic-bezier(.36, .07, .19, .97) infinite;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .icon-btn):hover .ico-anim-dice .ai-dice-back {
+  animation: ai-dice-back-shake 560ms cubic-bezier(.36, .07, .19, .97) infinite;
+}
+@keyframes ai-dice-front-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  22%      { transform: translate(-1.2px, -1.2px) rotate(-14deg); }
+  50%      { transform: translate(1.2px, 0.8px) rotate(12deg); }
+  76%      { transform: translate(-0.8px, -0.6px) rotate(-8deg); }
+}
+@keyframes ai-dice-back-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  22%      { transform: translate(1.4px, -1px) rotate(16deg); }
+  50%      { transform: translate(-1px, 1px) rotate(-13deg); }
+  76%      { transform: translate(0.9px, -0.5px) rotate(9deg); }
+}
+
+/* 语言按钮：「中」悬停 Q 弹翻滚变为「EN」，移开还原 */
+.ai-lang-btn {
+  position: relative;
+  overflow: hidden;
+}
+.ai-lang-btn #lang-label,
+.ai-lang-btn .ai-lang-alt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  transition: transform 280ms cubic-bezier(.22, 1.38, .36, 1), opacity 200ms ease;
+}
+.ai-lang-btn .ai-lang-alt {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: translateY(100%) scale(.8);
+  color: var(--accent);
+  pointer-events: none;
+}
+html[data-motion-effective="full"] .ai-lang-btn:hover #lang-label {
+  opacity: 0;
+  transform: translateY(-100%) scale(.8);
+}
+html[data-motion-effective="full"] .ai-lang-btn:hover .ai-lang-alt {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* 主题按钮：浅色下月亮悬停变为太阳，深色下太阳悬停变为月亮 */
+.ico-anim-theme-dual .ai-theme-moon,
+.ico-anim-theme-dual .ai-theme-sun {
+  transition: transform 340ms cubic-bezier(.22, 1.38, .36, 1), opacity 240ms ease, color 220ms ease;
+}
+/* 浅色模式默认：显示月亮，隐藏太阳 */
+html[data-theme="light"] .ico-anim-theme-dual .ai-theme-moon,
+html:not([data-theme="dark"]) .ico-anim-theme-dual .ai-theme-moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+html[data-theme="light"] .ico-anim-theme-dual .ai-theme-sun,
+html:not([data-theme="dark"]) .ico-anim-theme-dual .ai-theme-sun {
+  opacity: 0;
+  transform: rotate(-90deg) scale(.45);
+  color: #f59e0b;
+}
+html[data-theme="light"][data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-moon,
+html:not([data-theme="dark"])[data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-moon {
+  opacity: 0;
+  transform: rotate(90deg) scale(.45);
+}
+html[data-theme="light"][data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-sun,
+html:not([data-theme="dark"])[data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-sun {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+/* 深色模式默认：显示太阳，隐藏月亮 */
+html[data-theme="dark"] .ico-anim-theme-dual .ai-theme-sun {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+html[data-theme="dark"] .ico-anim-theme-dual .ai-theme-moon {
+  opacity: 0;
+  transform: rotate(-90deg) scale(.45);
+  color: #818cf8;
+}
+html[data-theme="dark"][data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-sun {
+  opacity: 0;
+  transform: rotate(90deg) scale(.45);
+}
+html[data-theme="dark"][data-motion-effective="full"]:not([data-iconset="legacy"]) #btn-theme:hover .ai-theme-moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
