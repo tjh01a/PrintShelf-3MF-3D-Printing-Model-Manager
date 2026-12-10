@@ -17,6 +17,7 @@ const LibraryService = require('../src/core/library');
 const ThumbnailService = require('../src/core/thumbs');
 const Scanner = require('../src/core/scanner');
 const SlicedService = require('../src/core/sliced');
+const { FarmService } = require('../src/core/farm');
 const SlicerService = require('../src/core/slicer');
 const FolderWatcher = require('../src/core/watcher');
 const cpaths = require('../src/core/paths');
@@ -150,6 +151,16 @@ class Services extends EventEmitter {
     this.printers = new PrinterService({ store: this.store, cloud: this.bambuCloud });
     this.printers.on('update', (p) => this.emitToRenderer('printers:update', p));
     this.printers.on('changed', (c) => this.emitToRenderer('printers:changed', c));
+    // 3D 打印农场：预设提取 / 无头批量切片 / 成品库 / 批量派单队列
+    this.farm = new FarmService({
+      store: this.store,
+      library: this.library,
+      slicer: this.slicer,
+      printers: this.printers,
+      sendJob: (printerId, filePath, opts) => this.printerSendJob(printerId, filePath, opts),
+    });
+    await this.farm.init();
+    this.farm.on('event', (ev) => this.emitToRenderer('farm:event', ev));
     // 打印监控：同一份状态推送顺手做曲线采样与「完成/异常」判定。
     // 系统通知不在这里发（core 不碰 Electron），统一走 'printers:notify' 事件出口，
     // main.js 订阅后决定要不要弹系统通知。

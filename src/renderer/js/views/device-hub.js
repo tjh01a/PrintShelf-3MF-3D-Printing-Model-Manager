@@ -54,8 +54,6 @@ let pollTimer = null;
 let camTimer = null;
 let camEpoch = 0;
 let camForId = '';
-let modalSeq = 0;
-let lastStagePaint = 0;
 let prevTitle = '';
 let prevSub = '';
 let camBusy = false;
@@ -143,6 +141,34 @@ function remainSecOf(st) {
   return 0;
 }
 
+/** 格式化最新状态副标题，避免打印中长期卡在「等待状态更新」 */
+function jobSubText(st, j, online) {
+  if (!online) return (st && st.error) || '检查电源、网络和访问码';
+  if (j && j.message) return j.message;
+  if (st && st.error) return st.error;
+  const state = (st && st.state) || 'idle';
+  if (state === 'printing' || state === 'preparing' || state === 'paused' || state === 'busy') {
+    const parts = [];
+    if (j && Number(j.layers) > 0 && Number(j.layer) >= 0) {
+      parts.push('第 ' + Math.round(Number(j.layer)) + ' / ' + Math.round(Number(j.layers)) + ' 层');
+    }
+    if (j && Number(j.elapsedMin) > 0) {
+      parts.push('已打印 ' + fmtRemain(Number(j.elapsedMin) * 60));
+    }
+    if (parts.length) return parts.join(' · ');
+    const ts = st && st.updatedAt ? new Date(st.updatedAt) : null;
+    if (ts && !Number.isNaN(ts.getTime())) {
+      const hh = String(ts.getHours()).padStart(2, '0');
+      const mm = String(ts.getMinutes()).padStart(2, '0');
+      const ss = String(ts.getSeconds()).padStart(2, '0');
+      return '实时同步中 · 更新于 ' + hh + ':' + mm + ':' + ss;
+    }
+    return '实时同步中';
+  }
+  if (state === 'finished') return '打印已完成，请确认取件并清理热床';
+  return '已就绪，可随时发送切片任务';
+}
+
 function capsOf(st, p) {
   const c = (st && st.capabilities) || {};
   return {
@@ -194,8 +220,12 @@ async function refreshAll() {
   }
 }
 
+function isHubVisible() {
+  return !!(hub && !hub.hidden && !document.hidden && document.documentElement.dataset.appMode !== 'farm');
+}
+
 async function pollStatuses() {
-  if (!hub || hub.hidden) return;
+  if (!isHubVisible()) return;
   try {
     const beforeSt = selectedId ? statusOf(selectedId) : null;
     const before = beforeSt ? beforeSt.online : null;
@@ -214,6 +244,7 @@ function mergeSnapshot(s) {
   if (!s || !s.id) return;
   const before = statusOf(s.id);
   snapshots.set(s.id, s);
+  if (!isHubVisible()) return;
   paintCards();
   paintLive();
   // 在线/离线或状态切换需要重画按钮、目标温度占位与“局域网直连/离线”标签；
@@ -255,8 +286,8 @@ function paint() {
       </div>
       <div class="dh-head-actions">
         <div class="dh-kpis">
-          <div class="dh-kpi"><b>${online}</b><span>在线设备</span></div>
-          <div class="dh-kpi"><b>${printing}</b><span>正在打印</span></div>
+          <div class="dh-kpi"><b id="dh-kpi-online">${online}</b><span>在线设备</span></div>
+          <div class="dh-kpi"><b id="dh-kpi-printing">${printing}</b><span>正在打印</span></div>
         </div>
         <button class="btn btn-primary dh-scan-btn ${scanning ? 'dh-spin' : ''}" data-act="scan" ${scanning ? 'disabled' : ''}>
           ${icon('refresh')}<span>${scanning ? '正在扫描…' : '扫描局域网'}</span>
@@ -369,7 +400,7 @@ function renderStage() {
       <span class="dh-state-chip ${stateClass(st)}" id="dh-state">${icon('printer')}${escapeHtml(online ? stateText(st) : '离线')}</span>
       <div class="dh-job-name">
         <b id="dh-job-name">${escapeHtml(j.name || (online ? '当前没有打印任务' : '设备未连接'))}</b>
-        <small id="dh-job-sub">${escapeHtml(online ? (j.message || (st.error ? st.error : '等待状态更新')) : (st.error || '检查电源、网络和访问码'))}</small>
+        <small id="dh-job-sub">${escapeHtml(jobSubText(st, j, online))}</small>
       </div>
       <span class="dh-live" id="dh-live">${online ? '实时' : '未连接'}</span>
     </div>
@@ -383,7 +414,7 @@ function renderStage() {
     </div>
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>温度</span><em>目标 / 当前</em></div>
+      <div class="dh-section-title"><span>温度</span><em>当前 / 目标</em></div>
       <div class="dh-metrics">
         <div class="dh-metric">
           <div class="dh-metric-top"><span>喷头</span><i>NOZZLE</i></div>
@@ -402,7 +433,7 @@ function renderStage() {
     ? `<b id="dh-chamber-cur">${fmtTemp(chamber.cur)}</b><small>°C</small>`
     : `<b id="dh-fan">${st.fan == null ? '—' : Math.round(st.fan)}</b><small>%</small>`}
           </div>
-          <div class="dh-metric-track"><i style="width:${chamber ? 0 : (Number(st.fan) || 0)}%"></i></div>
+          <div class="dh-metric-track"><i id="${chamber ? 'dh-chamber-bar' : 'dh-fan-bar'}" style="width:${chamber ? Math.min(100, (Number(chamber.cur) || 0) / 0.8) : (Number(st.fan) || 0)}%"></i></div>
         </div>
       </div>
     </div>
@@ -413,7 +444,7 @@ function renderStage() {
         <button class="dh-btn primary" data-act="pause" ${!canPause ? 'disabled' : ''}>${icon('pause')}暂停</button>
         <button class="dh-btn" data-act="resume" ${!canResume ? 'disabled' : ''}>${icon('play')}继续</button>
         <button class="dh-btn danger" data-act="stop" ${!canStop ? 'disabled' : ''}>${icon('square')}停止</button>
-        <button class="dh-btn ghost" data-act="test" ${!online ? '' : ''}>${icon('link')}测试连接</button>
+        <button class="dh-btn ghost" data-act="test">${icon('link')}测试连接</button>
       </div>
     </div>
 
@@ -545,11 +576,58 @@ function renderModal() {
 function paintCards() {
   if (!hub || hub.hidden) return;
   const list = hub.querySelector('.dh-device-list');
-  if (list) list.innerHTML = renderCards();
+  if (!list) return;
+  // 就地增量更新：设备列表成员未变时直接改对应卡片里的节点，避免每秒高频重排与闪烁
+  const existing = list.querySelectorAll('.dh-card[data-id]');
+  if (existing.length === devices.length && devices.length > 0 &&
+      devices.every((p, idx) => existing[idx].getAttribute('data-id') === p.id)) {
+    for (let i = 0; i < devices.length; i++) {
+      const p = devices[i];
+      const card = existing[i];
+      const st = statusOf(p.id);
+      const online = st && st.online !== false;
+      const pct = progressOf(st);
+      const j = jobOf(st);
+      const cls = stateClass(st);
+      card.classList.toggle('active', p.id === selectedId);
+      const dot = card.querySelector('.dh-dot');
+      if (dot) {
+        dot.className = 'dh-dot ' + (online ? (st.state === 'printing' ? 'printing' : 'online') : (st && st.state === 'error' ? 'error' : ''));
+      }
+      const bar = card.querySelector('.dh-bar');
+      if (bar) {
+        bar.className = 'dh-bar ' + (pct != null && pct >= 100 ? 'done' : (cls === 'error' ? 'warn' : ''));
+        const fill = bar.querySelector('i');
+        if (fill) fill.style.width = (pct == null ? 0 : pct) + '%';
+      }
+      const spans = card.querySelectorAll('.dh-card-foot span');
+      if (spans[0]) spans[0].textContent = online ? stateText(st) : '离线';
+      if (spans[1]) {
+        spans[1].textContent = online && j
+          ? ((pct != null ? fmtPct(pct) : '') + (remainSecOf(st) ? ' · 剩 ' + fmtRemain(remainSecOf(st)) : ''))
+          : '—';
+      }
+    }
+    return;
+  }
+  list.innerHTML = renderCards();
 }
 
 function paintLive() {
   if (!hub || hub.hidden) return;
+  const onlineCount = devices.filter((d) => {
+    const s = statusOf(d.id);
+    return s && s.online !== false;
+  }).length;
+  const printingCount = devices.filter((d) => {
+    const s = statusOf(d.id);
+    return s && s.online !== false && (s.state === 'printing' || s.state === 'preparing');
+  }).length;
+  const kpiOn = hub.querySelector('#dh-kpi-online');
+  const kpiPr = hub.querySelector('#dh-kpi-printing');
+  if (kpiOn) kpiOn.textContent = String(onlineCount);
+  if (kpiPr) kpiPr.textContent = String(printingCount);
+
   const p = selectedDevice();
   if (!p) return;
   const st = statusOf(p.id);
@@ -567,7 +645,7 @@ function paintLive() {
     chip.innerHTML = icon('printer') + escapeHtml(online ? stateText(st) : '离线');
   }
   set('dh-job-name', j.name || (online ? '当前没有打印任务' : '设备未连接'));
-  set('dh-job-sub', online ? (j.message || (st.error ? st.error : '等待状态更新')) : (st.error || '检查电源、网络和访问码'));
+  set('dh-job-sub', jobSubText(st, j, online));
   set('dh-live', online ? '实时' : '未连接');
   set('dh-pct', pct == null ? '—' : fmtPct(pct));
   set('dh-remain', remainSecOf(st) ? fmtRemain(remainSecOf(st)) : '—');
@@ -586,8 +664,12 @@ function paintLive() {
   if (bdBar) bdBar.style.width = Math.min(100, (Number(bd.cur) || 0) / 1.2) + '%';
   if (st.temps && st.temps.chamber) {
     set('dh-chamber-cur', fmtTemp(st.temps.chamber.cur));
+    const chBar = hub.querySelector('#dh-chamber-bar');
+    if (chBar) chBar.style.width = Math.min(100, (Number(st.temps.chamber.cur) || 0) / 0.8) + '%';
   } else {
     set('dh-fan', st.fan == null ? '—' : Math.round(st.fan));
+    const fanBar = hub.querySelector('#dh-fan-bar');
+    if (fanBar) fanBar.style.width = Math.min(100, Math.max(0, Number(st.fan) || 0)) + '%';
   }
 }
 
@@ -729,9 +811,9 @@ async function loadCamera(pArg) {
   }
 }
 
-/** 摄像头轮询调度：上一帧结束才排下一帧，避免 IPC 叠罗汉和 10 秒空窗 */
+/** 摄像头轮询调度：上一帧结束才排下一帧；窗口隐藏或切入农场时暂停，避免白占 CPU 与带宽 */
 function startCameraLoop(force = false) {
-  if (!hub || hub.hidden) { stopCameraLoop(); return; }
+  if (!isHubVisible()) { stopCameraLoop(); return; }
   const p = selectedDevice();
   if (!p) { stopCameraLoop(); return; }
   if (!force && camLooping && camForId === p.id) return;
@@ -742,10 +824,10 @@ function startCameraLoop(force = false) {
   const epoch = ++camEpoch;
   const tick = async () => {
     camTimer = null;
-    if (epoch !== camEpoch || !hub || hub.hidden) return;
+    if (epoch !== camEpoch || !isHubVisible()) { camLooping = false; return; }
     let next = null;
     try { next = await loadCamera(p); } catch (_) { next = 5000; }
-    if (epoch !== camEpoch || !hub || hub.hidden) return;
+    if (epoch !== camEpoch || !isHubVisible()) { camLooping = false; return; }
     if (next == null) { camLooping = false; return; }
     camTimer = setTimeout(tick, Math.max(150, Number(next) || 1000));
   };
@@ -927,7 +1009,15 @@ async function testConn() {
 async function removeDevice() {
   const p = selectedDevice();
   if (!p) return;
-  if (!window.confirm(`从列表移除「${p.name || p.ip}」？\n只删除本机保存的连接信息，不会影响打印机。`)) return;
+  const ok = await confirmDialog({
+    title: '移除设备',
+    message: '确定从列表移除「' + (p.name || p.ip) + '」吗？',
+    detail: '只删除本机保存的连接信息，不会重置打印机，也不影响它正在进行的打印任务。',
+    confirmText: '移除设备',
+    cancelText: '取消',
+    danger: true,
+  });
+  if (!ok) return;
   try {
     await api.printerRemove(p.id);
     selectedId = null;
@@ -1074,7 +1164,6 @@ function openManual(prefill) {
       modal.port = prefill.port || proto.port;
     }
   }
-  modalSeq++;
   paint();
 }
 
@@ -1220,6 +1309,18 @@ export function mountDeviceHub() {
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
   window.addEventListener('printers:changed', () => { refreshAll(); });
+  // 窗口最小化到托盘或切入 3D 打印农场时暂停摄像头抓拍，回来后自动续播
+  const syncVisibility = () => {
+    if (!hub || hub.hidden) return;
+    if (isHubVisible()) {
+      pollStatuses();
+      startCameraLoop();
+    } else {
+      stopCameraLoop();
+    }
+  };
+  document.addEventListener('visibilitychange', syncVisibility);
+  window.addEventListener('shelf:appmode', syncVisibility);
   // 只读测试钩子：注入扫描结果 / 快照，供走查验证入口渲染；只改内存，不写 settings。
   window.__printshelfDeviceHubInject = (patch = {}) => {
     if (Array.isArray(patch.scan)) scanResults = patch.scan;

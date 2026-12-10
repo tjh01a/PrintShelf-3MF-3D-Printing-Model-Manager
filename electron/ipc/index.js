@@ -285,6 +285,39 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     },
     slicedSendToPrinter: (payload) => services.slicedSendToPrinter(payload || {}),
 
+    // ---------------- 3D 打印农场 ----------------
+    farmPresets: () => services.farm.listPresets(),
+    farmPresetPickFile: async () => {
+      const r = await dialog.showOpenDialog(getWindow(), {
+        title: '选择已切片的 G-code 或 .gcode.3mf 文件以提取预设',
+        properties: ['openFile'],
+        filters: [
+          { name: '已切片文件 (*.gcode.3mf, *.gcode)', extensions: ['3mf', 'gcode', 'gco', 'g'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      });
+      return r.canceled ? null : (r.filePaths[0] || null);
+    },
+    farmPresetInspect: (filePath) => services.farm.inspectPresetSource(filePath),
+    farmPresetImport: (payload) => services.farm.importPreset(payload || {}),
+    farmPresetRename: (id, name, note) => services.farm.renamePreset(id, name, note),
+    farmPresetRemove: (id) => services.farm.removePreset(id),
+    farmSliceStart: (payload) => services.farm.startBatchSlice(payload || {}),
+    farmSliceCancel: (jobId) => services.farm.cancelJob(jobId),
+    farmJobs: () => services.farm.listJobs(),
+    farmOutputs: () => services.farm.listOutputs(),
+    farmOutputRemove: (id, opts) => services.farm.removeOutput(id, opts || {}),
+    farmOutputReveal: (id) => {
+      const rec = services.farm.getOutput(id);
+      if (!rec) throw new Error('切片成品记录不存在');
+      if (!rec.path || !fs.existsSync(rec.path)) throw new Error('文件不存在：' + (rec.path || ''));
+      shell.showItemInFolder(rec.path);
+    },
+    farmDispatchBatch: (payload) => services.farm.dispatchBatch(payload || {}),
+    farmQueue: () => services.farm.listQueue(),
+    farmQueueNext: (printerId) => services.farm.startNextInQueue(printerId),
+    farmQueueRemove: (queueId) => services.farm.removeFromQueue(queueId),
+
     // ---------------- 缩略图 ----------------
     thumbRegenerate: (ids, force) => services.thumbRegenerate(ids, force),
     thumbStats: () => services.thumbs.stats(),

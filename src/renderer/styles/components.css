@@ -1222,6 +1222,8 @@ html[data-theme="dark"] .nav-item.active { color: #a5b4fc; }
 .stat:hover { background: var(--bg-soft); border-color: var(--border); }
 .stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .stat.is-active { background: var(--accent-soft); border-color: var(--accent-border); }
+.stat.is-active .stat-value { color: var(--accent); }
+html[data-iconset="lucide"] .stat.is-active { background: var(--accent-soft); border-radius: var(--radius-sm); }
 .stat.is-static { cursor: default; }
 .stat.is-static:hover { background: transparent; border-color: transparent; }
 .stat .stat-value, .stat strong { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.2; font-variant-numeric: tabular-nums; }

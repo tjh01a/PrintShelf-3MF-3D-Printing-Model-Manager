@@ -209,6 +209,12 @@ function makeCube3mf(filePath, size = 20) {
       scanner.dispose();
       eq(rep.added, 2, '应扫入 1 个 STL + 1 个 3MF');
 
+      const defaultAll = library.query({ smart: 'all' });
+      eq(defaultAll.items.length, 1, '全部模型默认不显示 STL');
+      eq(defaultAll.items[0].ext, '3mf');
+      eq(library.stats().stlCount, 1, 'stats.stlCount 单独统计 STL');
+      eq(library.stats().total, 1, 'stats.total 不混入 STL');
+
       const onlyStl = library.query({ format: 'stl' });
       eq(onlyStl.items.length, 1, '按 stl 筛选应只剩 1 条');
       eq(onlyStl.items[0].ext, 'stl');

@@ -28,6 +28,7 @@ const os = require('os');
 const argv = process.argv.slice(process.defaultApp ? 2 : 1);
 const isSmoke = argv.includes('--smoke');
 const isDev = argv.includes('--dev');
+const isAutostart = argv.includes('--autostart');
 const captureArg = argv.find((a) => a.startsWith('--capture='));
 const capturePath = captureArg ? captureArg.slice('--capture='.length) : null;
 const uiArg = argv.find((a) => a.startsWith('--ui='));
@@ -97,7 +98,7 @@ process.on('uncaughtException', (e) => {
 process.on('exit', (code) => startupLog('exit code=' + code));
 
 const electronApi = require('electron');
-const { app, BrowserWindow, Menu, protocol, shell, dialog, Notification } = electronApi || {};
+const { app, BrowserWindow, Menu, Tray, nativeImage, protocol, shell, dialog, Notification } = electronApi || {};
 // 宿主环境可能注入 ELECTRON_RUN_AS_NODE=1，会让 Electron 退化成纯 Node，
 // 此时 require('electron') 只返回可执行文件路径，所有 API 都是 undefined。
 if (!app || !protocol || typeof protocol.registerSchemesAsPrivileged !== 'function') {
@@ -224,6 +225,143 @@ let lastBootStage = null;
 // capture 的 ui 快照放在模块级：正常 finally 与超时走 before-quit 时都要能还原。
 let captureUiSnapshot = null;
 let shutdownPromise = null;
+let tray = null;
+let trayHintShown = false;
+let quitting = false;
+let trayQuitRequested = false;
+
+function getAppBehavior() {
+  try {
+    const s = services && services.store ? services.store.getSettings() : null;
+    return (s && s.app) || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function isEnglishUi() {
+  try {
+    const s = services && services.store ? services.store.getSettings() : null;
+    return !!(s && s.ui && s.ui.language === 'en-US');
+  } catch (_) {
+    return false;
+  }
+}
+
+function trayTexts() {
+  if (isEnglishUi()) {
+    return {
+      tooltip: 'PrintShelf · Local 3D Model Library',
+      open: 'Open PrintShelf',
+      quit: 'Quit PrintShelf',
+      hintTitle: 'PrintShelf is running in background',
+      hintBody: 'Minimized to system tray. Click the tray icon to reopen, or right-click to quit.',
+    };
+  }
+  return {
+    tooltip: 'PrintShelf · 本地 3D 模型库',
+    open: '打开 PrintShelf',
+    quit: '退出 PrintShelf',
+    hintTitle: 'PrintShelf 已在后台运行',
+    hintBody: '已最小化到系统托盘，点击托盘图标可重新打开，右键可彻底退出。',
+  };
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow({ show: true });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+function quitFromTray() {
+  trayQuitRequested = true;
+  app.quit();
+}
+
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  const t = trayTexts();
+  tray.setToolTip(t.tooltip);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: t.open, click: () => showMainWindow() },
+    { type: 'separator' },
+    { label: t.quit, click: () => quitFromTray() },
+  ]));
+}
+
+function ensureTray() {
+  if (isSmoke || capturePath || typeof Tray !== 'function') return null;
+  if (tray && !tray.isDestroyed()) return tray;
+  const pngPath = path.join(__dirname, '..', 'resources', 'app.png');
+  const iconPath = fs.existsSync(APP_ICON) ? APP_ICON : (fs.existsSync(pngPath) ? pngPath : null);
+  if (!iconPath) return null;
+  let img = nativeImage ? nativeImage.createFromPath(iconPath) : null;
+  if ((!img || img.isEmpty()) && nativeImage && fs.existsSync(pngPath)) img = nativeImage.createFromPath(pngPath);
+  if (!img || img.isEmpty()) return null;
+  try {
+    tray = new Tray(img);
+  } catch (e) {
+    console.warn('[PrintShelf] 创建系统托盘失败：', e && e.message);
+    tray = null;
+    return null;
+  }
+  refreshTrayMenu();
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+  return tray;
+}
+
+function destroyTray() {
+  if (!tray) return;
+  try { if (!tray.isDestroyed()) tray.destroy(); } catch (_) { /* 忽略 */ }
+  tray = null;
+}
+
+function notifyMinimizedToTrayOnce() {
+  if (trayHintShown) return;
+  trayHintShown = true;
+  const t = trayTexts();
+  try {
+    if (tray && !tray.isDestroyed() && process.platform === 'win32' && typeof tray.displayBalloon === 'function') {
+      tray.displayBalloon({ title: t.hintTitle, content: t.hintBody, noSound: true });
+      return;
+    }
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      new Notification({ title: t.hintTitle, body: t.hintBody, silent: true }).show();
+    }
+  } catch (_) { /* 通知被禁用时忽略 */ }
+}
+
+function syncLoginItemSettings(appCfg) {
+  if (!app.isPackaged || isSmoke || capturePath || typeof app.setLoginItemSettings !== 'function') return;
+  const openAtLogin = !!(appCfg && appCfg.launchAtLogin);
+  try {
+    app.setLoginItemSettings({
+      openAtLogin,
+      openAsHidden: !!(appCfg && appCfg.startMinimized),
+      path: process.execPath,
+      args: openAtLogin ? ['--autostart'] : [],
+    });
+  } catch (e) {
+    console.warn('[PrintShelf] 同步开机自启设置失败：', e && e.message);
+  }
+}
+
+function applyAppBehaviorSettings(settings) {
+  if (isSmoke || capturePath) return;
+  const appCfg = (settings && settings.app) || {};
+  syncLoginItemSettings(appCfg);
+  if (appCfg.closeToTray || (isAutostart && appCfg.startMinimized)) {
+    ensureTray();
+    refreshTrayMenu();
+  } else if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isVisible()) {
+    destroyTray();
+  }
+}
 
 function broadcastToRenderer(channel, payload) {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -612,6 +750,11 @@ function registerProtocols() {
       return fileResponse(path.join(cpaths.getSlicedThumbsDir(), name),
         'public, max-age=31536000, immutable', true);
     }
+    const isFarmThumb = host === 'farm' || /^\/?farm\//i.test(rel);
+    if (isFarmThumb) {
+      return fileResponse(path.join(cpaths.getDataDir(), 'farm-thumbs', name),
+        'public, max-age=31536000, immutable', true);
+    }
     // 缩略图文件名是内容哈希，内容不变路径就不变：声明为不可变资源。
     // 以前一律 no-cache，卡片每次重建都会重读并重新解码几百张 PNG，是明显的首屏/滚动瓶颈。
     return fileResponse(path.join(cpaths.getThumbsDir(), name),
@@ -693,6 +836,15 @@ function createWindow({ show = true } = {}) {
   });
 
   if (isDev) win.webContents.openDevTools({ mode: 'detach' });
+  win.on('close', (e) => {
+    if (quitting || trayQuitRequested || isSmoke || capturePath) return;
+    const appCfg = getAppBehavior();
+    if (appCfg.closeToTray && ensureTray()) {
+      e.preventDefault();
+      win.hide();
+      notifyMinimizedToTrayOnce();
+    }
+  });
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
   return win;
 }
@@ -1024,10 +1176,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showMainWindow();
   });
 
   app.whenReady().then(async () => {
@@ -1047,7 +1196,8 @@ if (!gotLock) {
 
     // 窗口先创建：以前 services.init 期间屏幕上什么都没有，现在这段时间是分阶段启动动画。
     // 渲染层会在 app:ready 之前只显示动画、不发任何 IPC，所以不存在「handler 还没注册」。
-    mainWindow = createWindow({ show: true });
+    // 开机自启时先隐藏创建，待读取用户 startMinimized 设置后再决定是否展示。
+    mainWindow = createWindow({ show: !isAutostart });
     bootStage('starting', 8);
 
     await services.init({
@@ -1055,6 +1205,17 @@ if (!gotLock) {
       systemLocale: app.getLocale(),
       onStage: (name, percent) => bootStage(name, percent),
     });
+    const curSettings = services.store.getSettings();
+    applyAppBehaviorSettings(curSettings);
+    services.store.on('settings', (next) => applyAppBehaviorSettings(next));
+    if (isAutostart) {
+      const appCfg = (curSettings && curSettings.app) || {};
+      if (appCfg.startMinimized && ensureTray()) {
+        // 静默留在托盘，不打扰桌面
+      } else if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+    }
     // 真正预热首屏缩略图（不是只改文案）：最多等 1.2 秒，剩下的后台继续读。
     bootStage('thumbs', 74);
     try {
@@ -1122,7 +1283,6 @@ if (!gotLock) {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow(); });
     // 退出前必须等落盘：store 保存有 200ms 防抖、watcher 停止是异步的，
   // 直接退出会把队列里的写入丢掉（表现为「刚改的备注/分类重启后没了」）。
-  let quitting = false;
   app.on('before-quit', (e) => {
     if (quitting || !services) return;
     e.preventDefault();
@@ -1130,6 +1290,7 @@ if (!gotLock) {
     Promise.resolve()
       .then(() => restoreCaptureUiSnapshot()) // capture 改过的 ui 偏好先还原
       .then(() => shutdownServicesOnce())     // 落盘 + 停 watcher/连接（幂等）
+      .then(() => destroyTray())
       .catch(() => {})
       .then(() => app.quit());
   });

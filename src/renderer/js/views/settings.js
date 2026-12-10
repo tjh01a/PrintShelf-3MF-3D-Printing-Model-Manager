@@ -3,7 +3,7 @@ import { t as tr, setLanguage } from '../i18n.js';
 import { applyMakerWorldLinks } from '../components/site-links.js';
 
 /**
- * 设置页：目录 / 切片软件 / 外观 / 打印监控 / 自动分类 / 数据管理 / 关于 7 个 tab。
+ * 设置页：通用 / 目录 / 切片软件 / 外观 / 打印监控 / 自动分类 / 数据管理 / 关于 8 个 tab。
  * 所有内容使用统一 .settings-section/.form-row/.field/.switch 结构；变更后立即应用并持久化。
  */
 import { api, emitRefresh, emitToast } from '../api.js';
@@ -21,6 +21,7 @@ const el = (id) => document.getElementById(id);
 const toastErr = (e) => emitToast('error', (e && e.message) || tr('操作失败'));
 
 const TABS = [
+  { key: 'general',    label: tr('通用'),     icon: 'i-sliders' },
   { key: 'folders',    label: tr('监控目录'), icon: 'i-folder' },
   { key: 'slicers',    label: tr('切片软件'), icon: 'i-printer' },
   { key: 'appearance', label: tr('外观'),     icon: 'i-sun' },
@@ -31,7 +32,7 @@ const TABS = [
 ];
 
 let mounted = false;
-let currentTab = 'folders';
+let currentTab = 'general';
 
 // 快造 U1 预设信息（进入「切片软件」页时异步拉一次）
 let u1Info = null;
@@ -78,6 +79,25 @@ function opt(v, label, cur) {
 }
 
 // ---------- 各 tab 渲染 ----------
+function renderGeneral() {
+  const appCfg = (state.settings && state.settings.app) || {};
+  const launchAtLogin = appCfg.launchAtLogin === true;
+  const startMinimized = appCfg.startMinimized === true;
+  const closeToTray = appCfg.closeToTray === true;
+  return sec(tr('启动与后台'),
+    row(
+      sw(tr('开机自动启动'), launchAtLogin, 'data-bind="app.launchAtLogin" data-kind="bool"') +
+      sw(tr('开机启动时静默最小化到托盘'), startMinimized,
+        'data-bind="app.startMinimized" data-kind="bool"' + (launchAtLogin ? '' : ' disabled'))
+    ) +
+    row(
+      sw(tr('关闭主窗口时保留在后台（最小化到系统托盘）'), closeToTray,
+        'data-bind="app.closeToTray" data-kind="bool"')
+    ) +
+    '<p class="muted">' + esc(tr('开启「保留在后台」后，点击右上角关闭按钮只会隐藏到系统托盘，目录监视与打印机状态通知会继续运行；右键托盘图标可彻底退出。开机自动启动仅在安装版中写入系统启动项。')) + '</p>'
+  );
+}
+
 function folderRow(f) {
   return '<div class="folder-row">' +
     '<div class="folder-main">' + icon('i-folder') +
@@ -1078,10 +1098,11 @@ function renderContent() {
   const c = el('settings-content');
   if (!c) return;
   const map = {
+    general: renderGeneral,
     folders: renderFolders, slicers: renderSlicers, appearance: renderAppearance,
     monitor: renderMonitor, classify: renderClassify, data: renderData, about: renderAbout,
   };
-  c.innerHTML = (map[currentTab] || renderFolders)();
+  c.innerHTML = (map[currentTab] || renderGeneral)();
   applySettingsFilter();
 }
 
@@ -1182,6 +1203,9 @@ async function saveBind(t) {
     if (scope === 'ui') applyUI(key, value);
     if (scope === 'ui' && key === 'makerWorldRegion') applyMakerWorldLinks(value === 'auto' ? (languageIsEnglish() ? 'global' : 'cn') : value);
     emitRefresh('settings');
+  }
+  if (okSetting && scope === 'app' && key === 'launchAtLogin') {
+    renderContent();
   }
   // 语言切换要重绘所有模块顶层的预设文案，整页重载最可靠（设置已先落盘）。
   if (okSetting && scope === 'ui' && key === 'language') {

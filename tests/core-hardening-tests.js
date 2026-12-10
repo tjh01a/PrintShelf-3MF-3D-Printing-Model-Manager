@@ -168,6 +168,42 @@ async function testStore() {
   await s4.init();
   ok('用户手动关闭后不被迁移翻回', s4.getSettings().ui.makerWorldCn === false,
     JSON.stringify(s4.getSettings().ui));
+
+  // 老设置升级后自动启用新版 UI（统一线性图标 + 完整动效 + 卡片飞入动画），仅迁移一次
+  const uiMigDir = path.join(tmp, 'store-ui-refresh');
+  mkdirp(uiMigDir);
+  paths.setDataDir(uiMigDir);
+  fs.writeFileSync(paths.getSettingsPath(), JSON.stringify({
+    ui: { iconSet: 'legacy', motionLevel: 'off', motionFollowSystem: true, sizeMosaicFly: false },
+  }), 'utf8');
+  const s5 = new Store({});
+  await s5.init();
+  const ui5 = s5.getSettings().ui;
+  ok('老设置升级后自动启用新 UI 与新动画',
+    ui5.iconSet === 'lucide' && ui5.motionLevel === 'full'
+      && ui5.motionFollowSystem === false && ui5.sizeMosaicFly === true
+      && ui5.uiRefreshMigrated === true,
+    JSON.stringify(ui5));
+  await s5.updateSettings({ ui: { iconSet: 'legacy', motionLevel: 'reduced', sizeMosaicFly: false } });
+  const s6 = new Store({});
+  await s6.init();
+  const ui6 = s6.getSettings().ui;
+  ok('用户手动改回旧图标/降级动效/关飞入后不再被翻回',
+    ui6.iconSet === 'legacy' && ui6.motionLevel === 'reduced' && ui6.sizeMosaicFly === false,
+    JSON.stringify(ui6));
+
+  // app 启动与后台默认关闭，并支持增量持久化
+  const app6 = s6.getSettings().app;
+  ok('app 启动与后台开关默认关闭',
+    !!app6 && app6.launchAtLogin === false && app6.startMinimized === false && app6.closeToTray === false,
+    JSON.stringify(app6));
+  await s6.updateSettings({ app: { launchAtLogin: true, startMinimized: true, closeToTray: true } });
+  const s7 = new Store({});
+  await s7.init();
+  const app7 = s7.getSettings().app;
+  ok('app 启动与后台开关持久保存',
+    !!app7 && app7.launchAtLogin === true && app7.startMinimized === true && app7.closeToTray === true,
+    JSON.stringify(app7));
 }
 
 // ============================================================ 3. 扫描并发合并

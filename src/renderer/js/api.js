@@ -14,6 +14,9 @@ const METHODS = [
   'folders', 'folderAdd', 'folderUpdate', 'folderRemove', 'watchRefresh',
   'slicedList', 'slicedStats', 'slicedFolders', 'slicedFolderAdd', 'slicedFolderRemove',
   'slicedScan', 'slicedScanStatus', 'slicedGet', 'slicedRemove', 'slicedReveal', 'slicedOpen', 'slicedSendToPrinter',
+  'farmPresets', 'farmPresetPickFile', 'farmPresetInspect', 'farmPresetImport', 'farmPresetRename', 'farmPresetRemove',
+  'farmSliceStart', 'farmSliceCancel', 'farmJobs', 'farmOutputs', 'farmOutputRemove', 'farmOutputReveal',
+  'farmDispatchBatch', 'farmQueue', 'farmQueueNext', 'farmQueueRemove',
   'drivesList',
   'thumbRegenerate', 'thumbStats', 'thumbPrune',
   'slicers', 'slicerDetect', 'slicerAdd', 'slicerUpdate', 'slicerRemove',
@@ -207,7 +210,12 @@ on('lib:changed', (p) => {
   emitRefresh((p && p.reason) || 'lib:changed');
 });
 // D/G：库存变化、以图搜图索引变化 → 让耗材页/详情重新取数
-on('stock:changed', (p) => emitRefresh('stock:changed'));
+on('stock:changed', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('stock:changed', { detail: p || {} }));
+  }
+  emitRefresh('stock:changed');
+});
 on('img:changed', (p) => emitRefresh('img:changed'));
 on('img:progress', () => {});   // 索引进度：目前没有常驻 UI，订阅只为契约与后续扩展
 on('update:progress', (p) => {
@@ -229,6 +237,11 @@ on('sliced:changed', (p) => {
     window.dispatchEvent(new CustomEvent('shelf:slicedchanged', { detail: p || {} }));
   }
   emitRefresh('sliced:changed');
+});
+on('farm:event', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shelf:farmevent', { detail: p || {} }));
+  }
 });
 
 on('scan:done', (report) => {

@@ -342,6 +342,15 @@ class Store extends EventEmitter {
     if (rawUi && rawUi.makerWorldCn === false && rawUi.makerWorldCnMigrated !== true) {
       this._settings.ui.makerWorldCn = true;
     }
+    // 升级到新版 UI / 动效时一次性迁移：老用户首次启动自动启用「统一线性图标 + 完整动效 + 卡片飞入动画」；
+    // 已经有 uiRefreshMigrated 标记后，用户手动切换回经典图标或关闭动效不再翻回。
+    if (sread.exists && !settingsInvalid && !(rawUi && rawUi.uiRefreshMigrated === true)) {
+      this._settings.ui.iconSet = 'lucide';
+      this._settings.ui.motionLevel = 'full';
+      this._settings.ui.motionFollowSystem = false;
+      this._settings.ui.sizeMosaicFly = true;
+      this._settings.ui.uiRefreshMigrated = true;
+    }
     // 语言：老库/损坏库默认中文；全新安装按系统语言决定（非中文 → 英文）。
     if (!sread.exists || settingsInvalid) {
       this._settings.ui.language = /^zh/i.test(this._systemLocale) ? 'zh-CN' : 'en-US';

@@ -37,6 +37,7 @@ import { mountMeshOpt } from './components/meshopt.js';
 import { mountEditMode, exitEditMode, isEditMode } from './components/editmode.js';
 import { mountQuickOpen, close as closeQuickOpen } from './components/quickopen.js';
 import { mountQuickPrint, closeQuickPrint } from './components/quickprint.js';
+import { mountFarm, isFarmMode } from './views/farm.js';
 import { isBambuAccountOpen, closeBambuAccount } from './components/bambuaccount.js';
 
 let started = false;
@@ -102,6 +103,7 @@ export function init() {
     mountEditMode();       // 长按进入的编辑模式（操作条由它懒创建）
     mountQuickOpen();      // 「用切片软件打开」的悬停二层菜单
     mountQuickPrint();     // 切片卡片「发送到打印机」的悬停二层菜单
+    mountFarm();           // 3D 打印农场工作台（左上角点击切换）
     mountOnboarding();     // 首次启动向导（空库 + 未完成时才弹，见 maybeStartOnboarding）
 
     bindRefresh();
@@ -804,11 +806,14 @@ function statFilterActive(key) {
   // 统计按钮的选中态只看「非打印状态」的干扰条件；否则点「未打印」时，
   // printStatuses 自身会让 noFacet 永远为 false，按钮永远不亮。
   const noFacet = !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length)
-    && !q.folderId && !q.favoritesOnly && !q.ratingMin && !(q.statuses && q.statuses.length);
+    && !q.folderId && !q.favoritesOnly && !q.ratingMin && !(q.statuses && q.statuses.length)
+    && !q.format;
   const noPrint = noFacet && !(q.printStatuses && q.printStatuses.length);
+  if (key === 'stl') return q.smart === 'all' && q.format === 'stl' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length);
   if (key === 'total') return q.smart === 'all' && noPrint;
-  if (key === 'duplicates') return q.smart === 'duplicates';
-  if (key === 'favorites') return noPrint && !!q.favoritesOnly;
+  if (key === 'duplicates') return q.smart === 'duplicates' && !q.format;
+  if (key === 'favorites') return !q.format && !(q.printStatuses && q.printStatuses.length) && !!q.favoritesOnly
+    && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.ratingMin && !(q.statuses && q.statuses.length);
   return noFacet && q.smart === 'all' && (q.printStatuses || []).length === 1
     && q.printStatuses[0] === key;
 }
@@ -816,6 +821,7 @@ function statFilterActive(key) {
 /** 点统计 = 切换一个全库筛选；清掉分类/标签/关键词，避免「显示 189，列表 0」。 */
 function applyStatFilter(key) {
   if (!key || key === 'size') return;
+  const isStlToggleOff = key === 'stl' && state.query && state.query.smart === 'all' && state.query.format === 'stl';
   const next = {
     ...state.query,
     keyword: '',
@@ -826,9 +832,12 @@ function applyStatFilter(key) {
     printStatuses: [],
     statuses: [],
     favoritesOnly: false,
+    format: undefined,
     smart: 'all',
   };
-  if (key === 'duplicates') {
+  if (key === 'stl') {
+    if (!isStlToggleOff) next.format = 'stl';
+  } else if (key === 'duplicates') {
     next.smart = 'duplicates';
   } else if (key === 'favorites') {
     next.favoritesOnly = true;
@@ -929,14 +938,14 @@ function renderStats() {
 
   const s = state.stats || {};
   // 统计条每次刷新都重建 7~9 个节点；数据没变就直接跳过（勾选态由 syncBulkbar 负责）
-  const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize,
+  const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize, s.stlCount,
     s.byPrintStatus, s.favorites, s.duplicates, s.missing,
     state.query.smart, state.query.keyword, state.query.categoryId,
     state.query.tagIds, state.query.folderId, state.query.favoritesOnly,
-    state.query.ratingMin, state.query.printStatuses, state.query.statuses]);
+    state.query.ratingMin, state.query.printStatuses, state.query.statuses, state.query.format]);
   if (sig === lastStatsSig) { syncBulkbar(); return; }
   lastStatsSig = sig;
-  if (ui.showStats === false || !s.total) {
+  if (ui.showStats === false || !(s.total || s.stlCount)) {
     cells.innerHTML = '';
     cells.hidden = true;
     bar.hidden = true;
@@ -954,6 +963,7 @@ function renderStats() {
     { key: 'favorites', value: s.favorites || 0, label: tr('收藏') },
   ];
   if (s.duplicates) list.push({ key: 'duplicates', value: s.duplicates, label: tr('重复文件') });
+  list.push({ key: 'stl', value: s.stlCount || 0, label: tr('STL 模型') });
   // 失效记录不再出现在主页面（含这个计数）：文件被删掉后列表里直接消失即可。
   // 需要清理 / 重新定位时走侧栏「失效文件」维护视图。
   // 数字变了就轻弹一下：扫描/分类/删除之后，用户能立刻看到「哪一项动了」。
@@ -965,14 +975,18 @@ function renderStats() {
     const changed = prev !== undefined && String(prev) !== String(c.value);
     const active = c.key !== 'size' && statFilterActive(c.key);
     const cls = 'stat' + (c.accent ? ' accent' : '') + (changed ? ' bump' : '')
-      + (active ? ' is-active' : '') + (c.key === 'size' ? ' is-static' : '');
+      + (active ? ' is-active' : '') + (c.key === 'size' ? ' is-static' : '')
+      + (c.key === 'stl' ? ' stat-stl' : '');
     if (c.key === 'size') {
       return '<div class="' + cls + '"><span class="stat-value">' + escapeHtml(String(c.value)) +
         '</span><span class="stat-label">' + escapeHtml(c.label) + '</span></div>';
     }
+    const tip = c.key === 'stl'
+      ? (active ? tr('再次点击恢复全部模型') : tr('只显示 STL 模型'))
+      : (tr('按「') + c.label + tr('」筛选'));
     return '<button type="button" class="' + cls + '" data-stat-filter="' + escapeHtml(c.key) +
       '" aria-pressed="' + (active ? 'true' : 'false') + '" title="' +
-      escapeHtml(tr('按「') + c.label + tr('」筛选')) + '">' +
+      escapeHtml(tip) + '">' +
       '<span class="stat-value">' + escapeHtml(String(c.value)) + '</span>' +
       '<span class="stat-label">' + escapeHtml(c.label) + '</span></button>';
   }).join('');
@@ -1092,7 +1106,8 @@ function updateEmptyState() {
   if (addBtn) setAddLabel(tr('添加模型文件夹'));
   if (demoBtn) demoBtn.textContent = tr('扫描工作区示例');
   const everAdded = (state.folders && state.folders.length > 0) ||
-    (state.stats && (state.stats.total || 0) > 0);
+    (state.stats && ((state.stats.total || 0) > 0 || (state.stats.stlCount || 0) > 0));
+  const stlHint = !!(state.stats && state.stats.stlCount > 0 && state.query.smart === 'all' && state.query.format !== 'stl');
   const never = !everAdded;
   // 停在某个空分类上：这里正是「手动添加」该出现的地方
   const catId = state.query.categoryId;
@@ -1109,7 +1124,9 @@ function updateEmptyState() {
       ? tr('添加一个本机文件夹，PrintShelf 会自动扫描其中的 .3mf 文件并生成缩略图。')
       : (catEmpty
         ? tr('点下面的按钮，在完整列表里勾选要加入的模型；也可以在「全部模型」里把卡片直接拖到这个分类上。')
-        : tr('试试清除筛选条件，或更换搜索关键词。'));
+        : (stlHint
+          ? tr('STL 文件默认不混在「全部模型」里，点击上方统计栏中的「STL 模型」按钮即可查看。')
+          : tr('试试清除筛选条件，或更换搜索关键词。')));
   }
   if (addBtn) addBtn.hidden = !never;
   if (demoBtn) demoBtn.hidden = !never;
@@ -1269,7 +1286,6 @@ function bindTitlebar() {
   bind('#btn-roulette', 'click', roulette);
   bind('#btn-theme', 'click', toggleTheme);
   bind('#btn-settings', 'click', () => openSettings());
-  bind('#btn-devices', 'click', () => { if (isDeviceHubOpen()) leaveDeviceHub(); if (isDevicesOpen()) closeDevices(); else openDevices(); });
   bind('#btn-filaments', 'click', () => { if (isFilamentsOpen()) closeFilaments(); else openFilaments(); });
   bind('#btn-win-min', 'click', () => api.win('min').catch(() => {}));
   bind('#btn-win-max', 'click', () => api.win('max').catch(() => {}));
@@ -1636,7 +1652,7 @@ function handleEsc(e) {
  * 单键与 Ctrl/Alt+单键都不触发后台动作（含 Ctrl+Z，交给输入框或弹窗自己的原生处理）。
  */
 function isOverlayOpen() {
-  return isModalOpen() || isPromptFormOpen() || isSettingsOpen() || isDevicesOpen() ||
+  return isFarmMode() || isModalOpen() || isPromptFormOpen() || isSettingsOpen() || isDevicesOpen() ||
     isDeviceHubOpen() || isFilamentsOpen() || isLightboxOpen() || isOnboardingOpen() || isMenuOpen() ||
     isBambuAccountOpen();
 }

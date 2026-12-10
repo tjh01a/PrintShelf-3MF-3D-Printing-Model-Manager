@@ -216,8 +216,7 @@ function onClick(e) {
     return;
   }
   if (e.target.closest && e.target.closest('.mon-card')) {
-    const btn = document.getElementById('btn-devices');
-    if (btn) btn.click();
+    if (typeof window.__printshelfOpenDevices === 'function') window.__printshelfOpenDevices();
   }
 }
 
@@ -237,6 +236,9 @@ export function mountMonitorBar() {
   // 设置页改了「监控条」开关 / 采样开关后会发 settings 刷新；这里跟着立刻显隐
   window.addEventListener('shelf:refresh', () => { schedulePaint(); });
   refresh();
-  // 推送万一丢了（MQTT 长时间静默），20 秒兜底重拉一次快照
-  setInterval(() => { if (isEnabled() && configured.length) refresh(); }, 20000);
+  // 推送万一丢了（MQTT 长时间静默），20 秒兜底重拉一次快照；窗口隐藏或切入农场时跳过
+  setInterval(() => {
+    if (document.hidden || document.documentElement.dataset.appMode === 'farm') return;
+    if (isEnabled() && configured.length) refresh();
+  }, 20000);
 }

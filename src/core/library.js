@@ -88,6 +88,10 @@ function projectRecord(rec, mode) {
   return out;
 }
 
+function formatOf(rec) {
+  return String((rec && (rec.format || rec.ext)) || (U.isModelStl(rec && (rec.path || rec.fileName)) ? 'stl' : '3mf')).toLowerCase();
+}
+
 /** C：这条记录是不是某个主记录的别名（别名默认不出现在任何普通视图里）。 */
 function isAlias(rec) {
   return !!(rec && rec.aliasOf);
@@ -279,8 +283,10 @@ class LibraryService {
       if (sizeMax != null && (Number(rec.size) || 0) > sizeMax) continue;
       if (Q.format) {
         const wantFmt = String(Q.format).toLowerCase();
-        const recFmt = String(rec.format || rec.ext || (U.isModelStl(rec.path || rec.fileName) ? 'stl' : '3mf')).toLowerCase();
-        if (recFmt !== wantFmt) continue;
+        if (formatOf(rec) !== wantFmt) continue;
+      } else if (!Q.includeStl && !['broken', 'missing', 'variants'].includes(Q.smart)) {
+        // STL 文件默认不混入「全部模型」等常规视图；点击「STL 模型」或显式筛选时才展示
+        if (formatOf(rec) === 'stl') continue;
       }
       if (Q.author) {
         const a = String(rec.author || (rec.meta && rec.meta.designer) || '').toLowerCase();
@@ -860,7 +866,7 @@ class LibraryService {
   stats() {
     const now = U.now();
     const s = {
-      total: 0, totalSize: 0,
+      total: 0, totalSize: 0, stlCount: 0, stlSize: 0,
       byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {},
       favorites: 0, printed: 0, unprinted: 0, missing: 0, duplicates: 0,
       recentAdded: 0, recentOpened: 0, thumbnails: 0,
@@ -886,6 +892,12 @@ class LibraryService {
       // C：别名挂在主记录下面，不单独计数
       if (isAlias(r)) { s.aliases++; continue; }
       if (r.parseErrorKind) s.broken++;
+      // STL 文件单独计数，默认不计入「全部模型」总数
+      if (formatOf(r) === 'stl') {
+        s.stlCount++;
+        s.stlSize += Number(r.size) || 0;
+        continue;
+      }
       s.total++;
       s.totalSize += Number(r.size) || 0;
       bump(s.byPrintStatus, r.printStatus || 'unprinted');
@@ -915,16 +927,18 @@ class LibraryService {
       // 别名（C）在任何视图里都不计数
       const isMissing = r.status === 'missing';
       const isQuarantined = r.status === 'quarantined';
+      const isStl = formatOf(r) === 'stl';
       const hidden = isMissing || isQuarantined || isAlias(r);
       for (const k of SMART_KEYS) {
         if (k === 'duplicates') continue;   // 单独算：要按「组内 ≥2」判定
         if (isMissing && k !== 'missing') continue;
         if (isQuarantined && k !== 'broken') continue;
         if (isAlias(r)) continue;
+        if (isStl && !['broken', 'missing', 'variants'].includes(k)) continue;
         if (matchSmart(r, k, now)) out[k]++;
       }
       // 一键清除后留下的那份仍带旧分组标记；只按标记计数会让徽标一直是 N 而列表是空的。
-      if (!hidden && (r.duplicateOf || (r.duplicateGroup && dupSizes.get(r.duplicateGroup) > 1)
+      if (!hidden && !isStl && (r.duplicateOf || (r.duplicateGroup && dupSizes.get(r.duplicateGroup) > 1)
         || (r.similarGroup && simSizes.get(r.similarGroup) > 1))) {
         out.duplicates++;
       }

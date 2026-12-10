@@ -24,6 +24,9 @@ let mounted = false;
 let mountAbort = null;
 
 function viewName() {
+  if (state.contentMode === 'normal' && state.query && state.query.smart === 'all' && state.query.format === 'stl') {
+    return tr('STL 模型');
+  }
   return SMART_LABELS[state.query.smart] || tr('全部模型');
 }
 function hasFilters() {

@@ -81,6 +81,7 @@
   <link rel="stylesheet" href="styles/device-hub.css">
   <link rel="stylesheet" href="styles/filaments.css">
   <link rel="stylesheet" href="styles/sliced.css">
+  <link rel="stylesheet" href="styles/farm.css">
   <link rel="stylesheet" href="styles/onboarding.css">
   <!-- 最后加载：简洁化规则以 html[data-iconset] 为前缀、动效以 html[data-motion-effective]
        为前缀，两个设置项切到 legacy / off 即可一键回到改造前界面。详见 docs/11。 -->
@@ -298,10 +299,11 @@
   <!-- 标题栏 -->
   <header id="titlebar">
     <div class="tb-left">
-      <div class="brand">
+      <button type="button" id="brand-mode-toggle" class="brand brand-toggle" aria-pressed="false" data-i18n-title="点击切换到 3D 打印农场工作台" title="点击切换到 3D 打印农场工作台">
         <span class="brand-mark"><svg><use href="#i-layers"/></svg></span>
-        <span class="brand-text"><strong>PrintShelf</strong><small data-i18n="本地 3MF 模型库">本地 3MF 模型库</small></span>
-      </div>
+        <span class="brand-text"><strong>PrintShelf</strong><small id="brand-subtitle" data-i18n="本地 3MF 模型库">本地 3MF 模型库</small></span>
+        <span id="brand-mode-pill" class="brand-mode-pill" hidden data-i18n="返回模型库">返回模型库</span>
+      </button>
     </div>
     <div class="tb-center">
       <div id="global-search" class="search-box">
@@ -314,9 +316,6 @@
     <div class="tb-right">
       <button id="btn-quick-add" class="btn btn-primary btn-sm"><svg class="ico"><use href="#i-plus"/></svg><span data-i18n="添加目录">添加目录</span></button>
       <button id="btn-scan" class="icon-btn" data-i18n-title="重新扫描 (F5)" title="重新扫描 (F5)"><svg class="ico"><use href="#i-refresh"/></svg></button>
-      <button id="btn-devices" class="icon-btn dev-btn" data-i18n-title="设备：管理你的打印机" title="设备：管理你的打印机">
-        <svg class="ico"><use href="#i-printer"/></svg><span class="dev-badge" hidden></span>
-      </button>
       <button id="btn-filaments" class="icon-btn" data-i18n-title="耗材管理：库存与选购库" title="耗材管理：库存与选购库"><svg class="ico"><use href="#i-box"/></svg></button>
       <button id="btn-roulette" class="icon-btn" data-i18n-title="打印轮盘：随机挑一个未打印模型" title="打印轮盘：随机挑一个未打印模型"><svg class="ico"><use href="#i-dice"/></svg></button>
       <button id="btn-language" class="icon-btn lang-btn" data-i18n-title="language.switchToEn" title="language.switchToEn" aria-label="Language"><span id="lang-label">中</span></button>
@@ -482,6 +481,9 @@
       <div id="detail-body" class="detail-body"></div>
     </aside>
   </div>
+
+  <!-- 3D 打印农场工作台（点击左上角品牌图标切入） -->
+  <section id="farm-workspace" class="farm-workspace" hidden></section>
 
   <!-- 状态栏 -->
   <footer id="statusbar">

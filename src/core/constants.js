@@ -117,6 +117,7 @@ const DEFAULT_SETTINGS = {
     makerWorldRegion: 'auto', // 'auto' | 'cn' | 'global'；auto 跟随界面语言
     makerWorldCn: true,      // 旧字段：保留给老设置迁移/回滚，新逻辑读 makerWorldRegion
     makerWorldCnMigrated: true, // 老版本默认 false，升级时一次性切到 true；之后用户手动关掉不再翻回来
+    uiRefreshMigrated: true, // 升级新版 UI/动效时一次性切到统一线性图标 + 完整动效 + 卡片飞入；用户后续手动改回不再翻回
     monitorBar: true,        // 主界面常驻打印监控条（可在设置 → 打印监控里关掉）
     // 42 · 卡片大小拼贴（Beta）：默认关闭。打开后模型库网格按 3MF 文件大小分四档
     // 排布卡片（大卡小卡互相咬合），并可在切回「全部模型」时播放飞入动画。
@@ -174,6 +175,12 @@ const DEFAULT_SETTINGS = {
   inventory: { lowStockNotify: true },
   // F · 自然语言搜索（纯本地解析）
   search: { naturalLanguage: true },
+  // 通用与后台行为：开机自启与最小化到系统托盘（默认全部关闭，不擅自改变窗口关闭行为）
+  app: {
+    launchAtLogin: false,
+    startMinimized: false,
+    closeToTray: false,
+  },
   data: { backupKeep: 10, lastBackupAt: null },
   updatedAt: 0,
 };
