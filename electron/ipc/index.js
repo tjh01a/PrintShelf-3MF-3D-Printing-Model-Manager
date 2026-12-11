@@ -362,6 +362,14 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     printerTest: (id) => services.printerTest(id),
     printerAction: (id, cmd) => services.printerAction(id, cmd),
     printerSetTemp: (id, temps) => services.printerSetTemp(id, temps),
+    printerSetSpeed: (id, pct) => services.printerSetSpeed(id, pct),
+    printerSetFan: (id, pct) => services.printerSetFan(id, pct),
+    printerSetLight: (id, on) => services.printerSetLight(id, on),
+    printerMotion: (id, opts) => services.printerMotion(id, opts),
+    printerEmergencyStop: (id) => services.printerEmergencyStop(id),
+    printerFiles: (id, limit) => services.printerFiles(id, limit),
+    printerStartFile: (id, fileName) => services.printerStartFile(id, fileName),
+    printerKlipperAction: (id, opts) => services.printerKlipperAction(id, opts),
     printerSendJob: (id, filePath, opts) => services.printerSendJob(id, filePath, opts),
     printerPickFile: async () => {
       const opts = {
@@ -410,6 +418,28 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     },
 
     printersDiscover: (opts) => services.printersDiscover(opts),
+    cameraSnapshotSave: async ({ dataUrl, name } = {}) => {
+      const m = String(dataUrl || '').match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i);
+      if (!m) throw new Error('当前没有可保存的摄像头画面');
+      const ext = m[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+      const safeName = String(name || 'printer-cam').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 60) || 'printer-cam';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const defaultDir = (() => {
+        try { return app.getPath('pictures'); } catch (_) {
+          try { return app.getPath('downloads'); } catch (_) { return process.cwd(); }
+        }
+      })();
+      const opts = {
+        title: '保存摄像头快照',
+        defaultPath: path.join(defaultDir, `${safeName}-${stamp}.${ext}`),
+        filters: [{ name: '图片文件', extensions: [ext] }],
+      };
+      const w = win();
+      const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
+      if (!r || r.canceled || !r.filePath) return { canceled: true };
+      fs.writeFileSync(r.filePath, Buffer.from(m[2], 'base64'));
+      return { ok: true, filePath: r.filePath };
+    },
 
     // ---------------- 打印监控（docs/09 A.14） ----------------
     monitorHistory: (id, limit) => services.monitorHistory(id, limit),

@@ -332,6 +332,39 @@ function testStudioCode() {
   }
 }
 
+// ============================================================ [8] 能力矩阵与安全边界
+async function testControlsAndSafety() {
+  console.log('\n[8] 能力矩阵与安全边界（速度/风扇/运动/Klipper）');
+  const catalog = require('../src/core/device-catalog');
+  const Moonraker = require('../src/core/moonraker');
+
+  const bm = catalog.capabilitiesOf('bambu');
+  const sm = catalog.capabilitiesOf('snapmaker');
+  const ac = catalog.capabilitiesOf('anycubic');
+  ok('拓竹支持调速/风扇/照明但不暴露 Klipper 宏', bm.setSpeed && bm.setFan && bm.setLight && !bm.klipperExtras);
+  ok('快造支持运动/Z微调/机载文件/Klipper', sm.motion && sm.zOffset && sm.onboardFiles && sm.klipperExtras);
+  ok('纵维立方保守隐藏未接入的高级控制', !ac.setSpeed && !ac.motion && !ac.emergencyStop);
+
+  const mk = new Moonraker({ host: '127.0.0.1', port: 7125 });
+  const throwsSyncOrReject = async (fn) => {
+    try { await fn(); return false; } catch (_) { return true; }
+  };
+  ok('Moonraker moveAxis 拒绝非法轴 E', await throwsSyncOrReject(() => mk.moveAxis('E', 5)));
+  ok('Moonraker moveAxis 拒绝超限步长 100mm', await throwsSyncOrReject(() => mk.moveAxis('X', 100)));
+  ok('Moonraker setZOffset 拒绝超限微调 1.2mm', await throwsSyncOrReject(() => mk.setZOffset(1.2)));
+  ok('Moonraker runMacro 拒绝注入分号命令', await throwsSyncOrReject(() => mk.runMacro('G28; M112')));
+  ok('Moonraker excludeObject 拒绝含空格或分号对象', await throwsSyncOrReject(() => mk.excludeObject('part 1;M112')));
+
+  const ps = new PrinterService({ store: fakeStore([{ id: 'm1', kind: 'snapmaker', name: 'U1', ip: '192.168.1.10', port: 7125 }]) });
+  ps._cache.set('m1', { id: 'm1', online: true, state: 'printing' });
+  ok('setSpeed 拒绝越界倍率 30%', await throwsSyncOrReject(() => ps.setSpeed('m1', 30)));
+  ok('setSpeed 拒绝越界倍率 250%', await throwsSyncOrReject(() => ps.setSpeed('m1', 250)));
+  ok('setFan 拒绝负转速 -5%', await throwsSyncOrReject(() => ps.setFan('m1', -5)));
+  ok('setFan 拒绝超限转速 120%', await throwsSyncOrReject(() => ps.setFan('m1', 120)));
+  ok('打印中禁止回零/轴移动', await throwsSyncOrReject(() => ps.motion('m1', { action: 'home' })));
+  ok('startFile 拒绝路径穿越 ..', await throwsSyncOrReject(() => ps.startFile('m1', '../secret.gcode')));
+}
+
 // ============================================================ 主流程
 (async () => {
   try {
@@ -342,6 +375,7 @@ function testStudioCode() {
     testErrors();
     testDualChannel();
     testStudioCode();
+    await testControlsAndSafety();
   } catch (e) {
     fail++;
     console.log('  ✗ 测试执行异常：' + e.message);

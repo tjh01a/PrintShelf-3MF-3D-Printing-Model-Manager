@@ -1016,11 +1016,12 @@ export async function openDetail(id) {
   if (!m || m._p) m = await fetchFresh(id);
   if (currentId !== id) return;
   const panel = el('detail');
+  // 先渲染内容再取消 hidden，避免侧边栏飞入首帧时在主线程同步重排 DOM 引起卡顿与模糊
+  render(m);
   if (panel) {
     panel.classList.remove('is-closing');
     panel.hidden = false;
   }
-  render(m);
 }
 
 export function closeDetail() {

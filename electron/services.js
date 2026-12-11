@@ -701,6 +701,14 @@ class Services extends EventEmitter {
   printerTest(id) { return this.printers.test(id); }
   printerAction(id, cmd) { return this.printers.action(id, cmd); }
   printerSetTemp(id, temps) { return this.printers.setTemp(id, temps || {}); }
+  printerSetSpeed(id, pct) { return this.printers.setSpeed(id, pct); }
+  printerSetFan(id, pct) { return this.printers.setFan(id, pct); }
+  printerSetLight(id, on) { return this.printers.setLight(id, on); }
+  printerMotion(id, opts) { return this.printers.motion(id, opts || {}); }
+  printerEmergencyStop(id) { return this.printers.emergencyStop(id); }
+  printerFiles(id, limit) { return this.printers.listFiles(id, limit); }
+  printerStartFile(id, fileName) { return this.printers.startFile(id, fileName); }
+  printerKlipperAction(id, opts) { return this.printers.klipperAction(id, opts || {}); }
   printerSendJob(id, filePath, opts) { return this.printers.sendJob(id, filePath, opts || {}); }
 
   /** 从切片模型库一键发送文件到指定打印机开始打印 */

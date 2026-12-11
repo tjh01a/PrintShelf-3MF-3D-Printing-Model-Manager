@@ -13,43 +13,43 @@ const BRANDS = {
     key: 'bambu', label: '拓竹 Bambu Lab', short: 'Bambu', beta: false,
     adapter: 'bambu', protocol: 'Bambu LAN · MQTT/FTPS', defaultPort: 8883,
     color: '#00ae42', needs: ['accessCode'], canAutoConnect: false,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: true, setFan: true, setLight: true, motion: false, zOffset: false, emergencyStop: true, onboardFiles: false, klipperExtras: false },
   },
   snapmaker: {
     key: 'snapmaker', label: '快造 Snapmaker', short: 'Snapmaker', beta: false,
     adapter: 'moonraker', protocol: 'Klipper · Moonraker', defaultPort: 7125,
     color: '#f59e0b', needs: [], canAutoConnect: true,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: true, setFan: true, setLight: true, motion: true, zOffset: true, emergencyStop: true, onboardFiles: true, klipperExtras: true },
   },
   anycubic: {
     key: 'anycubic', label: '纵维立方 Anycubic', short: 'Anycubic', beta: true,
     adapter: 'anycubic', protocol: 'Anycubic LAN · HTTP/MQTT', defaultPort: 18910,
     color: '#22c55e', needs: [], canAutoConnect: true,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: false },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: false, setSpeed: false, setFan: false, setLight: false, motion: false, zOffset: false, emergencyStop: false, onboardFiles: false, klipperExtras: false },
   },
   creality: {
     key: 'creality', label: '创想三维 Creality', short: 'Creality', beta: true,
     adapter: 'moonraker', protocol: 'Klipper · Moonraker', defaultPort: 7125,
     color: '#0ea5e9', needs: [], canAutoConnect: true,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: true, setFan: true, setLight: true, motion: true, zOffset: true, emergencyStop: true, onboardFiles: true, klipperExtras: true },
   },
   flashforge: {
     key: 'flashforge', label: '闪铸 FlashForge', short: 'FlashForge', beta: true,
     adapter: 'flashforge', protocol: 'FlashForge HTTP', defaultPort: 8898,
     color: '#ef4444', needs: ['serial', 'checkCode'], canAutoConnect: false,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: false, setFan: false, setLight: false, motion: false, zOffset: false, emergencyStop: false, onboardFiles: false, klipperExtras: false },
   },
   octoprint: {
     key: 'octoprint', label: 'OctoPrint / 兼容设备', short: 'OctoPrint', beta: true,
     adapter: 'octoprint', protocol: 'OctoPrint REST', defaultPort: 80,
     color: '#8b5cf6', needs: [], canAutoConnect: true,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: false, setFan: false, setLight: false, motion: false, zOffset: false, emergencyStop: false, onboardFiles: false, klipperExtras: false },
   },
   moonraker: {
     key: 'moonraker', label: 'Klipper / Moonraker', short: 'Moonraker', beta: true,
     adapter: 'moonraker', protocol: 'Klipper · Moonraker', defaultPort: 7125,
     color: '#64748b', needs: [], canAutoConnect: true,
-    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true },
+    capabilities: { pause: true, resume: true, stop: true, temp: true, sendJob: true, camera: true, setSpeed: true, setFan: true, setLight: true, motion: true, zOffset: true, emergencyStop: true, onboardFiles: true, klipperExtras: true },
   },
 };
 
@@ -87,7 +87,11 @@ function brandLabel(kind) {
 
 function capabilitiesOf(kind) {
   const b = brandOf(kind);
-  return b ? { ...b.capabilities } : { pause: false, resume: false, stop: false, temp: false, sendJob: false, camera: false };
+  return b ? { ...b.capabilities } : {
+    pause: false, resume: false, stop: false, temp: false, sendJob: false, camera: false,
+    setSpeed: false, setFan: false, setLight: false, motion: false, zOffset: false,
+    emergencyStop: false, onboardFiles: false, klipperExtras: false,
+  };
 }
 
 /** 从任意文本（mDNS 实例名、hostname、HTTP 头、SSDP 头）推断品牌。 */

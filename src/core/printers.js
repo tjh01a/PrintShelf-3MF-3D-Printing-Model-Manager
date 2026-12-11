@@ -687,7 +687,7 @@ class PrinterService extends EventEmitter {
   }
 
   /** 设置喷嘴/热床目标温度。 */
-  async setTemp(id, { nozzle, bed } = {}) {
+  async setTemp(id, { nozzle, bed, headIndex } = {}) {
     const p = this.get(id);
     if (!p) throw new Error('找不到这台打印机');
     // 业务边界在主进程再校验一次：渲染层的 min/max 只是体验层，
@@ -705,9 +705,12 @@ class PrinterService extends EventEmitter {
     if (!Object.keys(clean).length) throw new Error('没有要设置的温度');
     nozzle = clean.nozzle;
     bed = clean.bed;
+    const hIdx = (headIndex != null && headIndex !== '' && Number.isInteger(Number(headIndex)) && Number(headIndex) >= 0 && Number(headIndex) <= 3)
+      ? Number(headIndex)
+      : undefined;
     if (p.kind === 'snapmaker') {
       const mk = new Moonraker({ host: p.ip, port: p.port || 7125 });
-      await mk.setTemperature(nozzle, bed);
+      await mk.setTemperature(nozzle, bed, hIdx);
       setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 900);
       return { ok: true };
     }
@@ -722,6 +725,167 @@ class PrinterService extends EventEmitter {
     await a.setTemperature(nozzle, bed);
     setTimeout(() => { this._pollAdapter(p).catch(() => {}); }, 900);
     return { ok: true };
+  }
+
+  _isMoonraker(p) {
+    return !!(p && (p.kind === 'snapmaker' || p.kind === 'moonraker' || p.kind === 'creality' || p.adapter === 'moonraker'));
+  }
+
+  _moonrakerFor(p) {
+    return new Moonraker({ host: p.ip, port: p.port || 7125 });
+  }
+
+  async setSpeed(id, pct) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    const n = Number(pct);
+    if (!Number.isFinite(n) || n < 50 || n > 200) {
+      throw new Error('打印速度倍率必须在 50%–200% 之间');
+    }
+    const val = Math.round(n);
+    if (p.kind === 'bambu') {
+      const ent = this._bambu.get(p.id);
+      if (!ent || !ent.client || !ent.client.connected) throw new Error('还没有连上这台打印机');
+      const lvl = val <= 75 ? '1' : (val <= 112 ? '2' : (val <= 145 ? '3' : '4'));
+      ent.client.publish({ print: { sequence_id: String(Date.now()), command: 'print_speed', param: lvl } });
+      return { ok: true, speed: val, level: lvl };
+    }
+    if (this._isMoonraker(p)) {
+      await this._moonrakerFor(p).setSpeed(val);
+      setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 800);
+      return { ok: true, speed: val };
+    }
+    throw new Error('当前机型暂不支持调节打印速度');
+  }
+
+  async setFan(id, pct) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    const n = Number(pct);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      throw new Error('风扇转速必须在 0%–100% 之间');
+    }
+    const val = Math.round(n);
+    if (p.kind === 'bambu') {
+      const ent = this._bambu.get(p.id);
+      if (!ent || !ent.client || !ent.client.connected) throw new Error('还没有连上这台打印机');
+      const s = Math.round((val / 100) * 255);
+      ent.client.publish({ print: { sequence_id: String(Date.now()), command: 'gcode_line', param: 'M106 P1 S' + s } });
+      return { ok: true, fan: val };
+    }
+    if (this._isMoonraker(p)) {
+      await this._moonrakerFor(p).setFan(val);
+      setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 800);
+      return { ok: true, fan: val };
+    }
+    throw new Error('当前机型暂不支持调节风扇');
+  }
+
+  async setLight(id, on) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    const flag = !!on;
+    if (p.kind === 'bambu') {
+      const ent = this._bambu.get(p.id);
+      if (!ent || !ent.client || !ent.client.connected) throw new Error('还没有连上这台打印机');
+      ent.client.publish({
+        system: {
+          sequence_id: String(Date.now()),
+          command: 'ledctrl',
+          led_node: 'chamber_light',
+          led_mode: flag ? 'on' : 'off',
+          led_on_time: 500,
+          led_off_time: 500,
+          loop_times: 0,
+          interval_time: 0,
+        },
+      });
+      return { ok: true, light: flag };
+    }
+    if (this._isMoonraker(p)) {
+      await this._moonrakerFor(p).setLight(flag);
+      return { ok: true, light: flag };
+    }
+    throw new Error('当前机型暂不支持灯光控制');
+  }
+
+  async motion(id, { action, axis, delta, axes } = {}) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    if (!this._isMoonraker(p)) throw new Error('当前机型暂不支持运动控制');
+    const st = this._cache.get(p.id);
+    const active = st && ['printing', 'preparing', 'busy'].includes(st.state);
+    if (action === 'zOffset') {
+      await this._moonrakerFor(p).setZOffset(delta);
+      return { ok: true };
+    }
+    if (active) throw new Error('打印进行中禁止回零或移动轴');
+    const mk = this._moonrakerFor(p);
+    if (action === 'home') {
+      await mk.home(axes || 'XYZ');
+      return { ok: true };
+    }
+    if (action === 'jog') {
+      await mk.moveAxis(axis, delta);
+      return { ok: true };
+    }
+    throw new Error('不支持的运动指令：' + String(action || ''));
+  }
+
+  async emergencyStop(id) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    if (p.kind === 'bambu') {
+      const ent = this._bambu.get(p.id);
+      if (!ent || !ent.client || !ent.client.connected) throw new Error('还没有连上这台打印机');
+      ent.client.command('stop');
+      return { ok: true };
+    }
+    if (this._isMoonraker(p)) {
+      await this._moonrakerFor(p).emergencyStop();
+      setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 800);
+      return { ok: true };
+    }
+    throw new Error('当前机型不支持急停');
+  }
+
+  async listFiles(id, limit = 25) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    if (!this._isMoonraker(p)) throw new Error('当前机型暂不支持读取机载文件');
+    const list = await this._moonrakerFor(p).files(Math.max(1, Math.min(100, Number(limit) || 25)));
+    return (Array.isArray(list) ? list : []).map((f) => ({
+      path: String((f && (f.path || f.filename)) || ''),
+      size: Number(f && f.size) || 0,
+      modified: Number(f && f.modified) || 0,
+    })).filter((f) => f.path);
+  }
+
+  async startFile(id, fileName) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    if (!this._isMoonraker(p)) throw new Error('当前机型暂不支持启动机载文件');
+    const clean = String(fileName || '').trim();
+    if (!clean || clean.includes('..')) throw new Error('文件名不合法');
+    await this._moonrakerFor(p).start(clean);
+    setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 1000);
+    return { ok: true, fileName: clean };
+  }
+
+  async klipperAction(id, { type, name } = {}) {
+    const p = this.get(id);
+    if (!p) throw new Error('找不到这台打印机');
+    if (!this._isMoonraker(p)) throw new Error('仅 Klipper / Moonraker 机型支持此功能');
+    const mk = this._moonrakerFor(p);
+    if (type === 'excludeObject') {
+      await mk.excludeObject(name);
+      return { ok: true };
+    }
+    if (type === 'macro') {
+      await mk.runMacro(name);
+      return { ok: true };
+    }
+    throw new Error('不支持的 Klipper 操作');
   }
 
   /** 从 .gcode.3mf 中抽取目标盘的纯 .gcode 到临时文件（供 Moonraker/Klipper 直接开打） */

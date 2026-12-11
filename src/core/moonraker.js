@@ -161,11 +161,76 @@ class Moonraker {
     return request(this.host, this.port, 'POST', '/printer/gcode/script', { script: String(gcode || '') });
   }
 
-  setTemperature(nozzle, bed) {
+  setTemperature(nozzle, bed, headIndex) {
     const cmds = [];
-    if (Number.isFinite(Number(nozzle))) cmds.push('M104 S' + Math.max(0, Math.round(Number(nozzle))));
+    if (Number.isFinite(Number(nozzle))) {
+      const idx = Number.isInteger(Number(headIndex)) && Number(headIndex) >= 0 && Number(headIndex) <= 3
+        ? Number(headIndex)
+        : null;
+      cmds.push((idx != null ? ('M104 T' + idx) : 'M104') + ' S' + Math.max(0, Math.round(Number(nozzle))));
+    }
     if (Number.isFinite(Number(bed))) cmds.push('M140 S' + Math.max(0, Math.round(Number(bed))));
     return this.script(cmds.join('\n'));
+  }
+
+  setSpeed(pct) {
+    const val = Math.max(50, Math.min(200, Math.round(Number(pct) || 100)));
+    return this.script('M220 S' + val);
+  }
+
+  setFan(pct) {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const s = Math.round((clamped / 100) * 255);
+    return this.script('M106 S' + s);
+  }
+
+  setLight(on) {
+    return this.script(on ? 'M355 S1' : 'M355 S0');
+  }
+
+  home(axes = 'XYZ') {
+    const clean = String(axes || 'XYZ').toUpperCase().replace(/[^XYZ]/g, '');
+    if (!clean || clean === 'XYZ') return this.script('G28');
+    return this.script('G28 ' + clean.split('').join(' '));
+  }
+
+  moveAxis(axis, delta, feedrate = 3000) {
+    const ax = String(axis || '').toUpperCase();
+    if (!['X', 'Y', 'Z'].includes(ax)) throw new Error('不支持的轴：' + ax);
+    const d = Number(delta);
+    if (!Number.isFinite(d) || d === 0 || Math.abs(d) > 50) {
+      throw new Error('单次移动步长必须在 ±50mm 以内');
+    }
+    const f = Math.max(300, Math.min(9000, Math.round(Number(feedrate) || 3000)));
+    return this.script(`G91\nG0 ${ax}${d} F${f}\nG90`);
+  }
+
+  setZOffset(delta) {
+    const d = Number(delta);
+    if (!Number.isFinite(d) || d === 0 || Math.abs(d) > 0.5) {
+      throw new Error('Z-Offset 单次微调必须在 ±0.5mm 以内');
+    }
+    return this.script(`SET_GCODE_OFFSET Z_ADJUST=${d.toFixed(3)} MOVE=1`);
+  }
+
+  emergencyStop() {
+    return this.post('/printer/emergency_stop');
+  }
+
+  excludeObject(name) {
+    const clean = String(name || '').trim();
+    if (!/^[A-Za-z0-9_.\-:]{1,120}$/.test(clean)) {
+      throw new Error('对象名称包含非法字符');
+    }
+    return this.script('EXCLUDE_OBJECT NAME=' + clean);
+  }
+
+  runMacro(name) {
+    const clean = String(name || '').trim().toUpperCase();
+    if (!/^[A-Z0-9_]{1,64}$/.test(clean)) {
+      throw new Error('宏名称只允许字母、数字和下划线');
+    }
+    return this.script(clean);
   }
 
   /** 上传到 gcodes 根目录；print=true 时 Moonraker 会直接开始。 */

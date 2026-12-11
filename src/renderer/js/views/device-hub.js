@@ -46,6 +46,7 @@ let hub = null;
 let devices = [];
 let snapshots = new Map();
 let selectedId = null;
+let filterMode = 'all';
 let scanResults = null;
 let scanning = false;
 let scanNote = '';
@@ -61,6 +62,31 @@ let camOwner = '';
 let camLooping = false;
 let camLast = null;
 let camStats = { starts: 0, frames: 0, shown: 0, lastMs: 0 };
+let camPaused = false;
+let camRotate = 0;
+let camMirror = false;
+let camFullscreen = false;
+let libModal = null;
+const onboardFiles = new Map();
+const chartCache = new Map();
+const sliderTimers = new Map();
+const localSpeed = new Map();
+const localFan = new Map();
+const localLight = new Map();
+const unlockedPrinters = new Set();
+let lockAnimId = '';
+
+function isPrinterUnlocked(id) {
+  return !!id && unlockedPrinters.has(id);
+}
+
+function lockIconSvg() {
+  return `<svg class="dh-lock-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path class="dh-lock-shackle" d="M7 11V7a5 5 0 0 1 10 0v4"/>
+    <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+    <circle cx="12" cy="16" r="1.2" fill="currentColor" stroke="none"/>
+  </svg>`;
+}
 
 function statusOf(id) {
   return snapshots.get(id) || null;
@@ -171,12 +197,22 @@ function jobSubText(st, j, online) {
 
 function capsOf(st, p) {
   const c = (st && st.capabilities) || {};
+  const isMoon = !!(p && (p.kind === 'snapmaker' || p.kind === 'creality' || p.kind === 'moonraker' || p.adapter === 'moonraker'));
+  const isBambu = !!(p && p.kind === 'bambu');
   return {
     pauseResume: c.pause !== false && c.resume !== false,
     stop: c.stop !== false,
     setTemp: c.temp !== false && c.setTemp !== false,
     sendJob: c.sendJob !== false,
     camera: c.camera !== false,
+    setSpeed: c.setSpeed === true || isMoon || isBambu,
+    setFan: c.setFan === true || isMoon || isBambu,
+    setLight: c.setLight === true || isMoon || isBambu,
+    motion: c.motion === true || isMoon,
+    zOffset: c.zOffset === true || isMoon,
+    emergencyStop: c.emergencyStop === true || isMoon || isBambu,
+    onboardFiles: c.onboardFiles === true || isMoon,
+    klipperExtras: c.klipperExtras === true || isMoon,
   };
 }
 
@@ -252,6 +288,29 @@ function mergeSnapshot(s) {
   if (selectedId === s.id && !modal && (!before || before.online !== s.online || before.state !== s.state)) paint();
 }
 
+function isPrintingState(st) {
+  return !!(st && st.online !== false && (st.state === 'printing' || st.state === 'preparing' || st.state === 'busy'));
+}
+
+function filteredDevices() {
+  if (filterMode === 'all') return devices;
+  return devices.filter((p) => {
+    const st = statusOf(p.id);
+    const online = !!(st && st.online !== false);
+    if (filterMode === 'printing') return isPrintingState(st);
+    if (filterMode === 'online') return online;
+    if (filterMode === 'offline') return !online;
+    return true;
+  });
+}
+
+function cardTempText(st, online) {
+  if (!online || !st || !st.temps) return '—';
+  const nz = st.temps.nozzle ? fmtTemp(st.temps.nozzle.cur) : '—';
+  const bd = st.temps.bed ? fmtTemp(st.temps.bed.cur) : '—';
+  return `喷头 ${nz}° · 热床 ${bd}°`;
+}
+
 // ------------------------------------------------------------------ 渲染
 
 function paint() {
@@ -280,9 +339,9 @@ function paint() {
 
   hub.innerHTML = `
     <div class="dh-head">
-      <div>
+      <div class="dh-head-title">
         <h1>设备中心</h1>
-        <p>同一个网段里自动找打印机：Bonjour/mDNS、SSDP、HTTP 指纹、端口与子网兜底扫描，识别品牌后可直接连接。<br>未经过实机验证的品牌已标 BETA。</p>
+        <span class="dh-head-hint" title="同一个网段里自动找打印机：Bonjour/mDNS、SSDP、HTTP 指纹、端口与子网兜底扫描；未经过实机验证的品牌已标 BETA。">局域网自动发现 · 支持拓竹 / 快造 / Klipper / OctoPrint</span>
       </div>
       <div class="dh-head-actions">
         <div class="dh-kpis">
@@ -311,14 +370,24 @@ function paint() {
             <button class="dh-mini-btn" data-act="refresh">${icon('refresh')}刷新</button>
           </div>
         </div>
+        ${devices.length ? `<div class="dh-filter-bar" role="tablist" aria-label="设备状态筛选">
+          <button class="dh-filter-pill ${filterMode === 'all' ? 'active' : ''}" data-act="filter" data-filter="all">全部 ${devices.length}</button>
+          <button class="dh-filter-pill ${filterMode === 'printing' ? 'active' : ''}" data-act="filter" data-filter="printing">打印中 ${printing}</button>
+          <button class="dh-filter-pill ${filterMode === 'online' ? 'active' : ''}" data-act="filter" data-filter="online">在线 ${online}</button>
+          <button class="dh-filter-pill ${filterMode === 'offline' ? 'active' : ''}" data-act="filter" data-filter="offline">离线 ${offlineCount}</button>
+        </div>` : ''}
         <div class="dh-device-list">${renderCards()}</div>
       </div>
       <div class="dh-stage">${renderStage()}</div>
     </div>
     ${scanResults ? renderDiscover() : ''}
     ${modal ? renderModal() : ''}
+    ${libModal ? renderLibraryModal() : ''}
+    ${camFullscreen ? renderCamLightbox() : ''}
   `;
+  applyCameraTransform();
   restoreCameraFrame();
+  loadMiniChart(selectedId);
   // 不要 force：状态轮询每 5 秒会重画，强制重启会一直打断正在取的那一帧。
   startCameraLoop();
 }
@@ -331,13 +400,22 @@ function renderCards() {
       <p>点右上角「扫描局域网」，同一网段的机器会自动出现在下方；也可以手动填 IP。</p>
     </div>`;
   }
-  return devices.map((p) => {
+  const visible = filteredDevices();
+  if (!visible.length) {
+    return `<div class="dh-empty-list">
+      ${icon('printer')}
+      <h3>当前筛选下没有设备</h3>
+      <p>可以切换筛选条件，或点下方恢复全部列表。</p>
+      <button class="dh-btn ghost" data-act="filter" data-filter="all">查看全部设备</button>
+    </div>`;
+  }
+  return visible.map((p) => {
     const st = statusOf(p.id);
     const online = st && st.online !== false;
     const pct = progressOf(st);
     const j = jobOf(st);
     const cls = stateClass(st);
-    return `<button class="dh-card ${p.id === selectedId ? 'active' : ''}" data-act="select" data-id="${escapeHtml(p.id)}">
+    return `<button class="dh-card ${p.id === selectedId ? 'active' : ''}" data-act="select" data-id="${escapeHtml(p.id)}" data-brand="${escapeHtml(p.kind || '')}">
       <div class="dh-card-top">
         <span class="dh-dot ${online ? (st.state === 'printing' ? 'printing' : 'online') : (st && st.state === 'error' ? 'error' : '')}"></span>
         <span class="dh-card-name">${escapeHtml(p.name || p.ip)}</span>
@@ -353,6 +431,9 @@ function renderCards() {
         <div class="dh-card-foot">
           <span>${online ? stateText(st) : '离线'}</span>
           <span>${online && j ? (pct != null ? fmtPct(pct) : '') + (remainSecOf(st) ? ' · 剩 ' + fmtRemain(remainSecOf(st)) : '') : '—'}</span>
+        </div>
+        <div class="dh-card-temps">
+          <span>${cardTempText(st, online)}</span>
         </div>
       </div>
     </button>`;
@@ -384,6 +465,23 @@ function renderStage() {
   const canPause = online && caps.pauseResume && ['printing', 'preparing', 'busy'].includes(st.state);
   const canResume = online && caps.pauseResume && st.state === 'paused';
   const canStop = online && caps.stop && ['printing', 'paused', 'preparing', 'busy'].includes(st.state);
+  const unlocked = isPrinterUnlocked(p.id);
+  const canCtrl = online && unlocked;
+
+  const heads = Array.isArray(temps.heads) ? temps.heads : [];
+  const isPrintingNow = ['printing', 'preparing', 'busy'].includes(st.state);
+  const speedPct = (st.speed != null && Number(st.speed) > 0)
+    ? Math.round(Number(st.speed))
+    : (localSpeed.get(p.id) || 100);
+  const fanPct = (st.fan != null && Number.isFinite(Number(st.fan)))
+    ? Math.round(Number(st.fan))
+    : (localFan.get(p.id) || 0);
+  const isLightOn = !!localLight.get(p.id);
+  const speedPresets = p.kind === 'bambu'
+    ? [[50, '静音 50%'], [100, '标准 100%'], [124, '运动 124%'], [166, '狂暴 166%']]
+    : [[50, '50%'], [75, '75%'], [100, '100%'], [125, '125%'], [150, '150%']];
+  const cachedFiles = onboardFiles.get(p.id) || null;
+  const cachedChart = chartCache.get(p.id);
 
   return `<div class="dh-stage-head">
     <div class="dh-stage-title">
@@ -391,27 +489,32 @@ function renderStage() {
       <div class="dh-sub">${escapeHtml(st.brandLabel || brandOf(p.kind).label)}${model ? ' · ' + escapeHtml(model) : ''} · ${escapeHtml(p.ip)}${p.port ? ':' + p.port : ''}</div>
     </div>
     <div class="dh-stage-actions">
+      <button class="dh-lock-btn ${unlocked ? 'is-unlocked' : 'is-locked'} ${lockAnimId === p.id ? 'is-pop' : ''}" data-act="toggle-lock" aria-pressed="${unlocked ? 'true' : 'false'}" title="${unlocked ? '已解锁，点击重新锁定以防止误触' : '已锁定防误触（仅看监控），点击解锁后可调节参数'}">
+        ${lockIconSvg()}<span>${unlocked ? '已解锁' : '已锁定'}</span>
+      </button>
+      <button class="dh-icon-btn" data-act="edit" title="编辑设备配置">${icon('sliders')}</button>
       <button class="dh-icon-btn" data-act="test" title="测试连接">${icon('link')}</button>
-      <button class="dh-icon-btn" data-act="refresh-one" title="立即刷新状态">${icon('refresh')}</button>
+      <button class="dh-icon-btn" data-act="refresh-one" title="立即刷新状态 (R)">${icon('refresh')}</button>
     </div>
   </div>
   <div class="dh-stage-body">
-    <div class="dh-status-strip">
-      <span class="dh-state-chip ${stateClass(st)}" id="dh-state">${icon('printer')}${escapeHtml(online ? stateText(st) : '离线')}</span>
-      <div class="dh-job-name">
-        <b id="dh-job-name">${escapeHtml(j.name || (online ? '当前没有打印任务' : '设备未连接'))}</b>
-        <small id="dh-job-sub">${escapeHtml(jobSubText(st, j, online))}</small>
+    <div class="dh-stage-col-main">
+      <div class="dh-status-strip">
+        <span class="dh-state-chip ${stateClass(st)}" id="dh-state">${icon('printer')}${escapeHtml(online ? stateText(st) : '离线')}</span>
+        <div class="dh-job-name">
+          <b id="dh-job-name">${escapeHtml(j.name || (online ? '当前没有打印任务' : '设备未连接'))}</b>
+          <small id="dh-job-sub">${escapeHtml(jobSubText(st, j, online))}</small>
+        </div>
+        <span class="dh-live" id="dh-live">${online ? '实时' : '未连接'}</span>
       </div>
-      <span class="dh-live" id="dh-live">${online ? '实时' : '未连接'}</span>
-    </div>
 
-    <div class="dh-progress-wrap">
-      <div class="dh-progress-top">
-        <b id="dh-pct">${pct == null ? '—' : fmtPct(pct)}</b>
-        <span>剩余 <i id="dh-remain" style="font-style:normal;color:var(--text-dim)">${remainSecOf(st) ? fmtRemain(remainSecOf(st)) : '—'}</i></span>
+      <div class="dh-progress-wrap">
+        <div class="dh-progress-top">
+          <b id="dh-pct">${pct == null ? '—' : fmtPct(pct)}</b>
+          <span>剩余 <i id="dh-remain" style="font-style:normal;color:var(--text-dim)">${remainSecOf(st) ? fmtRemain(remainSecOf(st)) : '—'}</i></span>
+        </div>
+        <div class="dh-progress-track"><i id="dh-bar" style="width:${pct == null ? 0 : pct}%"></i></div>
       </div>
-      <div class="dh-progress-track"><i id="dh-bar" style="width:${pct == null ? 0 : pct}%"></i></div>
-    </div>
 
     <div class="dh-section">
       <div class="dh-section-title"><span>温度</span><em>当前 / 目标</em></div>
@@ -436,45 +539,145 @@ function renderStage() {
           <div class="dh-metric-track"><i id="${chamber ? 'dh-chamber-bar' : 'dh-fan-bar'}" style="width:${chamber ? Math.min(100, (Number(chamber.cur) || 0) / 0.8) : (Number(st.fan) || 0)}%"></i></div>
         </div>
       </div>
+      ${heads.length > 1 ? `<div class="dh-heads-row" id="dh-heads-row">${heads.map((h) =>
+        `<div class="dh-head-chip ${h.active ? 'active' : ''}"><span>T${h.index}</span><b>${fmtTemp(h.cur)}° / ${fmtTemp(h.target)}°</b></div>`
+      ).join('')}</div>` : ''}
     </div>
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>控制</span><em>${online ? '局域网直连' : '离线'}</em></div>
+      <div class="dh-section-title"><span>控制</span><em>${online ? (unlocked ? '局域网直连' : '防误触已锁定 · 点击右上角解锁') : '离线'}</em></div>
       <div class="dh-controls">
-        <button class="dh-btn primary" data-act="pause" ${!canPause ? 'disabled' : ''}>${icon('pause')}暂停</button>
-        <button class="dh-btn" data-act="resume" ${!canResume ? 'disabled' : ''}>${icon('play')}继续</button>
-        <button class="dh-btn danger" data-act="stop" ${!canStop ? 'disabled' : ''}>${icon('square')}停止</button>
+        <button class="dh-btn primary" data-act="pause" ${!unlocked || !canPause ? 'disabled' : ''}>${icon('pause')}暂停</button>
+        <button class="dh-btn" data-act="resume" ${!unlocked || !canResume ? 'disabled' : ''}>${icon('play')}继续</button>
+        <button class="dh-btn danger" data-act="stop" ${!unlocked || !canStop ? 'disabled' : ''}>${icon('square')}停止</button>
+        ${caps.setLight ? `<button class="dh-btn ${isLightOn ? 'primary' : ''}" data-act="light" ${!canCtrl ? 'disabled' : ''}>${icon('sun')}照明</button>` : ''}
         <button class="dh-btn ghost" data-act="test">${icon('link')}测试连接</button>
       </div>
     </div>
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>温度设定</span><em>留空表示不改</em></div>
+      <div class="dh-section-title"><span>温度设定</span><em>留空表示不改 · 快捷预设</em></div>
+      <div class="dh-presets">
+        <button class="dh-preset-btn" data-act="temp-preset" data-nozzle="220" data-bed="60" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>PLA 220/60</button>
+        <button class="dh-preset-btn" data-act="temp-preset" data-nozzle="245" data-bed="75" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>PETG 245/75</button>
+        <button class="dh-preset-btn" data-act="temp-preset" data-nozzle="260" data-bed="100" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>ABS 260/100</button>
+        <button class="dh-preset-btn cool" data-act="temp-preset" data-nozzle="0" data-bed="0" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>降温 0/0</button>
+      </div>
       <div class="dh-temp-form">
-        <div class="dh-field"><label>喷头目标 °C</label><input class="dh-input" id="dh-temp-nozzle" type="number" min="0" max="320" placeholder="当前 ${fmtTemp(nozzle.cur)}"><span class="dh-field-err" hidden></span></div>
-        <div class="dh-field"><label>热床目标 °C</label><input class="dh-input" id="dh-temp-bed" type="number" min="0" max="120" placeholder="当前 ${fmtTemp(bed.cur)}"><span class="dh-field-err" hidden></span></div>
-        <button class="dh-btn" data-act="set-temp" ${!online || !caps.setTemp ? 'disabled' : ''}>${icon('sliders')}应用</button>
+        ${heads.length > 1 ? `<div class="dh-field" style="min-width:74px"><label>喷头</label><select class="dh-input" id="dh-temp-head" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>${heads.map((h) => `<option value="${h.index}" ${h.active ? 'selected' : ''}>T${h.index}</option>`).join('')}</select></div>` : ''}
+        <div class="dh-field"><label>喷头目标 °C</label><input class="dh-input" id="dh-temp-nozzle" type="number" min="0" max="320" placeholder="当前 ${fmtTemp(nozzle.cur)}" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}><span class="dh-field-err" hidden></span></div>
+        <div class="dh-field"><label>热床目标 °C</label><input class="dh-input" id="dh-temp-bed" type="number" min="0" max="120" placeholder="当前 ${fmtTemp(bed.cur)}" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}><span class="dh-field-err" hidden></span></div>
+        <button class="dh-btn" data-act="set-temp" ${!canCtrl || !caps.setTemp ? 'disabled' : ''}>${icon('sliders')}应用</button>
       </div>
     </div>
 
+    ${(caps.setSpeed || caps.setFan) ? `<div class="dh-section">
+      <div class="dh-section-title"><span>速度与散热</span><em>预设或拖动调节</em></div>
+      ${caps.setSpeed ? `<div class="dh-presets" id="dh-speed-presets">${speedPresets.map(([val, lbl]) =>
+        `<button class="dh-preset-btn ${speedPct === val ? 'active' : ''}" data-act="speed-preset" data-speed="${val}" ${!canCtrl ? 'disabled' : ''}>${lbl}</button>`
+      ).join('')}</div>
+      <div class="dh-slider-row">
+        <label for="dh-slider-speed">打印速度</label>
+        <input id="dh-slider-speed" data-slider="speed" type="range" min="50" max="200" step="5" value="${speedPct}" ${!canCtrl ? 'disabled' : ''}>
+        <b id="dh-val-speed">${speedPct}%</b>
+      </div>` : ''}
+      ${caps.setFan ? `<div class="dh-slider-row">
+        <label for="dh-slider-fan">模型风扇</label>
+        <input id="dh-slider-fan" data-slider="fan" type="range" min="0" max="100" step="5" value="${fanPct}" ${!canCtrl ? 'disabled' : ''}>
+        <b id="dh-val-fan">${fanPct}%</b>
+      </div>` : ''}
+    </div>` : ''}
+
+    ${(caps.motion || caps.zOffset) ? `<div class="dh-section">
+      <div class="dh-section-title"><span>运动与调平</span><em>${isPrintingNow ? '打印中已锁定回零与轴移动' : '空闲可移动与归零'}</em></div>
+      <div class="dh-motion-grid">
+        ${caps.motion ? `<button class="dh-chip-btn" data-act="motion" data-m="home" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>全部回零 G28</button>
+        <div class="dh-mini-group"><span>X</span>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="X" data-delta="-10" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>-10</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="X" data-delta="-1" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>-1</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="X" data-delta="1" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>+1</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="X" data-delta="10" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>+10</button>
+        </div>
+        <div class="dh-mini-group"><span>Y</span>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="Y" data-delta="-10" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>-10</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="Y" data-delta="10" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>+10</button>
+        </div>
+        <div class="dh-mini-group"><span>Z</span>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="Z" data-delta="-5" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>-5</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="jog" data-axis="Z" data-delta="5" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>+5</button>
+        </div>` : ''}
+        ${caps.zOffset ? `<div class="dh-mini-group"><span>Z微调</span>
+          <button class="dh-chip-btn" data-act="motion" data-m="zOffset" data-delta="-0.05" ${!canCtrl ? 'disabled' : ''}>-0.05</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="zOffset" data-delta="-0.02" ${!canCtrl ? 'disabled' : ''}>-0.02</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="zOffset" data-delta="0.02" ${!canCtrl ? 'disabled' : ''}>+0.02</button>
+          <button class="dh-chip-btn" data-act="motion" data-m="zOffset" data-delta="0.05" ${!canCtrl ? 'disabled' : ''}>+0.05</button>
+        </div>` : ''}
+      </div>
+    </div>` : ''}
+
     <div class="dh-section">
-      <div class="dh-section-title"><span>打印任务</span><em>支持 .gcode / .gco / .3mf</em></div>
+      <div class="dh-section-title"><span>打印任务</span><em>支持拖拽或选择 .gcode / .3mf</em></div>
       <div class="dh-controls">
-        <button class="dh-btn wide" data-act="send" ${!online || !caps.sendJob ? 'disabled' : ''}>${icon('upload')}选择文件并发送</button>
+        <button class="dh-btn" style="flex:1" data-act="send" ${!canCtrl || !caps.sendJob ? 'disabled' : ''}>${icon('upload')}本地文件发送</button>
+        <button class="dh-btn" style="flex:1" data-act="send-library" ${!canCtrl || !caps.sendJob ? 'disabled' : ''}>${icon('folder')}从模型库发送</button>
       </div>
     </div>
-
-    <div class="dh-section">
-      <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : (p.kind === 'snapmaker' ? '实时快照 · 约 1~2 秒/帧' : '可用时自动取帧'))) : '该协议未发现画面'}</em></div>
-      <div class="dh-camera ${hasCam ? '' : 'is-empty'}" id="dh-camera">
-        <span class="dh-camera-tag">CAM</span>
-        <div class="dh-camera-empty">${icon('image')}<span>${hasCam ? '正在尝试获取画面…' : '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址'}</span></div>
-      </div>
     </div>
 
-    <div class="dh-danger-zone">
-      <span>${betaBadge(p, st) ? '<strong style="color:#f2b544;font-weight:700">BETA · </strong>' : ''}${isBeta(p, st) ? '本机型未经过实机验证，协议基于公开资料/社区实现。' : '连接参数保存在本机。'}</span>
-      <button class="dh-btn danger" data-act="remove">${icon('trash')}移除设备</button>
+    <div class="dh-stage-col-side">
+      <div class="dh-section">
+        <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (camPaused ? '已暂停刷新' : (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : (p.kind === 'snapmaker' ? '实时快照 · 约 1~2 秒/帧' : '可用时自动取帧')))) : '该协议未发现画面'}</em></div>
+        <div class="dh-camera-wrap">
+          <div class="dh-cam-toolbar">
+            <button class="dh-cam-tool ${camPaused ? 'active' : ''}" data-act="cam-pause" title="${camPaused ? '恢复刷新' : '暂停刷新'}">${icon(camPaused ? 'play' : 'pause')}</button>
+            <button class="dh-cam-tool" data-act="cam-rotate" title="旋转 90°">↻</button>
+            <button class="dh-cam-tool ${camMirror ? 'active' : ''}" data-act="cam-mirror" title="水平镜像">⇄</button>
+            <button class="dh-cam-tool" data-act="cam-snap" title="保存当前快照">${icon('download')}</button>
+            <button class="dh-cam-tool" data-act="cam-full" title="全屏查看 (F)">⛶</button>
+          </div>
+          <div class="dh-camera ${hasCam ? '' : 'is-empty'}" id="dh-camera">
+            <span class="dh-camera-tag">CAM</span>
+            <div class="dh-camera-empty">${icon('image')}<span>${hasCam ? '正在尝试获取画面…' : '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址'}</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dh-section">
+        <div class="dh-section-title"><span>温度与进度趋势</span><em>自动采样记录</em></div>
+        <div class="dh-chart-box" id="dh-chart-box">${cachedChart ? cachedChart.html : '<div class="dh-chart-empty">暂无历史采样曲线</div>'}</div>
+      </div>
+
+      ${caps.onboardFiles ? `<details class="dh-details" ${cachedFiles ? 'open' : ''}>
+        <summary>机载文件与重打（${cachedFiles ? cachedFiles.length : '点击加载'}）</summary>
+        <div style="margin-top:8px;display:flex;justify-content:flex-end">
+          <button class="dh-chip-btn" data-act="load-files" ${!online ? 'disabled' : ''}>读取机载文件列表</button>
+        </div>
+        ${cachedFiles ? `<div class="dh-files-list">${cachedFiles.length
+    ? cachedFiles.map((f) => `<div class="dh-file-row"><span title="${escapeHtml(f.path)}">${escapeHtml(f.path)}</span><button class="dh-chip-btn" data-act="start-onboard" data-file="${escapeHtml(f.path)}" ${!canCtrl || isPrintingNow ? 'disabled' : ''}>开始</button></div>`).join('')
+    : '<div class="dh-chart-empty">机载目录为空</div>'}</div>` : ''}
+      </details>` : ''}
+
+      ${caps.klipperExtras ? `<details class="dh-details">
+        <summary>Klipper 进阶（宏指令 / 跳过对象）</summary>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;gap:6px">
+            <input class="dh-input" id="dh-klipper-macro" placeholder="输入宏名称，如 BED_MESH_CALIBRATE" ${!canCtrl ? 'disabled' : ''}>
+            <button class="dh-btn" data-act="klipper-macro" ${!canCtrl ? 'disabled' : ''}>执行宏</button>
+          </div>
+          <div style="display:flex;gap:6px">
+            <input class="dh-input" id="dh-klipper-exclude" placeholder="输入要跳过的对象名（EXCLUDE_OBJECT）" ${!canCtrl || !isPrintingNow ? 'disabled' : ''}>
+            <button class="dh-btn" data-act="klipper-exclude" ${!canCtrl || !isPrintingNow ? 'disabled' : ''}>跳过</button>
+          </div>
+        </div>
+      </details>` : ''}
+
+      <div class="dh-danger-zone">
+        <span>${betaBadge(p, st) ? '<strong class="dh-beta-note">BETA · </strong>' : ''}${isBeta(p, st) ? '本机型未经过实机验证，协议基于公开资料/社区实现。' : '连接参数保存在本机。'}</span>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          ${caps.emergencyStop ? `<button class="dh-btn danger" data-act="estop" ${!canCtrl ? 'disabled' : ''}>急停</button>` : ''}
+          <button class="dh-btn danger" data-act="remove">${icon('trash')}移除设备</button>
+        </div>
+      </div>
     </div>
   </div>`;
 }
@@ -533,6 +736,7 @@ function protocolOptions(brand, current) {
 
 function renderModal() {
   if (!modal) return '';
+  const isEdit = !!modal.editId;
   const brand = BRANDS.find((b) => b.id === modal.brand) || BRANDS[0];
   const proto = brand.protocols.find((p) => p.id === modal.protocol) || brand.protocols[0];
   const needSerial = modal.brand === 'bambu' || modal.brand === 'flashforge';
@@ -541,14 +745,14 @@ function renderModal() {
   return `<div class="dh-modal" data-act="modal-backdrop">
     <div class="dh-modal-card" data-stop="1">
       <div class="dh-modal-head">
-        <h2>手动添加打印机</h2>
+        <h2>${isEdit ? '编辑设备配置' : '手动添加打印机'}</h2>
         <button class="dh-icon-btn" data-act="modal-close">${icon('close')}</button>
       </div>
       <div class="dh-modal-body">
         <div class="dh-field"><label>品牌</label>
           <select class="dh-input" id="dh-m-brand">${brandOptions(modal.brand)}</select>
         </div>
-        ${brand.beta ? `<div class="dh-modal-note"><strong style="color:#f2b544">BETA</strong> · ${BETA_TIP}。连接参数来自公开协议资料，可能因固件版本不同而失败。</div>` : ''}
+        ${brand.beta ? `<div class="dh-modal-note"><strong class="dh-beta-note">BETA</strong> · ${BETA_TIP}。连接参数来自公开协议资料，可能因固件版本不同而失败。</div>` : ''}
         <div class="dh-field"><label>连接方式</label>
           <select class="dh-input" id="dh-m-protocol">${protocolOptions(modal.brand, modal.protocol)}</select>
         </div>
@@ -565,7 +769,7 @@ function renderModal() {
       </div>
       <div class="dh-modal-foot">
         <button class="dh-btn ghost" data-act="modal-close">取消</button>
-        <button class="dh-btn primary" data-act="modal-save">添加并连接</button>
+        <button class="dh-btn primary" data-act="modal-save">${isEdit ? '保存修改' : '添加并连接'}</button>
       </div>
     </div>
   </div>`;
@@ -578,11 +782,12 @@ function paintCards() {
   const list = hub.querySelector('.dh-device-list');
   if (!list) return;
   // 就地增量更新：设备列表成员未变时直接改对应卡片里的节点，避免每秒高频重排与闪烁
+  const visible = filteredDevices();
   const existing = list.querySelectorAll('.dh-card[data-id]');
-  if (existing.length === devices.length && devices.length > 0 &&
-      devices.every((p, idx) => existing[idx].getAttribute('data-id') === p.id)) {
-    for (let i = 0; i < devices.length; i++) {
-      const p = devices[i];
+  if (existing.length === visible.length && visible.length > 0 &&
+      visible.every((p, idx) => existing[idx].getAttribute('data-id') === p.id)) {
+    for (let i = 0; i < visible.length; i++) {
+      const p = visible[i];
       const card = existing[i];
       const st = statusOf(p.id);
       const online = st && st.online !== false;
@@ -607,6 +812,8 @@ function paintCards() {
           ? ((pct != null ? fmtPct(pct) : '') + (remainSecOf(st) ? ' · 剩 ' + fmtRemain(remainSecOf(st)) : ''))
           : '—';
       }
+      const tempSpan = card.querySelector('.dh-card-temps span');
+      if (tempSpan) tempSpan.textContent = cardTempText(st, online);
     }
     return;
   }
@@ -671,6 +878,94 @@ function paintLive() {
     const fanBar = hub.querySelector('#dh-fan-bar');
     if (fanBar) fanBar.style.width = Math.min(100, Math.max(0, Number(st.fan) || 0)) + '%';
   }
+  const headsRow = hub.querySelector('#dh-heads-row');
+  if (headsRow && Array.isArray(t.heads) && t.heads.length > 1) {
+    headsRow.innerHTML = t.heads.map((h) =>
+      `<div class="dh-head-chip ${h.active ? 'active' : ''}"><span>T${h.index}</span><b>${fmtTemp(h.cur)}° / ${fmtTemp(h.target)}°</b></div>`
+    ).join('');
+  }
+}
+
+function applyCameraTransform() {
+  if (!hub) return;
+  hub.style.setProperty('--dh-cam-rot', `${camRotate}deg`);
+  hub.style.setProperty('--dh-cam-flip', camMirror ? '-1' : '1');
+}
+
+function renderCamLightbox() {
+  const p = selectedDevice();
+  const src = (camLast && camLast.src) || '';
+  return `<div class="dh-cam-lightbox" data-act="cam-full-close">
+    <div class="dh-cam-lightbox-head" data-stop="1">
+      <strong>${escapeHtml((p && (p.name || p.ip)) || '摄像头实时画面')}</strong>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="dh-cam-tool" data-act="cam-rotate" title="旋转 90°">↻</button>
+        <button class="dh-cam-tool ${camMirror ? 'active' : ''}" data-act="cam-mirror" title="水平镜像">⇄</button>
+        <button class="dh-cam-tool" data-act="cam-snap" title="保存快照">${icon('download')}</button>
+        <button class="dh-btn ghost" data-act="cam-full-close">${icon('close')}关闭 (Esc)</button>
+      </div>
+    </div>
+    <div class="dh-cam-lightbox-body" data-stop="1">
+      ${src ? `<img id="dh-lightbox-img" src="${escapeHtml(src)}" alt="全屏摄像头画面">` : '<span style="color:#a0a4b8">暂无可用画面</span>'}
+    </div>
+  </div>`;
+}
+
+function renderLibraryModal() {
+  if (!libModal) return '';
+  const items = Array.isArray(libModal.files) ? libModal.files : [];
+  return `<div class="dh-modal" data-act="lib-backdrop">
+    <div class="dh-modal-card" data-stop="1">
+      <div class="dh-modal-head">
+        <h2>从模型库选择切片文件发送</h2>
+        <button class="dh-icon-btn" data-act="lib-close">${icon('close')}</button>
+      </div>
+      <div class="dh-modal-body">
+        ${items.length ? `<div class="dh-lib-list">${items.map((it) => `
+          <div class="dh-lib-item">
+            <div class="dh-lib-item-info">
+              <b>${escapeHtml(it.name || it.fileName || '未命名')}</b>
+              <small>${escapeHtml(it.path || '')}</small>
+            </div>
+            <button class="dh-btn primary" data-act="lib-send" data-path="${escapeHtml(it.path || '')}">发送</button>
+          </div>`).join('')}</div>` : '<div class="dh-modal-note">切片库中还没有可直接发送的 .gcode / .gcode.3mf 文件。</div>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+function miniChartSvg(m) {
+  if (!m || !Array.isArray(m.series)) return '';
+  const paths = m.series.filter((s) => s.path).map((s) =>
+    `<path d="${s.path}" fill="none" stroke="${s.color}" stroke-width="${s.dashed ? 1.2 : 1.8}" ${s.dashed ? 'stroke-dasharray="4 3"' : ''} stroke-linejoin="round" stroke-linecap="round"/>`
+  ).join('');
+  if (!paths) return '';
+  return `<svg viewBox="0 0 ${m.width} ${m.height}" role="img" aria-label="温度与进度趋势">
+    <rect x="${m.plot.x}" y="${m.plot.y}" width="${m.plot.w}" height="${m.plot.h}" fill="none" stroke="rgba(100,116,139,.18)"/>
+    ${paths}
+  </svg>`;
+}
+
+async function loadMiniChart(id) {
+  if (!id || !hub || hub.hidden) return;
+  const cached = chartCache.get(id);
+  if (cached && (Date.now() - cached.at < 15000)) return;
+  try {
+    const res = await api.monitorChart(id);
+    if (!res || !res.model || !Array.isArray(res.model.series) || !res.model.series.some((s) => s.points && s.points.length)) {
+      chartCache.set(id, { at: Date.now(), html: '<div class="dh-chart-empty">暂无历史采样曲线</div>' });
+    } else {
+      const svg = miniChartSvg(res.model);
+      chartCache.set(id, {
+        at: Date.now(),
+        html: svg || '<div class="dh-chart-empty">采样点积累中…</div>',
+      });
+    }
+    if (selectedId === id && hub && !hub.hidden) {
+      const box = hub.querySelector('#dh-chart-box');
+      if (box) box.innerHTML = chartCache.get(id).html;
+    }
+  } catch (_) {}
 }
 
 /** 识别 MJPEG / 持续流地址：这类地址交给 <img> 自己持续解码，不再逐帧轮询 */
@@ -724,7 +1019,7 @@ function cameraEmpty(box, html) {
  * 现在一帧结束就排下一帧，更新频率接近设备上限。
  */
 async function loadCamera(pArg) {
-  if (!hub || hub.hidden) return null;
+  if (!hub || hub.hidden || camPaused) return null;
   const p = pArg || selectedDevice();
   if (!p) return null;
   const box = hub.querySelector('#dh-camera');
@@ -796,6 +1091,8 @@ async function loadCamera(pArg) {
       const src = 'data:image/jpeg;base64,' + shot.base64;
       camLast = { id: p.id, src, tag };
       if (img.src !== src) { img.src = src; camStats.shown++; }
+      const lb = camFullscreen ? hub.querySelector('#dh-lightbox-img') : null;
+      if (lb && lb.src !== src) lb.src = src;
       // 直播缓存命中时不用急着再问；新帧回来稍等一下再取，避免每 250ms 搬一次 base64。
       return shot.cached ? 800 : (p.kind === 'snapmaker' ? 1200 : 500);
     }
@@ -960,9 +1257,11 @@ async function applyTemp() {
   if (!selectedId) return;
   const nz = hub.querySelector('#dh-temp-nozzle')?.value;
   const bd = hub.querySelector('#dh-temp-bed')?.value;
+  const headEl = hub.querySelector('#dh-temp-head');
   const payload = {};
   if (String(nz).trim() !== '') payload.nozzle = Number(nz);
   if (String(bd).trim() !== '') payload.bed = Number(bd);
+  if (headEl && String(headEl.value).trim() !== '') payload.headIndex = Number(headEl.value);
   if (payload.nozzle === undefined && payload.bed === undefined) {
     emitToast('info', '先填一个目标温度');
     return;
@@ -978,6 +1277,188 @@ async function applyTemp() {
     setTimeout(() => refreshAll(), 900);
   } catch (e) {
     emitToast('error', (e && e.message) || '温度设定失败');
+  }
+}
+
+async function applyTempPreset(nozzle, bed) {
+  if (!selectedId) return;
+  if (nozzle === 0 && bed === 0) {
+    const ok = await confirmDialog({
+      title: '确认一键降温',
+      message: '将喷头和热床目标温度都设为 0°C？',
+      confirmText: '确认降温',
+      cancelText: '取消',
+    });
+    if (!ok) return;
+  }
+  try {
+    await api.printerSetTemp(selectedId, { nozzle, bed });
+    emitToast('success', nozzle === 0 ? '已发送降温指令' : `已应用温度预设 ${nozzle}°C / ${bed}°C`);
+    setTimeout(() => refreshAll(), 900);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '预设应用失败');
+  }
+}
+
+async function sendFromFile(filePath, targetId = selectedId) {
+  if (!targetId || !filePath) return;
+  if (!isPrinterUnlocked(targetId)) {
+    emitToast('info', '设备已锁定防误触，请先点击右上角锁图标解锁');
+    return;
+  }
+  if (!/\.(gcode|gco|3mf)$/i.test(filePath)) {
+    emitToast('error', '只支持发送 .gcode / .gco / .3mf 文件');
+    return;
+  }
+  const p = devices.find((d) => d.id === targetId) || {};
+  const ok = await confirmDialog({
+    title: '发送切片任务并打印',
+    message: `确定发送到「${p.name || p.ip || '打印机'}」吗？`,
+    detail: filePath,
+    confirmText: '发送并打印',
+    cancelText: '取消',
+  });
+  if (!ok) return;
+  try {
+    const r = await api.printerSendJob(targetId, filePath, { start: true });
+    emitToast('success', '已上传' + (r && r.started ? '并开始打印' : '，请在机器上开始'));
+    setTimeout(() => refreshAll(), 1400);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '发送失败');
+  }
+}
+
+async function openLibraryModal() {
+  try {
+    const res = await api.slicedList({ limit: 50 });
+    const rows = Array.isArray(res) ? res : ((res && res.items) || []);
+    libModal = { files: rows.filter((x) => x && x.path) };
+    paint();
+  } catch (e) {
+    emitToast('error', (e && e.message) || '读取切片库失败');
+  }
+}
+
+async function toggleLight() {
+  if (!selectedId) return;
+  const next = !localLight.get(selectedId);
+  try {
+    await api.printerSetLight(selectedId, next);
+    localLight.set(selectedId, next);
+    emitToast('success', next ? '已开启照明' : '已关闭照明');
+    paint();
+  } catch (e) {
+    emitToast('error', (e && e.message) || '照明控制失败');
+  }
+}
+
+async function doMotion(el) {
+  if (!selectedId || !el) return;
+  const m = el.getAttribute('data-m');
+  const axis = el.getAttribute('data-axis');
+  const delta = Number(el.getAttribute('data-delta'));
+  try {
+    await api.printerMotion(selectedId, { action: m, axis, delta, axes: 'XYZ' });
+    emitToast('success', m === 'home' ? '已发送回零指令' : (m === 'zOffset' ? `Z-Offset 已微调 ${delta > 0 ? '+' : ''}${delta}mm` : `${axis} 轴移动 ${delta > 0 ? '+' : ''}${delta}mm`));
+  } catch (e) {
+    emitToast('error', (e && e.message) || '运动控制失败');
+  }
+}
+
+async function doEmergencyStop() {
+  const p = selectedDevice();
+  if (!p) return;
+  const ok = await confirmDialog({
+    title: '固件急停（M112）',
+    message: `确定立即对「${p.name || p.ip}」执行急停吗？`,
+    detail: '会立即切断电机与加热器电源，打印任务无法恢复，之后通常需要重启固件才能继续使用。',
+    confirmText: '立即急停',
+    cancelText: '取消',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.printerEmergencyStop(p.id);
+    emitToast('warn', '已发送急停指令');
+    setTimeout(() => refreshAll(), 900);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '急停失败');
+  }
+}
+
+async function loadOnboardFiles() {
+  if (!selectedId) return;
+  try {
+    const list = await api.printerFiles(selectedId, 30);
+    onboardFiles.set(selectedId, Array.isArray(list) ? list : []);
+    paint();
+  } catch (e) {
+    emitToast('error', (e && e.message) || '读取机载文件失败');
+  }
+}
+
+async function startOnboardFile(fileName) {
+  if (!selectedId || !fileName) return;
+  const ok = await confirmDialog({
+    title: '启动机载打印任务',
+    message: `确定开始打印机载文件「${fileName}」吗？`,
+    confirmText: '开始打印',
+    cancelText: '取消',
+  });
+  if (!ok) return;
+  try {
+    await api.printerStartFile(selectedId, fileName);
+    emitToast('success', '已启动机载任务');
+    setTimeout(() => refreshAll(), 1000);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '启动失败');
+  }
+}
+
+async function runKlipperMacro() {
+  if (!selectedId) return;
+  const name = hub.querySelector('#dh-klipper-macro')?.value?.trim();
+  if (!name) { emitToast('info', '请先输入宏名称'); return; }
+  try {
+    await api.printerKlipperAction(selectedId, { type: 'macro', name });
+    emitToast('success', `已执行宏 ${name}`);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '执行宏失败');
+  }
+}
+
+async function excludeKlipperObject() {
+  if (!selectedId) return;
+  const name = hub.querySelector('#dh-klipper-exclude')?.value?.trim();
+  if (!name) { emitToast('info', '请先输入要跳过的对象名称'); return; }
+  const ok = await confirmDialog({
+    title: '跳过打印对象',
+    message: `确定在当前打印中跳过对象「${name}」吗？`,
+    confirmText: '确认跳过',
+    cancelText: '取消',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.printerKlipperAction(selectedId, { type: 'excludeObject', name });
+    emitToast('success', `已跳过对象 ${name}`);
+  } catch (e) {
+    emitToast('error', (e && e.message) || '跳过对象失败');
+  }
+}
+
+async function saveCamSnapshot() {
+  const p = selectedDevice();
+  const src = (camLast && camLast.src) || hub.querySelector('#dh-camera img.dh-cam-img')?.src || '';
+  if (!src.startsWith('data:image/')) {
+    emitToast('info', '当前仅支持保存帧流/快照模式画面');
+    return;
+  }
+  try {
+    const r = await api.cameraSnapshotSave({ dataUrl: src, name: (p && (p.name || p.ip)) || 'printer' });
+    if (r && r.ok) emitToast('success', '已保存快照');
+  } catch (e) {
+    emitToast('error', (e && e.message) || '保存快照失败');
   }
 }
 
@@ -1143,6 +1624,7 @@ async function tidyDevices() {
 function openManual(prefill) {
   const b = BRANDS[0];
   modal = {
+    editId: '',
     brand: (prefill && prefill.brand) || 'anycubic',
     protocol: (prefill && prefill.adapter) || b.protocols[0].id,
     ip: (prefill && prefill.ip) || '',
@@ -1164,6 +1646,22 @@ function openManual(prefill) {
       modal.port = prefill.port || proto.port;
     }
   }
+  paint();
+}
+
+function openEdit(p) {
+  if (!p) return;
+  openManual({
+    brand: p.kind,
+    adapter: p.adapter,
+    ip: p.ip,
+    name: p.name,
+    port: p.port,
+    serial: p.serial,
+    accessCode: p.accessCode,
+    cameraUrl: p.cameraUrl,
+  });
+  if (modal) modal.editId = p.id;
   paint();
 }
 
@@ -1197,17 +1695,25 @@ async function saveModal() {
     return;
   }
   try {
-    await api.printerAdd({
+    const patch = {
       kind: modal.brand,
       adapter: proto.adapter || proto.id,
       name: modal.name || (b.label + ' ' + modal.ip.split('.').pop()),
       ip: modal.ip.trim(),
       port: Number(modal.port) || proto.port,
-      model: '',
       serial: modal.serial.trim(),
       accessCode: modal.code.trim(),
       cameraUrl: modal.cam.trim(),
-    });
+    };
+    if (modal.editId) {
+      await api.printerUpdate(modal.editId, patch);
+      modal = null;
+      emitToast('success', '已更新设备配置');
+      await refreshAll();
+      paint();
+      return;
+    }
+    await api.printerAdd({ ...patch, model: '' });
     const host = modal.ip.trim();
     modal = null;
     emitToast('success', '已添加，等待首次状态');
@@ -1215,7 +1721,7 @@ async function saveModal() {
     selectedId = devices.find((p) => p.ip === host)?.id || selectedId;
     paint();
   } catch (e) {
-    if (err) err.textContent = (e && e.message) || '添加失败';
+    if (err) err.textContent = (e && e.message) || (modal && modal.editId ? '更新失败' : '添加失败');
   }
 }
 
@@ -1234,6 +1740,21 @@ function onClick(e) {
   if (act === 'prune') return void pruneOffline();
   if (act === 'bambu-account') return openBambuAccount();
   if (act === 'manual') return openManual(null);
+  if (act === 'toggle-lock') {
+    if (!selectedId) return;
+    if (unlockedPrinters.has(selectedId)) unlockedPrinters.delete(selectedId);
+    else unlockedPrinters.add(selectedId);
+    lockAnimId = selectedId;
+    paint();
+    setTimeout(() => { if (lockAnimId === selectedId) lockAnimId = ''; }, 420);
+    return;
+  }
+  if (act === 'edit') return openEdit(selectedDevice());
+  if (act === 'filter') {
+    filterMode = t.getAttribute('data-filter') || 'all';
+    paint();
+    return;
+  }
   if (act === 'refresh') return void refreshAll();
   if (act === 'refresh-one') return void refreshAll();
   if (act === 'select') {
@@ -1243,8 +1764,56 @@ function onClick(e) {
     return;
   }
   if (act === 'pause' || act === 'resume' || act === 'stop') return void doAction(act);
+  if (act === 'light') return void toggleLight();
   if (act === 'set-temp') return void applyTemp();
+  if (act === 'temp-preset') return void applyTempPreset(Number(t.getAttribute('data-nozzle')), Number(t.getAttribute('data-bed')));
+  if (act === 'speed-preset') {
+    const val = Number(t.getAttribute('data-speed'));
+    if (!selectedId || !Number.isFinite(val)) return;
+    localSpeed.set(selectedId, val);
+    const slider = hub.querySelector('#dh-slider-speed');
+    const lbl = hub.querySelector('#dh-val-speed');
+    if (slider) slider.value = String(val);
+    if (lbl) lbl.textContent = `${val}%`;
+    hub.querySelectorAll('#dh-speed-presets .dh-preset-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-speed')) === val);
+    });
+    api.printerSetSpeed(selectedId, val)
+      .then(() => emitToast('success', `速度已设为 ${val}%`))
+      .catch((err) => emitToast('error', (err && err.message) || '速度设置失败'));
+    return;
+  }
+  if (act === 'motion') return void doMotion(t);
+  if (act === 'estop') return void doEmergencyStop();
   if (act === 'send') return void sendJob();
+  if (act === 'send-library') return void openLibraryModal();
+  if (act === 'lib-backdrop') { if (e.target === t) { libModal = null; paint(); } return; }
+  if (act === 'lib-close') { libModal = null; paint(); return; }
+  if (act === 'lib-send') {
+    const fp = t.getAttribute('data-path');
+    libModal = null;
+    paint();
+    return void sendFromFile(fp);
+  }
+  if (act === 'cam-pause') {
+    camPaused = !camPaused;
+    paint();
+    if (!camPaused) startCameraLoop(true);
+    else stopCameraLoop();
+    return;
+  }
+  if (act === 'cam-rotate') { camRotate = (camRotate + 90) % 360; applyCameraTransform(); return; }
+  if (act === 'cam-mirror') { camMirror = !camMirror; applyCameraTransform(); paint(); return; }
+  if (act === 'cam-snap') return void saveCamSnapshot();
+  if (act === 'cam-full') { camFullscreen = true; paint(); return; }
+  if (act === 'cam-full-close') {
+    if (e.target === t || t.tagName === 'BUTTON') { camFullscreen = false; paint(); }
+    return;
+  }
+  if (act === 'load-files') return void loadOnboardFiles();
+  if (act === 'start-onboard') return void startOnboardFile(t.getAttribute('data-file'));
+  if (act === 'klipper-macro') return void runKlipperMacro();
+  if (act === 'klipper-exclude') return void excludeKlipperObject();
   if (act === 'test') return void testConn();
   if (act === 'remove') return void removeDevice();
   if (act === 'close-scan') { scanResults = null; paint(); return; }
@@ -1272,7 +1841,84 @@ function onChange(e) {
 }
 
 function onKey(e) {
-  if (e.key === 'Escape' && modal) { modal = null; paint(); }
+  if (e.key === 'Escape') {
+    if (camFullscreen) { camFullscreen = false; paint(); return; }
+    if (libModal) { libModal = null; paint(); return; }
+    if (modal) { modal = null; paint(); return; }
+    return;
+  }
+  if (!isHubVisible() || modal || libModal || camFullscreen) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const vis = filteredDevices();
+    if (!vis.length) return;
+    e.preventDefault();
+    const curIdx = Math.max(0, vis.findIndex((p) => p.id === selectedId));
+    const nextIdx = e.key === 'ArrowDown' ? (curIdx + 1) % vis.length : (curIdx - 1 + vis.length) % vis.length;
+    selectedId = vis[nextIdx].id;
+    camLast = null;
+    paint();
+  } else if (e.key === 'r' || e.key === 'R') {
+    refreshAll();
+  } else if (e.key === 'f' || e.key === 'F') {
+    camFullscreen = !camFullscreen;
+    paint();
+  }
+}
+
+function onSliderInput(e) {
+  const el = e.target;
+  if (!el || !el.getAttribute) return;
+  const kind = el.getAttribute('data-slider');
+  if (!kind || !selectedId) return;
+  const val = Number(el.value);
+  if (kind === 'speed') localSpeed.set(selectedId, val);
+  else localFan.set(selectedId, val);
+  const label = hub.querySelector(kind === 'speed' ? '#dh-val-speed' : '#dh-val-fan');
+  if (label) label.textContent = `${val}%`;
+  if (kind === 'speed') {
+    hub.querySelectorAll('#dh-speed-presets .dh-preset-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-speed')) === val);
+    });
+  }
+  const key = `${selectedId}:${kind}`;
+  if (sliderTimers.has(key)) clearTimeout(sliderTimers.get(key));
+  const idSnapshot = selectedId;
+  sliderTimers.set(key, setTimeout(async () => {
+    sliderTimers.delete(key);
+    try {
+      if (kind === 'speed') await api.printerSetSpeed(idSnapshot, val);
+      else await api.printerSetFan(idSnapshot, val);
+      emitToast('success', kind === 'speed' ? `速度已设为 ${val}%` : `风扇已设为 ${val}%`);
+    } catch (err) {
+      emitToast('error', (err && err.message) || '参数下发失败');
+    }
+  }, 300));
+}
+
+function onDragOver(e) {
+  const target = e.target.closest('.dh-card[data-id], .dh-stage');
+  if (!target || !hub.contains(target)) return;
+  if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+  e.preventDefault();
+  target.classList.add('is-drop-over');
+}
+
+function onDragLeave(e) {
+  const target = e.target.closest('.dh-card[data-id], .dh-stage');
+  if (target) target.classList.remove('is-drop-over');
+}
+
+function onDrop(e) {
+  const target = e.target.closest('.dh-card[data-id], .dh-stage');
+  if (!target || !hub.contains(target)) return;
+  target.classList.remove('is-drop-over');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f || !f.path) return;
+  e.preventDefault();
+  const targetId = target.getAttribute('data-id') || selectedId;
+  if (targetId) void sendFromFile(f.path, targetId);
 }
 
 /**
@@ -1305,7 +1951,10 @@ export function mountDeviceHub() {
   if (!hub) return null;
   hub.addEventListener('click', onClick);
   hub.addEventListener('change', onChange);
-  hub.addEventListener('input', onTempInput);
+  hub.addEventListener('input', (e) => { onTempInput(e); onSliderInput(e); });
+  hub.addEventListener('dragover', onDragOver);
+  hub.addEventListener('dragleave', onDragLeave);
+  hub.addEventListener('drop', onDrop);
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
   window.addEventListener('printers:changed', () => { refreshAll(); });

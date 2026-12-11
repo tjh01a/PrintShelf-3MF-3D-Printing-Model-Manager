@@ -483,17 +483,10 @@ html[data-motion-effective="full"] .qpop-item:hover {
   transform: translateX(2px);
 }
 
-/* 7.4 筛选面板 / 详情抽屉 / 批量浮条 / 弹窗：指数丝滑进出 */
+/* 7.4 筛选面板 / 批量浮条 / 弹窗：指数丝滑进出（#detail 由 10.7 统一控制，避免规则叠加） */
 html[data-motion-effective="full"] #filter-panel:not([hidden]) {
   transform-origin: top right;
   animation: qpop-down var(--dur-enter) var(--ease-out-expo) both;
-}
-html[data-motion-effective="full"] #detail:not([hidden]) {
-  animation: detail-slide-in var(--dur-spring) var(--ease-out-expo) both;
-}
-@keyframes detail-slide-in {
-  from { opacity: 0; transform: translateX(14px); }
-  to   { opacity: 1; transform: translateX(0); }
 }
 html[data-motion-effective="full"] #bulkbar:not([hidden]) {
   animation: bulkbar-rise var(--dur-spring) var(--ease-spring) both;
@@ -880,7 +873,9 @@ html[data-motion-effective="full"] .sidebar-toggle svg {
   transition: transform 360ms cubic-bezier(0.22, 1.32, 0.36, 1);
 }
 
-/* 10.7 右侧模型详情抽屉 #detail：悬浮圆角卡牌外观，点击后从屏幕外飞入 + Q 弹落位 */
+/* 10.7 右侧模型详情抽屉 #detail：悬浮圆角卡牌外观，纯平移 Q 弹飞入
+   注意：绝不对大段文字容器使用 scale()/rotate() 或 forwards 持久锁层，
+   否则 Chromium 会按缩小时的纹理分辨率光栅化，导致落位后字体模糊 1 秒再突然变清。 */
 html[data-motion-effective="full"] #detail {
   position: absolute;
   top: 12px;
@@ -897,23 +892,22 @@ html[data-theme="dark"][data-motion-effective="full"] #detail {
   box-shadow: 0 24px 54px rgba(0, 0, 0, .48), 0 4px 14px rgba(0, 0, 0, .32);
 }
 html[data-motion-effective="full"] #detail:not([hidden]) {
-  transform-origin: center right;
-  animation: detail-q-in 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: detail-q-in 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 html[data-motion-effective="full"] #detail.is-closing {
-  animation: detail-q-out 260ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  animation: detail-q-out 220ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
   pointer-events: none;
 }
 @keyframes detail-q-in {
-  0%   { transform: translate3d(128%, -26px, 0) scale(0.86) rotate(6deg); opacity: 0; }
-  58%  { transform: translate3d(-12px, 3px, 0) scale(1.016) rotate(-0.9deg); opacity: 1; }
-  80%  { transform: translate3d(4px, -1px, 0) scale(0.996) rotate(0.3deg); opacity: 1; }
-  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+  0%   { transform: translateX(108%); opacity: 0; }
+  62%  { transform: translateX(-10px); opacity: 1; }
+  82%  { transform: translateX(3px); opacity: 1; }
+  100% { transform: translateX(0); opacity: 1; }
 }
 @keyframes detail-q-out {
-  0%   { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
-  20%  { transform: translate3d(-8px, -2px, 0) scale(1.01) rotate(-0.6deg); opacity: 1; }
-  100% { transform: translate3d(124%, 18px, 0) scale(0.88) rotate(5deg); opacity: 0; }
+  0%   { transform: translateX(0); opacity: 1; }
+  22%  { transform: translateX(-6px); opacity: 1; }
+  100% { transform: translateX(110%); opacity: 0; }
 }
 
 /* 10.8 卡片左上角勾选框默认隐藏，仅长按唤醒卡片管理模式（bulk-manage-mode / edit-mode）后 Q 弹浮出 */
@@ -935,29 +929,29 @@ body.edit-mode #content .card.selected .card-check {
   opacity: 1;
 }
 
-/* 10.9 单击卡片「抽牌」Q 弹高亮微倾弹出特效 */
+/* 10.9 单击卡片「抽牌」Q 弹高亮弹出特效
+   用单段连续 transition 替代多关键帧 @keyframes，避免：
+   1) hover(-2px) → 0% 关键帧(0px) 先向下跳再向上跳；
+   2) 多段关键帧叠加过冲曲线导致顿挫；
+   3) 动画结束瞬间从 -5px 再次跳到 :hover(-7px)；
+   4) 关键帧频繁升降合成层导致卡片文字闪烁模糊。 */
 html[data-motion-effective="full"] .content-grid .card.is-drawn {
   z-index: 4;
   border-color: var(--accent) !important;
   box-shadow:
-    0 14px 28px color-mix(in srgb, var(--accent) 22%, rgba(15, 23, 42, .16)),
-    0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-  transform: translate3d(0, -6px, 0) scale(1.022) rotate(-1.15deg);
-  animation: card-draw-q 420ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+    0 12px 24px color-mix(in srgb, var(--accent) 20%, rgba(15, 23, 42, .14)),
+    0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
+  transform: translateY(-6px);
+  transition: transform 300ms cubic-bezier(0.22, 1.28, 0.36, 1),
+              box-shadow 220ms ease-out,
+              border-color 180ms ease-out;
 }
 html[data-motion-effective="full"] .content-grid .card.is-drawn:hover {
-  transform: translate3d(0, -8px, 0) scale(1.026) rotate(-1.15deg);
+  transform: translateY(-6px);
 }
 html[data-motion-effective="reduced"] .content-grid .card.is-drawn {
   border-color: var(--accent) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
-}
-@keyframes card-draw-q {
-  0%   { transform: translate3d(0, 0, 0) scale(0.98) rotate(0deg); }
-  45%  { transform: translate3d(0, -10px, 0) scale(1.038) rotate(-2.1deg); }
-  76%  { transform: translate3d(0, -4.5px, 0) scale(1.014) rotate(-0.8deg); }
-  100% { transform: translate3d(0, -6px, 0) scale(1.022) rotate(-1.15deg); }
 }
 
 /* --------------------------------------------------------------------------
