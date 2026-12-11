@@ -806,5 +806,198 @@ html[data-motion-effective="off"] .nav-glide-bar { display: none; }
   transform: scale(1);
 }
 
+/* --------------------------------------------------------------------------
+   10. 克制动效增量（Lightbox / Bulkbar / 菜单 / Toast / 空库状态）
+   使用 @starting-style 纯合成层进场过渡，不改 JS 显示/隐藏契约，off 档彻底静音。
+   -------------------------------------------------------------------------- */
+
+/* 10.1 大图灯箱：背景遮罩淡入 + 主图轻缩放弹入 */
+html[data-motion-effective="full"] #lightbox:not([hidden]) {
+  transition: opacity 180ms ease-out;
+  @starting-style { opacity: 0; }
+}
+html[data-motion-effective="full"] #lightbox:not([hidden]) #lightbox-img {
+  transition: opacity 200ms var(--ease-ui), transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  @starting-style { opacity: 0; transform: scale(0.95); }
+}
+html[data-motion-effective="reduced"] #lightbox:not([hidden]) {
+  transition: opacity 160ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+/* 10.2 底部批量操作条 #bulkbar：从底部柔和滑入 */
+html[data-motion-effective="full"] #bulkbar:not([hidden]) {
+  transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-out;
+  @starting-style { opacity: 0; transform: translateY(14px) scale(0.97); }
+}
+html[data-motion-effective="reduced"] #bulkbar:not([hidden]) {
+  transition: opacity 160ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+/* 10.3 右键菜单 / 顶栏更多菜单：≤150ms 轻快缩放弹出 */
+html[data-motion-effective="full"] .context-menu:not([hidden]),
+html[data-motion-effective="full"] #app-more-menu:not([hidden]) {
+  transform-origin: top left;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 120ms ease-out;
+  @starting-style { opacity: 0; transform: scale(0.96); }
+}
+html[data-motion-effective="full"] #app-more-menu:not([hidden]) {
+  transform-origin: top right;
+}
+
+/* 10.4 底部 Toast 提示入场：与退场对称的底部滑入 */
+html[data-motion-effective="full"] .toast:not(.toast-leaving) {
+  transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-out;
+  @starting-style { opacity: 0; transform: translateY(12px) scale(0.97); }
+}
+html[data-motion-effective="reduced"] .toast:not(.toast-leaving) {
+  transition: opacity 160ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+/* 10.5 空库状态 #empty-state：图标/标题轻柔浮起 + 操作按钮 40ms 轻错峰 */
+html[data-motion-effective="full"] #empty-state:not([hidden]) {
+  transition: opacity 320ms var(--ease-ui), transform 320ms var(--ease-ui);
+  @starting-style { opacity: 0; transform: translateY(6px); }
+}
+html[data-motion-effective="full"] #empty-state:not([hidden]) .empty-actions {
+  transition: opacity 280ms var(--ease-ui) 40ms, transform 280ms var(--ease-ui) 40ms;
+  @starting-style { opacity: 0; transform: translateY(6px); }
+}
+
+/* 10.6 侧边栏展开/收起：Q 弹网格列宽过渡 + 折叠按钮箭头弹性翻转 */
+html[data-motion-effective="full"] #body {
+  transition: grid-template-columns 360ms cubic-bezier(0.22, 1.16, 0.36, 1);
+}
+html[data-motion-effective="full"] .sidebar-toggle {
+  transition: transform 150ms var(--ease-ui), background-color var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .sidebar-toggle:active {
+  transform: scale(0.9);
+}
+html[data-motion-effective="full"] .sidebar-toggle svg {
+  transition: transform 360ms cubic-bezier(0.22, 1.32, 0.36, 1);
+}
+
+/* 10.7 右侧模型详情抽屉 #detail：悬浮圆角卡牌外观，点击后从屏幕外飞入 + Q 弹落位 */
+html[data-motion-effective="full"] #detail {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  bottom: 12px;
+  z-index: 35;
+  border-radius: var(--radius-lg, 14px);
+  border: 1px solid var(--border);
+  background: var(--card-bg, var(--bg-elev));
+  box-shadow: 0 22px 48px rgba(15, 23, 42, .16), 0 4px 14px rgba(15, 23, 42, .08);
+  overflow: hidden;
+}
+html[data-theme="dark"][data-motion-effective="full"] #detail {
+  box-shadow: 0 24px 54px rgba(0, 0, 0, .48), 0 4px 14px rgba(0, 0, 0, .32);
+}
+html[data-motion-effective="full"] #detail:not([hidden]) {
+  transform-origin: center right;
+  animation: detail-q-in 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+html[data-motion-effective="full"] #detail.is-closing {
+  animation: detail-q-out 260ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  pointer-events: none;
+}
+@keyframes detail-q-in {
+  0%   { transform: translate3d(128%, -26px, 0) scale(0.86) rotate(6deg); opacity: 0; }
+  58%  { transform: translate3d(-12px, 3px, 0) scale(1.016) rotate(-0.9deg); opacity: 1; }
+  80%  { transform: translate3d(4px, -1px, 0) scale(0.996) rotate(0.3deg); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes detail-q-out {
+  0%   { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); opacity: 1; }
+  20%  { transform: translate3d(-8px, -2px, 0) scale(1.01) rotate(-0.6deg); opacity: 1; }
+  100% { transform: translate3d(124%, 18px, 0) scale(0.88) rotate(5deg); opacity: 0; }
+}
+
+/* 10.8 卡片左上角勾选框默认隐藏，仅长按唤醒卡片管理模式（bulk-manage-mode / edit-mode）后 Q 弹浮出 */
+body:not(.bulk-manage-mode):not(.edit-mode) #content .card .card-check {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: scale(0.72);
+  transition: opacity 180ms ease-out, transform 220ms cubic-bezier(0.22, 1.38, 0.36, 1);
+}
+body.bulk-manage-mode #content .card .card-check,
+body.edit-mode #content .card .card-check {
+  opacity: 0.88;
+  pointer-events: auto;
+  transform: scale(1);
+  transition: opacity 200ms ease-out, transform 280ms cubic-bezier(0.22, 1.42, 0.36, 1);
+}
+body.bulk-manage-mode #content .card.selected .card-check,
+body.edit-mode #content .card.selected .card-check {
+  opacity: 1;
+}
+
+/* 10.9 单击卡片「抽牌」Q 弹高亮微倾弹出特效 */
+html[data-motion-effective="full"] .content-grid .card.is-drawn {
+  z-index: 4;
+  border-color: var(--accent) !important;
+  box-shadow:
+    0 14px 28px color-mix(in srgb, var(--accent) 22%, rgba(15, 23, 42, .16)),
+    0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  transform: translate3d(0, -6px, 0) scale(1.022) rotate(-1.15deg);
+  animation: card-draw-q 420ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+}
+html[data-motion-effective="full"] .content-grid .card.is-drawn:hover {
+  transform: translate3d(0, -8px, 0) scale(1.026) rotate(-1.15deg);
+}
+html[data-motion-effective="reduced"] .content-grid .card.is-drawn {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+@keyframes card-draw-q {
+  0%   { transform: translate3d(0, 0, 0) scale(0.98) rotate(0deg); }
+  45%  { transform: translate3d(0, -10px, 0) scale(1.038) rotate(-2.1deg); }
+  76%  { transform: translate3d(0, -4.5px, 0) scale(1.014) rotate(-0.8deg); }
+  100% { transform: translate3d(0, -6px, 0) scale(1.022) rotate(-1.15deg); }
+}
+
+/* --------------------------------------------------------------------------
+   11. 全局面板与浮层统一动效（设备中心 / 工作台 / 设置 / 耗材 / 弹窗）
+   -------------------------------------------------------------------------- */
+html[data-motion-effective="full"] #device-hub:not([hidden]),
+html[data-motion-effective="full"] #farm-workspace:not([hidden]) {
+  transition: opacity 240ms var(--ease-ui), transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  @starting-style { opacity: 0; transform: translateY(8px) scale(0.99); }
+}
+html[data-motion-effective="reduced"] #device-hub:not([hidden]),
+html[data-motion-effective="reduced"] #farm-workspace:not([hidden]) {
+  transition: opacity 160ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+html[data-motion-effective="full"] #settings-panel:not([hidden]) .panel-card,
+html[data-motion-effective="full"] #filaments-panel:not([hidden]) .panel-card,
+html[data-motion-effective="full"] .modal-backdrop:not([hidden]) .modal {
+  transition: opacity 200ms var(--ease-ui), transform 260ms cubic-bezier(0.22, 1.18, 0.36, 1);
+  @starting-style { opacity: 0; transform: translateY(10px) scale(0.95); }
+}
+html[data-motion-effective="reduced"] #settings-panel:not([hidden]) .panel-card,
+html[data-motion-effective="reduced"] #filaments-panel:not([hidden]) .panel-card,
+html[data-motion-effective="reduced"] .modal-backdrop:not([hidden]) .modal {
+  transition: opacity 160ms ease-out;
+  @starting-style { opacity: 0; }
+}
+
+html[data-motion-effective="full"] .dh-device-item {
+  transition: transform 150ms var(--ease-ui), background-color var(--t-fast) var(--ease-ui), border-color var(--t-fast) var(--ease-ui);
+}
+html[data-motion-effective="full"] .dh-device-item:active {
+  transform: scale(0.985);
+}
+
+
+
+
+
+
 
 

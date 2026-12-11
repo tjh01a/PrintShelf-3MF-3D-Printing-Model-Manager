@@ -13,7 +13,7 @@ import { openMenu } from '../components/menu.js';
 import { chooseCategory } from '../components/assign.js';
 import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice } from '../components/openwith.js';
-import { enterView, motionEnabled } from '../components/motion.js';
+import { enterView, motionEnabled, attachSmoothScroll, detachSmoothScroll } from '../components/motion.js';
 import { openLightbox } from './lightbox.js';
 import { optimisticRemoveCards } from './grid.js';
 
@@ -707,8 +707,6 @@ async function trashModel(id) {
     const res = await api.trash([id]);
     if (res && Array.isArray(res.failed) && res.failed.length) {
       emitToast('error', (res.failed[0] && res.failed[0].error) || tr('移入回收站失败'));
-    } else {
-      emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
     }
     emitRefresh('trash');
   } catch (e) { toastErr(e); emitRefresh('trash'); }
@@ -986,6 +984,7 @@ export function mountDetail() {
     body.addEventListener('input', onInput, { signal });
     body.addEventListener('change', onChange, { signal });
     body.addEventListener('keydown', onDetailKeydown, { signal });
+    attachSmoothScroll(body);
   }
   // 捕获阶段：先于 app.js 的全局按键处理，避免 ← → 被别的逻辑吃掉
   window.addEventListener('keydown', onDetailKey, { capture: true, signal });
@@ -997,26 +996,53 @@ export function unmountDetail() {
   mounted = false;
   if (mountAbort) { mountAbort.abort(); mountAbort = null; }
   if (saveHintTimer) { clearTimeout(saveHintTimer); saveHintTimer = null; }
+  detachSmoothScroll(el('detail-body'));
 }
+
+let detailCloseTimer = null;
 
 export async function openDetail(id) {
   if (!id) return;
+  const existingPanel = el('detail');
+  if (currentId === id && existingPanel && !existingPanel.hidden && !existingPanel.classList.contains('is-closing')) {
+    closeDetail();
+    return;
+  }
+  if (detailCloseTimer) { clearTimeout(detailCloseTimer); detailCloseTimer = null; }
   currentId = id;
   setState({ activeId: id });
-  const panel = el('detail');
-  if (panel) panel.hidden = false;
   let m = itemById(id);
-  // 列表里存的是投影后的卡片字段（_p 标记）；详情需要完整记录，不能拿半条去画
+  // 先取完完整记录再弹出抽屉，避免先露出空白纯白框再闪出内容
   if (!m || m._p) m = await fetchFresh(id);
+  if (currentId !== id) return;
+  const panel = el('detail');
+  if (panel) {
+    panel.classList.remove('is-closing');
+    panel.hidden = false;
+  }
   render(m);
 }
 
 export function closeDetail() {
+  if (detailCloseTimer) { clearTimeout(detailCloseTimer); detailCloseTimer = null; }
   const panel = el('detail');
-  if (panel) panel.hidden = true;
   currentId = null;
   lastRenderId = null;
   setState({ activeId: null });
+  if (!panel || panel.hidden) return;
+  const eff = document.documentElement.getAttribute('data-motion-effective');
+  if (eff === 'full') {
+    panel.classList.add('is-closing');
+    detailCloseTimer = setTimeout(() => {
+      detailCloseTimer = null;
+      if (currentId === null) {
+        panel.hidden = true;
+        panel.classList.remove('is-closing');
+      }
+    }, 255);
+  } else {
+    panel.hidden = true;
+  }
 }
 
 export async function refreshDetail() {

@@ -823,24 +823,27 @@ export function observeScrollFly(cards, container, opts = {}) {
  *   - 高精度触控板（小步幅像素滚动）、Ctrl 缩放、拖动滚动条与键盘翻页原样放行，绝不抢控制权；
  *   - 界面动效设为「精简 / 关闭」时自动降级，零开销。
  */
-let smoothState = null;
+const smoothStates = new Map();
 
-export function detachSmoothScroll() {
-  if (!smoothState) return;
-  const s = smoothState;
-  smoothState = null;
-  if (s.raf) cancelAnimationFrame(s.raf);
-  try {
-    s.el.removeEventListener('wheel', s.onWheel);
-    s.el.removeEventListener('scroll', s.onScroll);
-    s.el.removeEventListener('pointerdown', s.onInterrupt);
-  } catch (_) { /* 忽略 */ }
+export function detachSmoothScroll(container) {
+  if (container) {
+    const s = smoothStates.get(container);
+    if (!s) return;
+    smoothStates.delete(container);
+    if (s.raf) cancelAnimationFrame(s.raf);
+    try {
+      s.el.removeEventListener('wheel', s.onWheel);
+      s.el.removeEventListener('scroll', s.onScroll);
+      s.el.removeEventListener('pointerdown', s.onInterrupt);
+    } catch (_) { /* 忽略 */ }
+    return;
+  }
+  for (const el of Array.from(smoothStates.keys())) detachSmoothScroll(el);
 }
 
 export function attachSmoothScroll(container) {
   if (!container || typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
-  if (smoothState && smoothState.el === container) return;
-  detachSmoothScroll();
+  if (smoothStates.has(container)) return;
 
   let targetY = container.scrollTop;
   let currentY = container.scrollTop;
@@ -848,18 +851,19 @@ export function attachSmoothScroll(container) {
   let raf = 0;
   let lastTs = 0;
   let driving = false;
+  const entry = { el: container, onWheel: null, onScroll: null, onInterrupt: null, raf: 0 };
 
   const stopWheelDrive = () => {
     driving = false;
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    if (smoothState) smoothState.raf = 0;
+    entry.raf = 0;
     currentY = container.scrollTop;
     targetY = currentY;
   };
 
   const step = (ts) => {
     raf = 0;
-    if (smoothState) smoothState.raf = 0;
+    entry.raf = 0;
     if (!container.isConnected || effectiveLevel() !== 'full') {
       stopWheelDrive();
       return;
@@ -878,7 +882,7 @@ export function attachSmoothScroll(container) {
     currentY += diff * factor;
     container.scrollTop = currentY;
     raf = requestAnimationFrame(step);
-    if (smoothState) smoothState.raf = raf;
+    entry.raf = raf;
   };
 
   const onWheel = (e) => {
@@ -905,7 +909,7 @@ export function attachSmoothScroll(container) {
     targetY = Math.max(0, Math.min(cachedMaxY, targetY + dy * 1.05));
     if (!raf) {
       raf = requestAnimationFrame(step);
-      if (smoothState) smoothState.raf = raf;
+      entry.raf = raf;
     }
   };
 
@@ -920,10 +924,52 @@ export function attachSmoothScroll(container) {
     stopWheelDrive();
   };
 
+  entry.onWheel = onWheel;
+  entry.onScroll = onScroll;
+  entry.onInterrupt = onInterrupt;
   container.addEventListener('wheel', onWheel, { passive: false });
   container.addEventListener('scroll', onScroll, { passive: true });
   container.addEventListener('pointerdown', onInterrupt, { passive: true });
-  smoothState = { el: container, onWheel, onScroll, onInterrupt, raf: 0 };
+  smoothStates.set(container, entry);
+  return entry;
+}
+
+/**
+ * 51 · 全局自适应阻尼滚轮委托：
+ *   为设备中心（.dh-stage / .dh-device-list）、打印工作台、设置、耗材、左侧边栏及所有弹窗
+ *   自动提供与主页面一致的丝滑惯性阻尼滚动，零逐文件样板代码、不重复接管已显式绑定的容器。
+ */
+let globalSmoothBound = false;
+
+function findScrollableAncestor(target) {
+  let el = target && target.nodeType === 1 ? target : (target && target.parentElement);
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (smoothStates.has(el)) return el;
+    if (el.scrollHeight > el.clientHeight + 2) {
+      const ov = getComputedStyle(el).overflowY;
+      if (ov === 'auto' || ov === 'scroll') return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+export function enableGlobalSmoothScroll() {
+  if (globalSmoothBound || typeof document === 'undefined') return;
+  globalSmoothBound = true;
+  document.addEventListener('wheel', (e) => {
+    if (e.defaultPrevented || effectiveLevel() !== 'full') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
+    if (e.target && e.target.closest && e.target.closest('.qpop, .context-menu')) return;
+    const scroller = findScrollableAncestor(e.target);
+    if (!scroller) return;
+    let entry = smoothStates.get(scroller);
+    if (!entry) {
+      entry = attachSmoothScroll(scroller);
+      if (entry && entry.onWheel) entry.onWheel(e);
+    }
+  }, { passive: false });
 }
 
 /**
@@ -1088,6 +1134,7 @@ if (typeof window !== 'undefined') {
     cancelFlyIn,
     attachSmoothScroll,
     detachSmoothScroll,
+    enableGlobalSmoothScroll,
     animateCardsRemove,
     startScanVortex,
     isScanVortexActive,

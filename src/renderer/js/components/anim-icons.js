@@ -167,6 +167,38 @@ const ANIM_ICONS = {
         '<path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>' +
       '</g>',
   },
+
+  // 卡片动作 · 来源网页地球：悬停经线 3D 自转
+  'i-globe': {
+    mode: 'hover',
+    body:
+      '<circle cx="12" cy="12" r="9.5"/>' +
+      '<line x1="2.5" y1="12" x2="21.5" y2="12"/>' +
+      '<ellipse class="ai-globe-m1" cx="12" cy="12" rx="4.2" ry="9.5"/>' +
+      '<ellipse class="ai-globe-m2" cx="12" cy="12" rx="8.0" ry="9.5"/>',
+  },
+
+  // 卡片动作 · 打开文件夹：悬停前盖 Q 弹掀开
+  'i-folder-open': {
+    mode: 'hover',
+    body:
+      '<path class="ai-folder-back" d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>' +
+      '<path class="ai-folder-flap" d="M2.2 10.2h19.6l-1.5 8.1a2 2 0 0 1-1.96 1.7H5.66a2 2 0 0 1-1.96-1.7l-1.5-8.1Z"/>',
+  },
+
+  // 卡片动作 · 删除垃圾桶：悬停桶盖 Q 弹掀开
+  'i-trash': {
+    mode: 'hover',
+    body:
+      '<g class="ai-trash-lid">' +
+        '<path d="M3 6h18"/>' +
+        '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>' +
+      '</g>' +
+      '<g class="ai-trash-body">' +
+        '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>' +
+        '<path d="M10 11v6"/><path d="M14 11v6"/>' +
+      '</g>',
+  },
 };
 
 export function hasAnimIcon(id) {

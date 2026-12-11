@@ -183,13 +183,13 @@ async function bulkTrash() {
     emitToast(failed.length === list.length ? 'error' : 'warn',
       failed.length + tr(' 个文件删除失败：') + ((failed[0] && failed[0].error) || tr('未知原因')));
   }
-  if (done.length) emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
   emitRefresh('trash');
 }
 
 function clearSelection() {
   state.selection.clear();
   syncBulkbar();
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('shelf:selectionclear'));
   emitRefresh('selection');
 }
 

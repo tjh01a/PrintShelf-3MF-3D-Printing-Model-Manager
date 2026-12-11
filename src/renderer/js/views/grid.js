@@ -2,10 +2,10 @@
 import { t as tr } from '../i18n.js';
 
 /** 网格 / 列表渲染：卡片结构严格照 DOM CONTRACT，事件委托 + 多选 + 懒加载。 */
-import { state, setState } from '../state.js';
+import { state, setState, subscribe } from '../state.js';
 import { api, emitRefresh, emitToast } from '../api.js';
 import { escapeHtml, icon, fmtBytes, fmtRelative, qs, qsa } from '../utils.js';
-import { openDetail } from './detail.js';
+import { openDetail, closeDetail } from './detail.js';
 import { openLightbox } from './lightbox.js';
 import { openMenu } from '../components/menu.js';
 import { syncBulkbar } from '../components/bulkbar.js';
@@ -360,23 +360,13 @@ function priceHtml(m) {
   const c = (state.costs || {})[m.id];
   const total = c && Number(c.total);
   const known = !!c && Number.isFinite(total) && total > 0;
-  const weightG = c && Number(c.weightG);
-  let text = '¥??';
-  if (known) text = '¥' + (Number.isInteger(total) ? String(total) : total.toFixed(2));
-  // 算不出价钱但知道重量时，直接显示重量：让用户看得出「重量已识别，只是缺单价」，
-  // 比一个光秃秃的 ¥?? 更有信息量（例如还没设默认耗材）。
-  const knownWeight = !known && Number.isFinite(weightG) && weightG > 0;
-  if (knownWeight) text = (weightG >= 100 ? Math.round(weightG) : weightG.toFixed(1)) + ' g';
+  if (!known) return '';
+  const text = '¥' + (Number.isInteger(total) ? String(total) : total.toFixed(2));
   const costSource = c && c.source;
   const how = costSource === 'default' ? tr('按默认耗材单价 × 模型重量估算')
     : (c && c.complete ? tr('按已分配耗材与用量计算的估算成本') : tr('按切片重量与耗材单价估算的成本'));
-  const title = known
-    ? how + '：' + text + tr('（点进详情看明细）')
-    : (knownWeight
-      ? tr('已识别切片重量 ') + weightG.toFixed(2) + tr(' g，但还没有可用单价：去耗材库设一个默认耗材或给模型分配耗材即可算价')
-      : tr('这个文件里没有切片重量（未切片的 3MF 很常见）。点进详情可手填重量，或去耗材库设默认耗材后按重量估算。'));
-  return '<span class="card-price' + (known ? '' : ' is-unknown') + '" data-price="' +
-    (known ? String(total) : (knownWeight ? 'w' + weightG : '??')) + '" title="' + escapeHtml(title) + '">' + text + '</span>';
+  const title = how + '：' + text + tr('（点进详情看明细）');
+  return '<span class="card-price" data-price="' + String(total) + '" title="' + escapeHtml(title) + '">' + text + '</span>';
 }
 
 /**
@@ -485,13 +475,14 @@ function cardHtml(m) {
       tr('<button class="card-fav' + (m.favorite ? ' is-fav' : '') + '" data-act="fav" title="收藏" aria-pressed="') +
         (m.favorite ? 'true' : 'false') + '">' + icon('i-star') + '</button>' +
       '<div class="card-badges">' + badges.join('') + '</div>' +
-      colorsHtml(meta) +
-      // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。
-      // 色板固定在动作条上方，避免挡住底部按钮。网格模式按需插入，列表模式常显。
+      // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。网格模式按需插入，列表模式常显。
       (state.view === 'list' ? quickHtml(m) : '') +
     '</div>' +
     '<div class="card-info">' +
-      '<div class="card-title" title="' + title + '">' + title + '</div>' +
+      '<div class="card-head-row">' +
+        '<div class="card-title" title="' + title + '">' + title + '</div>' +
+        colorsHtml(meta) +
+      '</div>' +
       '<div class="card-meta"><span class="card-meta-text">' + escapeHtml(metaBits.join(' · ')) + '</span>' +
         (plateText ? '<span class="card-meta-plates">' + escapeHtml(plateText) + '</span>' : '') +
         priceHtml(m) + '</div>' +
@@ -1010,7 +1001,6 @@ async function trashModels(ids) {
     emitToast(failed.length === ids.length ? 'error' : 'warn',
       failed.length + tr(' 个文件删除失败：') + ((failed[0] && failed[0].error) || tr('未知原因')));
   }
-  if (done.length) emitToast('success', tr('已移入回收站（可在系统回收站还原）'));
   emitRefresh('trash');
 }
 
@@ -1070,7 +1060,12 @@ function handleAct(act, el, card, e) {
       if (el) microSpring(el, 'pop');
       api.setPrintStatus([id], nextStatus(m.printStatus)).then(() => emitRefresh('status')).catch(() => {});
       break;
-    case 'open': openModels([id]); break;
+    case 'open': {
+      // 只通过悬停气泡菜单选择切片软件打开 3MF，不弹中间的「用哪个切片软件打开」大弹窗
+      const ids = (state.selection.has(id) && state.selection.size > 1) ? Array.from(state.selection) : [id];
+      if (el) showQuickOpen(el, ids, (pick) => { openModels(ids, pick); });
+      break;
+    }
     case 'open-bambu': openModels([id], 'bambu'); break;
     case 'open-snapmaker': openModels([id], 'snapmaker'); break;
     case 'source': {
@@ -1110,7 +1105,6 @@ function onClick(e) {
       const act = actEl.dataset.act;
       // more 会打开右键菜单，必须阻止冒泡到 document，否则会被 menu.js 的点击外部立即关闭
       if (act === 'more') e.stopPropagation();
-      if (act === 'open') closeQuickOpen();
       handleAct(act, actEl, card, e);
     }
     return;
@@ -1119,18 +1113,14 @@ function onClick(e) {
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
   const id = card.dataset.id;
-  // 编辑模式：点哪张就勾哪张，不再打开详情（想打开就按「完成」退出后再点）
+  // 卡片管理模式（长按唤醒）：点哪张就勾选/取消哪张，绝不弹出右侧详情栏
   if (isEditMode()) { toggleSelect(id); return; }
-  if (e.ctrlKey || e.metaKey) toggleSelect(id);
-  else if (e.shiftKey && lastClickedId && lastClickedId !== id) rangeSelect(lastClickedId, id);
-  else { selectOnly(id); Promise.resolve(openDetail(id)).catch(() => {}); }
+  if (e.ctrlKey || e.metaKey) { closeDetail(); enterEditMode(id); return; }
+  // 普通单击：弹出/收起右侧详情栏，并触发卡片「抽牌」Q 弹高亮特效；不显示左上角勾选框与底部批量条
+  Promise.resolve(openDetail(id)).catch(() => {});
 }
-function onDblClick(e) {
-  if (state.contentMode === 'sliced') return;
-  if (isEditMode()) return;   // 编辑模式下双击只是"点了两次"，不该打开切片软件
-  if (e.target && e.target.closest && e.target.closest('[data-act], .card-check, .card-cb')) return;
-  const card = e.target && e.target.closest ? e.target.closest('.card') : null;
-  if (card) openModels([card.dataset.id]);
+function onDblClick() {
+  // 已取消双击卡片直接打开切片软件，打开 3MF 统一使用卡片悬停气泡选择切片软件
 }
 function onContextMenu(e) {
   if (state.contentMode === 'sliced') return;
@@ -1216,8 +1206,8 @@ function refitThumbs(scope) {
 }
 function onImgLoad(e) { applyImgFit(e.target); }
 
-// ---------- 长按进入编辑模式（Steam 库式） ----------
-const LONG_PRESS_MS = 480;
+// ---------- 长按进入卡片管理模式 ----------
+const LONG_PRESS_MS = 420;
 const MOVE_TOLERANCE = 8;      // 手指/鼠标抖动容忍，超过就算拖动而不是长按
 let pressTimer = null;
 let pressStart = null;
@@ -1235,14 +1225,18 @@ function onPointerDown(e) {
   if (!card) return;
   // 按钮 / 复选框 / 星级上的长按不做任何事，否则会干扰正常点按
   if (e.target.closest('button, input, label, a')) return;
-  if (isEditMode()) return;                   // 已在编辑模式，直接点就是多选
   pressStart = { x: e.clientX, y: e.clientY, id: card.dataset.id, moved: false };
   if (pressTimer) clearTimeout(pressTimer);
   pressTimer = setTimeout(() => {
     pressTimer = null;
     if (!pressStart || pressStart.moved) return;
     suppressClick = true;                     // 松手后紧跟的 click 会被吞掉
-    enterEditMode(pressStart.id);
+    if (isEditMode()) {
+      exitEditMode();                         // 再次长按任意卡片：退出卡片管理模式
+    } else {
+      closeDetail();                          // 长按唤醒管理模式时收起右侧详情栏，不弹出侧边栏
+      enterEditMode(pressStart.id);
+    }
   }, LONG_PRESS_MS);
 }
 function onPointerMove(e) {
@@ -1343,15 +1337,31 @@ function onDragEnd() {
   clearDragMarks();
 }
 
+function syncDrawnCard() {
+  const content = qs('#content');
+  if (!content || state.contentMode !== 'normal') return;
+  const activeId = (!isEditMode() && state.activeId) ? String(state.activeId) : '';
+  for (const el of qsa('.card.is-drawn', content)) {
+    if (el.dataset.id !== activeId) el.classList.remove('is-drawn');
+  }
+  if (activeId) {
+    const target = content.querySelector('.card[data-id="' + CSS.escape(activeId) + '"]');
+    if (target && !target.classList.contains('is-drawn')) target.classList.add('is-drawn');
+  }
+}
+
 // 编辑模式里"完成"按钮的入口由 editbar 提供；这里只负责长按选中的第一张同步高亮
-function onEditPick() { applySelection(); }
+function onEditPick() { applySelection(); syncDrawnCard(); }
 // 全选 / 清空选择：由 toolbar、app.js 通过 window 事件触发
 function onSelectAll() {
   // 回执视图用同一个选择集存回执 id，不能由网格来填模型 id
   if (state.contentMode !== 'normal') return;
+  closeDetail();
+  if (!isEditMode()) enterEditMode();
   state.selection.clear();
   for (const m of visibleItems()) state.selection.add(m.id);
   applySelection();
+  syncDrawnCard();
 }
 function onSelectionClear() {
   if (state.contentMode !== 'normal' || !state.selection.size) return;
@@ -1397,6 +1407,8 @@ export function mountGrid() {
   window.addEventListener('shelf:editpick', onEditPick);
   window.addEventListener('shelf:selectall', onSelectAll);
   window.addEventListener('shelf:selectionclear', onSelectionClear);
+  // 监听当前展开详情的模型 ID，同步卡片「抽牌」Q 弹高亮态
+  subscribe(() => { syncDrawnCard(); });
 }
 
 /**

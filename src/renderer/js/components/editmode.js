@@ -102,11 +102,19 @@ function syncCount() {
 
 export function enterEditMode(anchorId) {
   if (state.editMode) return;
-  ensureBar();
-  applyScope();
+  const receipts = isReceiptsScope();
+  if (receipts) {
+    ensureBar();
+    applyScope();
+  }
   setState({ editMode: true }, 'editmode');
-  document.body.classList.add('edit-mode');
-  if (bar) bar.hidden = false;
+  if (receipts) {
+    document.body.classList.add('edit-mode');
+    if (bar) bar.hidden = false;
+  } else {
+    // 模型库长按唤醒卡片管理模式：显示左上角勾选框与底部 #bulkbar，不弹顶部重复条，也不弹右侧详情栏
+    document.body.classList.add('bulk-manage-mode');
+  }
   // 长按那一张先选中：进入模式后立刻能看到「已选 1 项」，不用再点一次
   if (anchorId) {
     state.selection.clear();
@@ -115,18 +123,16 @@ export function enterEditMode(anchorId) {
     window.dispatchEvent(new CustomEvent('shelf:editpick', { detail: { id: anchorId } }));
   }
   syncCount();
-  if (!hinted) {
+  if (!hinted && receipts) {
     hinted = true;
-    emitToast('info', isReceiptsScope()
-      ? tr('已进入编辑模式：点回执卡片多选，可删除选中的回执（不会动模型文件）')
-      : tr('已进入编辑模式：点缩略图多选，拖到左侧分类即可迁移'), { duration: 3200 });
+    emitToast('info', tr('已进入编辑模式：点回执卡片多选，可删除选中的回执（不会动模型文件）'), { duration: 3200 });
   }
 }
 
 export function exitEditMode({ keepSelection = false } = {}) {
   if (!state.editMode) return;
   setState({ editMode: false }, 'editmode');
-  document.body.classList.remove('edit-mode');
+  document.body.classList.remove('edit-mode', 'bulk-manage-mode');
   if (bar) bar.hidden = true;
   if (!keepSelection) window.dispatchEvent(new CustomEvent('shelf:selectionclear'));
 }
@@ -136,11 +142,15 @@ export function mountEditMode() {
     if (!s.editMode) return;
     syncCount();
   });
-  // 选择集被外部改掉（全选 / 清空 / 筛选裁剪）时计数也要跟上
-  window.addEventListener('shelf:selectionclear', () => { if (state.editMode) syncCount(); });
+  // 点底部批量条「×」清空勾选时，自动退出卡片管理模式并隐藏左上角勾选框
+  window.addEventListener('shelf:selectionclear', () => {
+    if (state.editMode) {
+      if (!isReceiptsScope()) exitEditMode({ keepSelection: true });
+      else syncCount();
+    }
+  });
   window.addEventListener('shelf:selectionchange', () => { if (state.editMode) syncCount(); });
 }
-
 /** 供 grid.js 在 applySelection 后调用，保证计数与 DOM 同步 */
 export function syncEditBar() {
   if (state.editMode) syncCount();

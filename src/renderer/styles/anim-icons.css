@@ -359,3 +359,51 @@ html[data-theme="dark"][data-motion-effective="full"]:not([data-iconset="legacy"
   opacity: 1;
   transform: rotate(0deg) scale(1);
 }
+
+/* --------------------------------------------------------------------------
+   12. 卡片悬停动作条：地球旋转 / 文件夹打开 / 垃圾桶盖掀开
+   -------------------------------------------------------------------------- */
+.ico-anim-globe .ai-globe-m1,
+.ico-anim-globe .ai-globe-m2 {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .card-quick button):hover .ico-anim-globe .ai-globe-m1 {
+  animation: ai-globe-spin-a 1.4s ease-in-out infinite;
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .card-quick button):hover .ico-anim-globe .ai-globe-m2 {
+  animation: ai-globe-spin-b 1.4s ease-in-out infinite;
+}
+@keyframes ai-globe-spin-a {
+  0%, 100% { transform: scaleX(1); }
+  50%      { transform: scaleX(0.18); }
+}
+@keyframes ai-globe-spin-b {
+  0%, 100% { transform: scaleX(0.45); opacity: 0.55; }
+  50%      { transform: scaleX(1); opacity: 1; }
+}
+
+.ico-anim-folder-open .ai-folder-back {
+  transition: transform 280ms cubic-bezier(.22, 1.38, .36, 1);
+}
+.ico-anim-folder-open .ai-folder-flap {
+  transform-box: view-box;
+  transform-origin: 12px 20px;
+  transition: transform 320ms cubic-bezier(.22, 1.45, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .card-quick button):hover .ico-anim-folder-open .ai-folder-back {
+  transform: translateY(-1.2px);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .card-quick button):hover .ico-anim-folder-open .ai-folder-flap {
+  transform: scaleY(0.72) skewX(-11deg) translateY(0.6px);
+}
+
+.ico-anim-trash .ai-trash-lid {
+  transform-box: view-box;
+  transform-origin: 19px 6px;
+  transition: transform 320ms cubic-bezier(.22, 1.48, .36, 1);
+}
+html[data-motion-effective="full"]:not([data-iconset="legacy"]) :is(button, .card-quick button):hover .ico-anim-trash .ai-trash-lid {
+  transform: translateY(-1.4px) rotate(24deg);
+}
+

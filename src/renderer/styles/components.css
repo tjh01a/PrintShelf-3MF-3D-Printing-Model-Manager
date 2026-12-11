@@ -769,6 +769,26 @@
   min-width: 0;
   padding: 9px 12px 11px;
 }
+.card-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.card-head-row .card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.card-info .card-colors {
+  position: static;
+  flex: 0 0 auto;
+  z-index: 2;
+  max-width: 52%;
+  padding: 2px 5px;
+  margin-top: 1px;
+  box-shadow: none;
+}
 .card-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;

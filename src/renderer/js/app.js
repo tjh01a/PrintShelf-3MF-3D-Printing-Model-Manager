@@ -11,7 +11,7 @@ import { applySidebar, toggleSidebar, initNarrowSidebar } from './components/sid
 import { applyViewClass, invalidateGridCache } from './views/grid.js';
 import { finishBoot, bootFailed, setStage as setBootStage } from './components/boot.js';
 import { applyIconSet } from './components/icon-set.js';
-import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled, startScanVortex, isScanVortexActive, cancelScanVortex } from './components/motion.js';
+import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled, startScanVortex, isScanVortexActive, cancelScanVortex, enableGlobalSmoothScroll } from './components/motion.js';
 import { mountToolbar, syncToolbar, unmountToolbar } from './views/toolbar.js';
 import { mountDetail, openDetail, closeDetail, refreshDetail, unmountDetail } from './views/detail.js';
 import { mountSettings, openSettings, closeSettings, isSettingsOpen } from './views/settings.js';
@@ -110,6 +110,7 @@ export function init() {
     mountQuickOpen();      // 「用切片软件打开」的悬停二层菜单
     mountQuickPrint();     // 切片卡片「发送到打印机」的悬停二层菜单
     mountAnimIcons();      // 控件图标本体 Q 弹微动效（全局委托 + 顶栏静态图标升级）
+    enableGlobalSmoothScroll(); // 全局阻尼惯性滚轮（设备中心 / 农场 / 设置 / 耗材 / 弹窗 / 侧栏全覆盖）
     mountFarm();           // 3D 打印农场工作台（左上角点击切换）
     mountOnboarding();     // 首次启动向导（空库 + 未完成时才弹，见 maybeStartOnboarding）
 
@@ -623,6 +624,7 @@ function dropViewSnapshots() { viewSnapshots.clear(); }
  */
 let lastRenderedMode = null;
 let lastRenderedSmart = null;
+let lastRenderedCategoryId = null;
 
 /**
  * 44 · 侧栏「模型库」组的四个入口（全部模型 / 收藏 / 最近打开 / 切片模型）。
@@ -644,10 +646,12 @@ async function doRefresh(reason) {
   const prevMode = state.contentMode;
   // 42/44 · 飞入动画的触发条件：切到「模型库」组的四个入口之一，且和上一次渲染的不是同一个视图。
   // 首屏（lastRenderedMode 还是 null）不播 —— 那时启动动画正在淡出。
+  const catId = state.query && state.query.categoryId ? String(state.query.categoryId) : null;
   const enterFromOtherView = isLibraryView(mode, smart) && lastRenderedMode !== null &&
-    (lastRenderedMode !== mode || lastRenderedSmart !== smart);
+    (lastRenderedMode !== mode || lastRenderedSmart !== smart || lastRenderedCategoryId !== catId);
   lastRenderedMode = mode;
   lastRenderedSmart = smart;
+  lastRenderedCategoryId = catId;
   state.contentMode = mode;
   if (prevMode !== mode) {
     // 统计条在模型/切片之间切换时必须强制重画，否则同签名会跳过、留下上一模块的数字。
@@ -702,8 +706,8 @@ async function doRefresh(reason) {
       slicedAutoScanDone: state.slicedAutoScanDone || shouldAutoScan,
     }, 'refresh');
     if (shouldAutoScan) {
-      // 首次进入切片模块时后台扫一次，不阻塞首屏；扫描完成会推 sliced:changed。
-      Promise.resolve(api.slicedScan({})).catch(() => {});
+      // 首次进入切片模块时延后 750ms 后台扫一次，避免 sliced:changed 立刻打断首屏卡片飞入动效
+      setTimeout(() => { Promise.resolve(api.slicedScan({})).catch(() => {}); }, 750);
     }
     clearTimeout(skeletonTimer);
     skeletonTimer = null;
