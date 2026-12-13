@@ -336,9 +336,44 @@ function notifyMinimizedToTrayOnce() {
   } catch (_) { /* 通知被禁用时忽略 */ }
 }
 
+/** 开发启动器（electron.exe 的副本）没有 app 路径，开机只会弹 Electron 欢迎页，绝不能写进启动项。 */
+function isDevLauncherExe(p) {
+  return /[\\/]node_modules[\\/]electron[\\/]dist[\\/]/i.test(String(p || ''));
+}
+
+/**
+ * 清理历史遗留的「指向开发启动器」的开机启动项。
+ *
+ * 只删值名 com.printshelf.desktop、且命令行确实落在 node_modules\electron\dist 里的项；
+ * 安装版/绿色版指向自己 exe 的启动项不受影响。
+ */
+function cleanupStaleDevAutostart() {
+  if (process.platform !== 'win32') return false;
+  const cp = require('child_process');
+  const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  const name = 'com.printshelf.desktop';
+  try {
+    const q = cp.spawnSync('reg', ['query', key, '/v', name], { windowsHide: true, encoding: 'utf8' });
+    if (!q || q.status !== 0 || !isDevLauncherExe(q.stdout)) return false;
+    cp.spawnSync('reg', ['delete', key, '/v', name, '/f'], { windowsHide: true, encoding: 'utf8' });
+    console.warn('[PrintShelf] 已移除指向开发启动器的开机启动项：' + name);
+    return true;
+  } catch (e) {
+    console.warn('[PrintShelf] 清理开机启动项失败：', e && e.message);
+    return false;
+  }
+}
+
 function syncLoginItemSettings(appCfg) {
-  if (!app.isPackaged || isSmoke || capturePath || typeof app.setLoginItemSettings !== 'function') return;
   const openAtLogin = !!(appCfg && appCfg.launchAtLogin);
+  // 开发态（electron . 或 PrintShelf-dev.exe）不写系统启动项：
+  //   1. 没有 app 路径，开机自启只会弹 Electron 默认欢迎页；
+  //   2. 顺手把以前误写入的同类启动项清掉，用户下次开机就不再看到那个窗口。
+  if (!app.isPackaged || process.defaultApp || isDevLauncherExe(process.execPath)) {
+    if (openAtLogin) cleanupStaleDevAutostart();
+    return;
+  }
+  if (isSmoke || capturePath || typeof app.setLoginItemSettings !== 'function') return;
   try {
     app.setLoginItemSettings({
       openAtLogin,
@@ -1206,6 +1241,8 @@ if (!gotLock) {
       onStage: (name, percent) => bootStage(name, percent),
     });
     const curSettings = services.store.getSettings();
+    // 开发态每次启动顺手体检一次启动项，清掉历史遗留的「开机弹 Electron 欢迎页」条目。
+    if (process.defaultApp || isDevLauncherExe(process.execPath)) cleanupStaleDevAutostart();
     applyAppBehaviorSettings(curSettings);
     services.store.on('settings', (next) => applyAppBehaviorSettings(next));
     if (isAutostart) {
