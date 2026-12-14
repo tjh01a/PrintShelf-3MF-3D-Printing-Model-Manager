@@ -7,6 +7,7 @@
 import { customDialog } from './modal.js';
 import { escapeHtml, icon } from '../utils.js';
 import { emitToast } from '../api.js';
+import { t as tr, localizeTree } from '../i18n.js';
 
 const STORAGE_KEY = 'printshelf:bambu-send-presets:v1';
 
@@ -73,11 +74,11 @@ export function presetToSendOpts(preset) {
 
 export function formatBambuPresetSummary(preset) {
   const p = preset || DEFAULT_STORE.presets[0];
-  const slotTxt = (p.useAms !== false && Number(p.amsSlot) >= 0) ? `${Number(p.amsSlot) + 1}号口` : '外挂料';
+  const slotTxt = (p.useAms !== false && Number(p.amsSlot) >= 0) ? (tr('槽 ') + (Number(p.amsSlot) + 1)) : tr('外挂料');
   const flags = [];
-  if (p.bedLeveling !== false) flags.push('调平');
-  if (p.flowCalibration) flags.push('流量校准');
-  if (p.timelapse) flags.push('延时');
+  if (p.bedLeveling !== false) flags.push(tr('调平'));
+  if (p.flowCalibration) flags.push(tr('流量校准'));
+  if (p.timelapse) flags.push(tr('延时'));
   return `${slotTxt}${flags.length ? ' · ' + flags.join('+') : ''}`;
 }
 
@@ -159,15 +160,16 @@ export async function openBambuSendDialog(opts = {}) {
   };
 
   return await customDialog({
-    title: manageOnly ? '拓竹发送预设配置（BETA）' : '发送到拓竹打印机（BETA）',
+    title: manageOnly ? tr('拓竹发送预设配置（BETA）') : tr('发送到拓竹打印机（BETA）'),
     width: 500,
     body: buildBody(),
     foot: manageOnly
-      ? '<button type="button" class="btn btn-ghost" data-bs-act="cancel">关闭</button>' +
-        '<button type="button" class="btn btn-primary" data-bs-act="done">保存默认设置</button>'
-      : '<button type="button" class="btn btn-ghost" data-bs-act="cancel">取消</button>' +
-        '<button type="button" class="btn btn-primary" data-bs-act="send">' + icon('i-printer') + '<span>立即发送并打印</span></button>',
+      ? '<button type="button" class="btn btn-ghost" data-bs-act="cancel">' + tr('关闭') + '</button>' +
+        '<button type="button" class="btn btn-primary" data-bs-act="done">' + tr('保存默认设置') + '</button>'
+      : '<button type="button" class="btn btn-ghost" data-bs-act="cancel">' + tr('取消') + '</button>' +
+        '<button type="button" class="btn btn-primary" data-bs-act="send">' + icon('i-printer') + '<span>' + tr('立即发送并打印') + '</span></button>',
     onMount(modal, close) {
+      localizeTree(modal, '.bs-target-name');
       const bodyEl = modal.querySelector('.modal-body');
       const syncFromDom = () => {
         const bed = modal.querySelector('#bs-bed');
@@ -182,6 +184,7 @@ export async function openBambuSendDialog(opts = {}) {
       const rerender = () => {
         if (!bodyEl) return;
         bodyEl.innerHTML = buildBody();
+        localizeTree(bodyEl, '.bs-target-name');
       };
       const persistCurrent = () => {
         syncFromDom();

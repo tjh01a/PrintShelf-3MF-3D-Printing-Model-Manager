@@ -16,6 +16,10 @@ import { openBambuAccount } from '../components/bambuaccount.js';
 import { openBambuSendDialog, resolveBambuSendOpts } from '../components/bambusend.js';
 import { openMenu } from '../components/menu.js';
 import { effectiveLevel } from '../components/motion.js';
+import { t as tr, localizeTree, onChange as onLangChange } from '../i18n.js';
+
+const DH_I18N_SKIP = '.dh-card-name, .dh-detail-title, .dh-file-name, .dh-macro-name, .dh-obj-name';
+let langUnsub = null;
 
 const BETA_TIP = '未经过实机验证，协议基于公开资料/社区实现';
 
@@ -441,6 +445,7 @@ function paint() {
   `;
   applyCameraTransform();
   restoreCameraFrame();
+  localizeTree(hub, DH_I18N_SKIP);
   const curDev = selectedDevice();
   if (curDev && curDev.kind === 'snapmaker') loadRemoteScreenProbe(curDev.id);
   else loadMiniChart(selectedId);
@@ -913,6 +918,7 @@ function paintCards() {
     return;
   }
   list.innerHTML = renderCards();
+  localizeTree(list, DH_I18N_SKIP);
 }
 
 function paintLive() {
@@ -958,6 +964,7 @@ function paintLive() {
   const bd = t.bed || {};
   set('dh-nozzle-label', nz.index != null ? ('喷头 T' + nz.index) : '喷头');
   set('dh-nozzle-tag', nz.index != null ? ('NOZZLE T' + nz.index) : 'NOZZLE');
+  localizeTree(hub, DH_I18N_SKIP);
   set('dh-nozzle-cur', fmtTemp(nz.cur));
   set('dh-nozzle-target', fmtTemp(nz.target));
   set('dh-bed-cur', fmtTemp(bd.cur));
@@ -2564,11 +2571,23 @@ function paintSkeleton() {
         '<div class="skeleton" style="height:220px"></div>' +
       '</div>' +
     '</div>';
+  localizeTree(hub, DH_I18N_SKIP);
 }
 
 export function openDeviceHub() {
   const el = mountDeviceHub();
   if (!el) return;
+  if (!langUnsub) {
+    langUnsub = onLangChange(() => {
+      if (hub && !hub.hidden) {
+        const title = document.getElementById('view-title');
+        const sub = document.getElementById('view-subtitle');
+        if (title) title.textContent = tr('设备');
+        if (sub) sub.textContent = tr('局域网发现与打印监控');
+        render();
+      }
+    });
+  }
   el.hidden = false;
   document.getElementById('main')?.classList.add('device-mode');
   setState({ deviceHubOpen: true }, 'nav');
@@ -2578,8 +2597,8 @@ export function openDeviceHub() {
   const sub = document.getElementById('view-subtitle');
   prevTitle = title ? title.textContent : '';
   prevSub = sub ? sub.textContent : '';
-  if (title) title.textContent = '设备';
-  if (sub) sub.textContent = '局域网发现与打印监控';
+  if (title) title.textContent = tr('设备');
+  if (sub) sub.textContent = tr('局域网发现与打印监控');
   if (!devices.length) paintSkeleton();
   refreshAll();
   clearInterval(pollTimer);

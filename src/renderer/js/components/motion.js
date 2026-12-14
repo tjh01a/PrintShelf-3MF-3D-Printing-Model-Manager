@@ -451,6 +451,58 @@ const APPEND_TUNE = { far: 0.45, dur: 420, durBig: 480, stepMax: 26, spread: 460
  * @param {{container?:HTMLElement, maxCards?:number}} opts
  * @returns {{count:number,total:number,cancel:Function}} count 在真正开播时才写入
  */
+/**
+ * 飞入开播前预热所有参与飞入的卡片缩略图：
+ * 1. 把还带 data-src 的图片立刻赋上 src，并将 loading 改为 eager，避免左右列飞在视口外被懒加载延后；
+ * 2. 若图片尚未解码完成，短暂等待全部解码完毕（上限 maxWaitMs，默认 140ms）再统一开飞，
+ *    确保所有卡片同步带图飞入、不出现「一半有图一半空白」的割裂感。
+ */
+function preloadFlyImages(els, maxWaitMs = 140) {
+  const pending = [];
+  for (const el of els) {
+    if (!el || typeof el.querySelectorAll !== 'function') continue;
+    const imgs = el.querySelectorAll('img.card-img, img');
+    for (const img of imgs) {
+      const ds = img.getAttribute && img.getAttribute('data-src');
+      if (ds) {
+        img.removeAttribute('data-src');
+        try { img.loading = 'eager'; } catch (_) {}
+        img.src = ds;
+      } else if (img.getAttribute && img.getAttribute('src')) {
+        try { if (img.loading === 'lazy') img.loading = 'eager'; } catch (_) {}
+      }
+      if (maxWaitMs <= 0) continue;
+      if (!img.getAttribute || !img.getAttribute('src')) continue;
+      if (img.complete && img.naturalWidth > 0) continue;
+      pending.push(new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          img.removeEventListener('load', onLoad);
+          img.removeEventListener('error', done);
+          resolve();
+        };
+        const onLoad = () => {
+          if (typeof img.decode === 'function') {
+            img.decode().then(done, done);
+          } else {
+            done();
+          }
+        };
+        img.addEventListener('load', onLoad, { once: true });
+        img.addEventListener('error', done, { once: true });
+        if (img.complete) onLoad();
+      }));
+    }
+  }
+  if (!pending.length || maxWaitMs <= 0) return null;
+  return Promise.race([
+    Promise.all(pending),
+    new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
+}
+
 export function flyIn(cards, opts = {}) {
   cancelEnterFlyIn();
   const container = opts.container || null;
@@ -548,30 +600,44 @@ export function flyIn(cards, opts = {}) {
       scrollFlyArmed.delete(el);
       scrollFlyAnimating.add(el);
     }
-    anims = buildAnims(picked, box, level, ENTER_TUNE);
-
     handle.count = picked.length;
-    // 动画已经就位（起点 opacity 0），可以放开了：没被选中的卡片此刻就该原样可见
-    if (hiddenByUs) { container.style.visibility = ''; hiddenByUs = false; }
-
-    onUserScroll = () => {
-      // 用户一滚就收：动画期间容器是 overflow:hidden，本来也滚不动
-      if (flyHandle === handle) { flyHandle = null; handle.cancel(); }
-    };
-    if (container) {
-      window.addEventListener('wheel', onUserScroll, { capture: true, passive: true });
-      container.addEventListener('scroll', onUserScroll, { passive: true });
-    }
-    Promise.allSettled(anims.map((a) => a.finished)).then(() => {
-      if (flyHandle === handle) cleanup();
-    });
-
     diag.fly++;
     diag.flyCards = picked.length;
     const d = typeof window !== 'undefined' ? window.__printshelfRender : null;
     if (d) {
       d.flyCards = picked.length;
       if (d.lastFly) d.lastFly.count = picked.length;
+    }
+
+    const launchAnims = () => {
+      if (cancelled || flyHandle !== handle) return;
+      anims = buildAnims(picked, box, level, ENTER_TUNE);
+      // 动画已经就位（起点 opacity 0），可以放开了：没被选中的卡片此刻就该原样可见
+      if (hiddenByUs && container) { container.style.visibility = ''; hiddenByUs = false; }
+
+      onUserScroll = () => {
+        // 用户一滚就收：动画期间容器是 overflow:hidden，本来也滚不动
+        if (flyHandle === handle) { flyHandle = null; handle.cancel(); }
+      };
+      if (container) {
+        window.addEventListener('wheel', onUserScroll, { capture: true, passive: true });
+        container.addEventListener('scroll', onUserScroll, { passive: true });
+      }
+      Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+        if (flyHandle === handle) cleanup();
+      });
+    };
+
+    // 同步预热所有飞入卡片的缩略图：若都已缓存则 0ms 立即开飞；若有未解码图片则短暂隐藏并等解码完成（上限 140ms）后统一开飞
+    const waitImgs = preloadFlyImages(pickedEls, 140);
+    if (!waitImgs) {
+      launchAnims();
+    } else {
+      if (container && !hiddenByUs) {
+        container.style.visibility = 'hidden';
+        hiddenByUs = true;
+      }
+      waitImgs.then(launchAnims);
     }
   }
 }
@@ -616,6 +682,7 @@ export function flyInBatch(cards, opts = {}) {
   const { box, picked } = pickCards(list, container, margin, max);
   const pickedSet = new Set();
   if (picked.length) {
+    preloadFlyImages(picked.map((m) => m.el), 0);
     for (const m of picked) {
       pickedSet.add(m.el);
       scrollFlyArmed.delete(m.el);

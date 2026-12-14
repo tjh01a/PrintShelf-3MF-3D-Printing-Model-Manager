@@ -566,8 +566,19 @@ export function invalidateGridCache() {
   gridAttached = false;
 }
 
+function hydrateThumbImg(img) {
+  if (!img) return;
+  const src = img.getAttribute('data-src');
+  if (src) {
+    img.removeAttribute('data-src');
+    try { img.loading = 'eager'; } catch (_) {}
+    img.src = src;
+  }
+}
+
 /**
- * 缩略图 IntersectionObserver：root 用 #content 这个滚动容器，提前 600px 预取。
+ * 缩略图 IntersectionObserver：root 用 #content 这个滚动容器，提前 600px 纵向 + 400px 横向预取
+ * （横向留足余量，避免飞入动画把左右两列卡片推到视口外时被 IO 漏掉）。
  * 设完 src 立刻 unobserve，已经在视口里的卡片不会反复触发。
  */
 function ensureThumbIO() {
@@ -578,16 +589,13 @@ function ensureThumbIO() {
       if (!en.isIntersecting) continue;
       const img = en.target;
       thumbIO.unobserve(img);
-      const src = img.getAttribute('data-src');
-      if (!src) continue;
-      img.removeAttribute('data-src');
-      img.src = src;
+      hydrateThumbImg(img);
     }
-  }, { root: root || null, rootMargin: '600px 0px', threshold: 0.01 });
+  }, { root: root || null, rootMargin: '600px 400px', threshold: 0.01 });
   return thumbIO;
 }
 
-/** 给 scope 里所有还没设 src 的卡片挂上观察；没有 IO 的老内核退化为立即加载 */
+/** 给 scope 里所有还没设 src 的卡片挂上观察；视口附近的卡片立刻同步赋 src，避免飞入动画首帧白卡 */
 function observeThumbs(scope) {
   const root = scope || qs('#content');
   if (!root) return;
@@ -595,13 +603,24 @@ function observeThumbs(scope) {
   if (!imgs.length) return;
   const io = ensureThumbIO();
   if (!io) {
-    for (const img of imgs) {
-      const src = img.getAttribute('data-src');
-      if (src) { img.removeAttribute('data-src'); img.src = src; }
-    }
+    for (const img of imgs) hydrateThumbImg(img);
     return;
   }
-  for (const img of imgs) io.observe(img);
+  const container = qs('#content');
+  const box = container && typeof container.getBoundingClientRect === 'function'
+    ? container.getBoundingClientRect()
+    : null;
+  const hasBox = !!(box && box.height > 0);
+  for (const img of imgs) {
+    if (hasBox && typeof img.getBoundingClientRect === 'function') {
+      const r = img.getBoundingClientRect();
+      if (r.bottom >= box.top - 600 && r.top <= box.bottom + 600) {
+        hydrateThumbImg(img);
+        continue;
+      }
+    }
+    io.observe(img);
+  }
 }
 
 /** 网格/列表切换只需要换 className；卡片 DOM 完全共用 */

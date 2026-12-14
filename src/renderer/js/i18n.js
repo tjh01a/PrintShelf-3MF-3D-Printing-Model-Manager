@@ -158,6 +158,48 @@ export function applyStaticI18n(root) {
   }
 }
 
+/**
+ * 遍历 DOM 子树，把中文界面文案翻译为当前语言（仅英文模式生效）。
+ * 通过 skipSelector 跳过用户数据节点（如打印机名称、文件名、宏名等），绝不误改用户数据。
+ */
+export function localizeTree(root, skipSelector) {
+  if (lang !== EN || !root || typeof document === 'undefined') return;
+  const skip = skipSelector || '';
+  const isSkipped = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') return true;
+    return !!(skip && typeof el.closest === 'function' && el.closest(skip));
+  };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  let node;
+  while ((node = walker.nextNode())) {
+    const raw = node.nodeValue;
+    if (!raw || !/[\u3400-\u9fff]/.test(raw)) continue;
+    if (isSkipped(node.parentElement)) continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const translated = t(trimmed);
+    if (translated !== trimmed) {
+      const lead = raw.slice(0, raw.indexOf(trimmed));
+      const tail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
+      node.nodeValue = lead + translated + tail;
+    }
+  }
+  const attrNames = ['title', 'placeholder', 'aria-label'];
+  const els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+  for (const el of els) {
+    if (isSkipped(el)) continue;
+    for (const attr of attrNames) {
+      const val = el.getAttribute(attr);
+      if (val && /[\u3400-\u9fff]/.test(val)) {
+        const translated = t(val);
+        if (translated !== val) el.setAttribute(attr, translated);
+      }
+    }
+  }
+}
+
 /** 当前 MakerWorld 站点：auto 跟随界面语言，zh → cn，en → global。 */
 export function makerWorldRegionOf(settings) {
   const raw = (settings && settings.ui && settings.ui.makerWorldRegion) || 'auto';
