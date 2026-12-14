@@ -359,6 +359,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     printerAdd: (cfg) => services.printerAdd(cfg),
     printerUpdate: (id, patch) => services.printerUpdate(id, patch),
     printerRemove: (id) => services.printerRemove(id),
+    printersReorder: (ids) => services.printersReorder(ids),
     printerTest: (id) => services.printerTest(id),
     printerAction: (id, cmd) => services.printerAction(id, cmd),
     printerSetTemp: (id, temps) => services.printerSetTemp(id, temps),
@@ -370,6 +371,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     printerFiles: (id, limit) => services.printerFiles(id, limit),
     printerStartFile: (id, fileName) => services.printerStartFile(id, fileName),
     printerKlipperAction: (id, opts) => services.printerKlipperAction(id, opts),
+    printerProbeScreen: (id, force) => services.printerProbeScreen(id, force),
     printerSendJob: (id, filePath, opts) => services.printerSendJob(id, filePath, opts),
     printerPickFile: async () => {
       const opts = {

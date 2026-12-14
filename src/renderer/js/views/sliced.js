@@ -17,6 +17,7 @@ import {
   quickPrintContains, closeQuickPrint,
 } from '../components/quickprint.js';
 import { openDeviceHub } from './device-hub.js';
+import { resolveBambuSendOpts } from '../components/bambusend.js';
 
 const SAFE_HEX = /^#[0-9a-f]{3,8}$/i;
 const MAX_SWATCHES = 7;
@@ -276,14 +277,24 @@ async function sendToPrinterFlow({ rec, printer, status, compat, cardEl }) {
   }
 
   const needWarn = !online || busy || (compat && compat.level === 'mismatch');
-  if (needWarn || !sessionSkipSendConfirm) {
-    const warns = [];
-    if (!online) warns.push(tr('该打印机当前显示离线，上传可能会失败。'));
-    if (busy) warns.push(tr('该打印机当前正在打印中，强行发送可能干扰现有任务。'));
-    if (compat && compat.level === 'mismatch' && compat.reason) warns.push(compat.reason);
+  const warns = [];
+  if (!online) warns.push(tr('该打印机当前显示离线，上传可能会失败。'));
+  if (busy) warns.push(tr('该打印机当前正在打印中，强行发送可能干扰现有任务。'));
+  if (compat && compat.level === 'mismatch' && compat.reason) warns.push(compat.reason);
 
+  let bambuOpts = null;
+  if (printer.kind === 'bambu') {
+    bambuOpts = await resolveBambuSendOpts({
+      fileName: rec.title || rec.fileName || '',
+      printer,
+      snapshot: status,
+      plateIndex,
+      warns,
+    });
+    if (!bambuOpts) return;
+  } else if (needWarn || !sessionSkipSendConfirm) {
     const confirmed = await customDialog({
-      title: tr('发送到打印机开始打印'),
+      title: tr('发送到打印机开始打印（BETA）'),
       width: 460,
       body:
         '<div class="qprint-confirm">' +
@@ -315,13 +326,20 @@ async function sendToPrinterFlow({ rec, printer, status, compat, cardEl }) {
   }
 
   sendingJob = true;
-  emitToast('info', tr('正在上传并发送到 ') + printerName + tr('…'));
+  emitToast('info', tr('正在上传并发送到 ') + printerName + (bambuOpts && bambuOpts.presetName ? ('（' + bambuOpts.presetName + '）') : '') + tr('…'));
   try {
     await api.slicedSendToPrinter({
       slicedId: rec.id,
       printerId: printer.id,
       plateIndex,
       start: true,
+      ...(bambuOpts ? {
+        useAms: bambuOpts.useAms,
+        amsMapping: bambuOpts.amsMapping,
+        bedLeveling: bambuOpts.bedLeveling,
+        flowCalibration: bambuOpts.flowCalibration,
+        timelapse: bambuOpts.timelapse,
+      } : {}),
     });
     emitToast('success', tr('已发送到 ') + printerName + tr(' 并开始打印'));
     if (cardEl && cardEl.isConnected) pulse(cardEl, 'ok');

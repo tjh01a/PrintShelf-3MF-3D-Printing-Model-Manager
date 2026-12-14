@@ -199,6 +199,33 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .dh-card.active::before { background: var(--accent); opacity: 1; }
+/* 拖拽排序：原位留一个等高虚线占位框，被拖卡片走 fixed 浮起 */
+.dh-card-placeholder {
+  flex: 0 0 auto;
+  border: 1px dashed var(--accent-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  pointer-events: none;
+}
+.dh-card.is-dragging-card {
+  position: fixed;
+  margin: 0;
+  z-index: 60;
+  pointer-events: none;
+  cursor: grabbing;
+  /* 拖拽期间必须零延迟跟手：卡片基础样式里的 transform 过渡要关掉 */
+  transition: none;
+  border-color: var(--accent);
+  background: var(--bg-elev);
+  box-shadow:
+    0 18px 34px color-mix(in srgb, var(--accent) 26%, rgba(15, 23, 42, .22)),
+    0 0 0 2px var(--accent);
+  will-change: transform;
+}
+.dh-card.is-dragging-card::before { opacity: 0; }
+/* 正在拖拽时禁止其它卡片的 hover 位移，避免和 FLIP 的 transform 打架 */
+.dh-device-list.is-reordering .dh-card:not(.is-dragging-card) { transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.dh-device-list.is-reordering .dh-card:not(.is-dragging-card):hover { transform: none; }
 .dh-card-top { display: flex; align-items: flex-start; gap: 8px; }
 .dh-card-name {
   flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text);
@@ -248,7 +275,27 @@
 .dh-stage { overflow-y: auto; overflow-x: hidden; }
 .dh-stage-head { align-items: flex-start; padding: 14px 16px; }
 .dh-stage-title { min-width: 0; }
-.dh-stage-title h2 { margin: 0; font-size: 16px; line-height: 1.35; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.dh-stage-title h2 { margin: 0; font-size: 16px; line-height: 1.35; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 标题就是改名入口：平时完全看不出按钮，只有悬停时才浮出一点下划线提示 */
+.dh-stage-name-editable {
+  border-radius: 5px;
+  padding: 0 2px;
+  margin: 0 -2px;
+  cursor: text;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 160ms ease, background-color 160ms ease;
+}
+.dh-stage-name-editable:hover,
+.dh-stage-name-editable:focus-visible {
+  text-decoration-color: var(--accent-border);
+  background: var(--accent-soft);
+  outline: none;
+}
+.dh-rename-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dh-rename-input { width: 200px; height: 28px; font-size: 13px; }
 .dh-stage-title .dh-sub { margin-top: 3px; font-size: 11.5px; color: var(--text-mute); }
 .dh-stage-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .dh-icon-btn {
@@ -549,6 +596,25 @@
 .dh-preset-btn.active { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
 .dh-preset-btn.cool:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger); background: var(--danger-soft); }
 .dh-preset-btn:disabled { opacity: .45; cursor: not-allowed; }
+/* 拓竹一行要挤下 4 个档位 + 当前值，按钮收一点宽度才不换行 */
+.dh-presets.is-compact .dh-preset-btn { padding: 0 6px; font-size: 10px; }
+.dh-presets.is-compact .dh-speed-now { height: 23px; padding: 0 7px; font-size: 10px; }
+/* 拓竹档位固定在预设行右侧，一眼看出机器现在跑哪一档 */
+.dh-speed-now {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .dh-heads-row {
   display: grid;
@@ -738,5 +804,162 @@
   100% { transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dh-lock-btn, .dh-lock-shackle { transition: none; animation: none; }
+  .dh-lock-btn, .dh-lock-shackle, .dh-light-btn { transition: none; animation: none; }
+}
+
+/* 顶部快捷灯泡开关（红框位置） */
+.dh-light-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .22s ease, color .22s ease, border-color .22s ease, box-shadow .22s ease, transform .2s cubic-bezier(.34, 1.56, .64, 1);
+}
+.dh-light-btn:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
+.dh-light-btn:active:not(:disabled) { transform: scale(.92); }
+.dh-light-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dh-light-btn.is-on {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 48%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--warn) 28%, transparent);
+}
+.dh-light-svg { width: 15px; height: 15px; }
+
+/* 快造 U1 远程触控屏（扩展固件） */
+.dh-screen-box {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #141418;
+  overflow: hidden;
+  aspect-ratio: 480 / 320;
+  min-height: 220px;
+}
+.dh-screen-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #141418;
+}
+.dh-screen-tools {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 4;
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(8, 8, 14, .72);
+  backdrop-filter: blur(4px);
+}
+.dh-screen-lock-guard {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 10px;
+  background: rgba(10, 12, 18, .18);
+  cursor: not-allowed;
+}
+.dh-screen-lock-guard span {
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgba(10, 12, 18, .76);
+  color: #f1f5f9;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+.dh-screen-disabled {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--text-mute);
+  opacity: .72;
+  min-height: 160px;
+}
+.dh-screen-disabled strong {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.dh-screen-disabled p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.55;
+  max-width: 300px;
+}
+.dh-screen-lightbox-frame {
+  width: min(920px, 92vw);
+  aspect-ratio: 480 / 320;
+  max-height: 82vh;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 14px;
+  background: #141418;
+}
+
+/* 拓竹发送打印预设弹窗（BETA） */
+.bs-dialog { display: flex; flex-direction: column; gap: 12px; }
+.bs-beta-banner {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 9px;
+  background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent);
+  font-size: 11.5px; color: var(--text-dim); line-height: 1.45;
+}
+.bs-meta {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 10px; border-radius: 9px;
+  background: var(--bg-soft); border: 1px solid var(--border);
+  font-size: 12px;
+}
+.bs-meta > div { display: flex; justify-content: space-between; gap: 10px; }
+.bs-meta span { color: var(--text-mute); flex-shrink: 0; }
+.bs-meta strong { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-group { display: flex; flex-direction: column; gap: 6px; }
+.bs-label { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; }
+.bs-label span { font-weight: 600; color: var(--text); }
+.bs-label em { font-style: normal; font-size: 10.5px; color: var(--text-mute); }
+.bs-preset-bar { display: flex; gap: 6px; align-items: center; }
+.bs-preset-bar select { flex: 1; min-width: 0; }
+.bs-save-row { display: flex; gap: 6px; margin-top: 2px; }
+.bs-save-row input { flex: 1; }
+.bs-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.bs-slot-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 8px 4px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--bg-soft); color: var(--text-dim);
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.bs-slot-btn:hover { border-color: var(--accent-border); color: var(--text); }
+.bs-slot-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.bs-slot-btn small { font-size: 9.5px; color: var(--text-mute); font-weight: 500; }
+.bs-slot-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(15, 23, 42, .25); }
+.bs-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.bs-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  font-size: 12px; color: var(--text); cursor: pointer; user-select: none;
+}
+.bs-quick-check {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--text-dim); cursor: pointer; user-select: none;
 }

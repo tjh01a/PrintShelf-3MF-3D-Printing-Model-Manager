@@ -36,6 +36,14 @@ const BAMBU_LAN_RETRY_MS = 300000;  // 双通道：走云端时每 5 分钟偷�
 const CONFIG_BACKOFF_MS = 5000;     // 起点 5 秒，逐次翻倍，最多 2 分钟
 const CONFIG_BACKOFF_MAX = 120000;
 const PRINTER_MODES = ['lan', 'cloud', 'auto'];
+/**
+ * 拓竹 MQTT 的 spd_lvl 是档位枚举（1 静音 / 2 标准 / 3 运动 / 4 狂暴），
+ * 不是百分比。前端拿到 3 直接当百分比渲染就会显示「3%」，所以要在归一化时
+ * 额外给一个真正的百分比字段 speedPct；speed 保留原枚举值以兼容既有契约与单测。
+ */
+const BAMBU_SPEED_PCT = { 1: 50, 2: 100, 3: 124, 4: 166 };
+/** 拓竹风扇是 0–15 档标度；少数固件给 0–100 百分比，两种都要能识别 */
+const BAMBU_FAN_SCALE = 15;
 
 function mergeDeep(base, patch) {
   if (!patch || typeof patch !== 'object') return base;
@@ -107,7 +115,7 @@ class PrinterService extends EventEmitter {
     await this.store.updateSettings({ printers: list });
   }
 
-  async add({ kind, name, ip, serial = '', accessCode = '', model = '', cameraUrl = '', mode = 'auto', port = 0, adapter = '' } = {}) {
+  async add({ kind, name, ip, serial = '', accessCode = '', model = '', cameraUrl = '', mode = 'auto', port = 0, adapter = '', brandLabel = '' } = {}) {
     const k = catalog.normalizeKind(kind);
     if (!catalog.BRANDS[k]) throw new Error('未知的打印机类型：' + kind);
     const netMode = PRINTER_MODES.includes(mode) ? mode : 'auto';
@@ -121,6 +129,8 @@ class PrinterService extends EventEmitter {
       kind: k,
       adapter: String(adapter || brand.adapter || '').trim(),
       name: String(name || brand.label).trim(),
+      // 用户自定义的品牌显示名（留空则用目录里的默认品牌名）
+      brandLabel: String(brandLabel || '').trim(),
       ip: host,
       port: Number(port) || brand.defaultPort || 0,
       serial: String(serial || '').trim(),
@@ -142,7 +152,8 @@ class PrinterService extends EventEmitter {
     const list = this.list();
     const cur = list.find((p) => p.id === id);
     if (!cur) throw new Error('找不到这台打印机');
-    for (const k of ['name', 'ip', 'serial', 'accessCode', 'model', 'cameraUrl', 'adapter']) {
+    const before = { ...cur };
+    for (const k of ['name', 'brandLabel', 'ip', 'serial', 'accessCode', 'model', 'cameraUrl', 'adapter']) {
       if (k in patch && patch[k] != null) cur[k] = String(patch[k]).trim();
     }
     if ('port' in patch && patch.port != null) cur.port = Number(patch.port) || 0;
@@ -153,9 +164,55 @@ class PrinterService extends EventEmitter {
       cur.mode = m;
     }
     await this._write(list);
-    this._dropConnection(id);
+    // 只有连接参数真的变了才断开重连：改个名字 / 换个品牌显示名不应该把正在打印的
+    // MQTT 或 Moonraker 连接掐掉，否则用户改完名字会看到设备闪一下「连接中」。
+    const connKeys = ['ip', 'port', 'serial', 'accessCode', 'adapter', 'mode', 'enabled'];
+    const connChanged = connKeys.some((k) => k in patch && patch[k] !== undefined &&
+      String(patch[k]).trim() !== String(before[k] ?? '').trim());
+    if (connChanged) {
+      this._dropConnection(id);
+    } else {
+      // 连接没动，但缓存里的名字/品牌名要立刻跟着改，左侧卡片和右侧标题才不会各说各的
+      const cached = this._cache.get(id);
+      if (cached) {
+        if ('name' in patch) cached.name = cur.name;
+        if ('brandLabel' in patch) cached.brandLabel = this._brandLabelOf(cur);
+        this._cache.set(id, cached);
+        this.emit('update', cached);
+      }
+    }
     this.emit('changed', { type: 'update', id });
     return cur;
+  }
+
+  /** 自定义品牌名优先，留空回落到目录里的默认品牌名 */
+  _brandLabelOf(p) {
+    const brand = catalog.BRANDS[p.kind];
+    const custom = String((p && p.brandLabel) || '').trim();
+    if (custom) return custom;
+    return brand ? brand.label : '未知设备';
+  }
+
+  /**
+   * 按给定 id 顺序重排设备（拖拽排序落盘）。
+   * ids 里没有的设备（并发新增、旧数据）原顺序追加到末尾，绝不丢设备。
+   */
+  async reorder(ids = []) {
+    if (!Array.isArray(ids)) throw new Error('排序数据格式不对：需要设备 ID 数组');
+    const list = this.list();
+    const byId = new Map(list.map((p) => [p.id, p]));
+    const ordered = [];
+    for (const raw of ids) {
+      const id = String(raw == null ? '' : raw).trim();
+      if (!id || !byId.has(id)) continue;
+      if (ordered.some((p) => p.id === id)) continue;
+      ordered.push(byId.get(id));
+    }
+    for (const p of list) if (!ordered.some((o) => o.id === p.id)) ordered.push(p);
+    if (ordered.length !== list.length) throw new Error('排序失败：设备数量不一致');
+    await this._write(ordered);
+    this.emit('changed', { type: 'reorder' });
+    return { ok: true, ids: ordered.map((p) => p.id) };
   }
 
   async remove(id) {
@@ -182,7 +239,7 @@ class PrinterService extends EventEmitter {
     const beta = catalog.isBeta(p.kind);
     return {
       id: p.id, kind: p.kind, name: p.name, model: p.model || '', ip: p.ip,
-      brand: p.kind, brandLabel: brand ? brand.label : '未知设备',
+      brand: p.kind, brandLabel: this._brandLabelOf(p),
       adapter: p.adapter || (brand ? brand.adapter : p.kind),
       beta, betaNote: beta ? catalog.BETA_NOTE : '',
       capabilities: catalog.capabilitiesOf(p.kind),
@@ -190,7 +247,7 @@ class PrinterService extends EventEmitter {
       online: false, state: 'offline', stateText: '离线',
       job: null,
       temps: { nozzle: { cur: 0, target: 0 }, bed: { cur: 0, target: 0 }, chamber: null },
-      materials: [], fan: null, speed: null, camera: null,
+      materials: [], fan: null, speed: null, speedPct: null, camera: null,
       updatedAt: 0, error: '',
     };
   }
@@ -290,6 +347,7 @@ class PrinterService extends EventEmitter {
       const st = await a.getStatus();
       this._adapterFail.delete(p.id);
       st.name = p.name || st.name;
+      st.brandLabel = this._brandLabelOf(p);
       st.ip = p.ip;
       this._cache.set(p.id, st);
       this.emit('update', st);
@@ -349,14 +407,9 @@ class PrinterService extends EventEmitter {
     const types = Array.isArray(cfgT.filament_type) ? cfgT.filament_type : [];
     const colors = Array.isArray(cfgT.filament_color_rgba) ? cfgT.filament_color_rgba : [];
     const vendors = Array.isArray(cfgT.filament_vendor) ? cfgT.filament_vendor : [];
-    const activeIdx = num(ex.extruder_index);
-    const materials = types.map((t, i) => ({
-      slot: i + 1,
-      type: String(t || '—'),
-      vendor: String(vendors[i] || ''),
-      color: argbToHex(colors[i]),
-      active: activeIdx === i,
-    }));
+    const thExt = String((st.toolhead && st.toolhead.extruder) || '').trim();
+    const thMatch = /^extruder(\d*)$/i.exec(thExt);
+    let activeIdx = thMatch ? (thMatch[1] ? Number(thMatch[1]) : 0) : num(ex.extruder_index);
 
     // 四工具头温度：U1 暴露 extruder / extruder1..3，每路都有自己的 temperature/target。
     // 只显示当前喷嘴会让另外三个头的状态完全不可见（用户明确要求每个头都要有温度）。
@@ -371,14 +424,42 @@ class PrinterService extends EventEmitter {
         index: i,
         cur: round1(e.temperature),
         target: round1(e.target),
-        active: i === activeIdx,
+        active: false,
       });
     }
+    if (heads.length > 1) {
+      let curHead = heads.find((h) => h.index === activeIdx) || heads[0];
+      // 若当前记录的喷头处于常温未加热（target <= 0），而其他喷头正在加热/打印，则自动跟随正在工作的喷头
+      if ((curHead.target || 0) <= 0) {
+        const heating = heads.filter((h) => (h.target || 0) > 0);
+        if (heating.length) {
+          heating.sort((a, b) => (b.target - a.target) || (b.cur - a.cur));
+          curHead = heating[0];
+          activeIdx = curHead.index;
+        }
+      }
+      for (const h of heads) h.active = (h.index === activeIdx);
+    } else if (heads.length === 1) {
+      heads[0].active = true;
+    }
+
+    const materials = types.map((t, i) => ({
+      slot: i + 1,
+      type: String(t || '—'),
+      vendor: String(vendors[i] || ''),
+      color: argbToHex(colors[i]),
+      active: activeIdx === i,
+    }));
+    const activeHead = heads.length > 1 ? (heads.find((h) => h.active) || heads[0]) : null;
     const cavity = st['temperature_sensor cavity'] || null;
+    const ledObj = st['led cavity_led'] || null;
+    const light = (ledObj && Array.isArray(ledObj.color_data) && Array.isArray(ledObj.color_data[0]))
+      ? ledObj.color_data[0].some((v) => Number(v) > 0)
+      : null;
 
     return {
       id: p.id, kind: 'snapmaker', name: p.name,
-      brand: 'snapmaker', brandLabel: catalog.BRANDS.snapmaker.label,
+      brand: 'snapmaker', brandLabel: this._brandLabelOf(p),
       adapter: 'moonraker', beta: false, betaNote: '',
       capabilities: catalog.capabilitiesOf('snapmaker'),
       model: p.model || 'Snapmaker U1', ip: p.ip,
@@ -389,13 +470,15 @@ class PrinterService extends EventEmitter {
         elapsedMin, remainingMin,
       } : null,
       temps: {
-        // nozzle 仍保留「当前活跃头」，兼容旧界面与监控采样；多头的完整列表在 heads
-        nozzle: { cur: round1(ex.temperature), target: round1(ex.target) },
+        // nozzle 始终反映当前正在使用的活跃喷头；多头的完整列表在 heads
+        nozzle: activeHead
+          ? { cur: activeHead.cur, target: activeHead.target, index: activeHead.index }
+          : { cur: round1(ex.temperature), target: round1(ex.target) },
         bed: { cur: round1(bed.temperature), target: round1(bed.target) },
         chamber: cavity ? { cur: round1(cavity.temperature), target: 0 } : null,
         heads: heads.length > 1 ? heads : null,
       },
-      materials, fan: null, speed: null,
+      materials, fan: null, speed: null, speedPct: null, light,
       updatedAt: Date.now(), error: '',
     };
   }
@@ -602,9 +685,34 @@ class PrinterService extends EventEmitter {
       }));
 
     const jobName = pr.subtask_name || pr.gcode_file;
+
+    // 风扇：老固件给数组 ["100"]，真实机器常给字符串档位 "0"–"15"（0–15 标度）。
+    // 只处理数组会导致真机永远显示 0%，所以要把标度换算成百分比。
+    let fan = null;
+    if (Array.isArray(pr.cooling_fan_speed)) {
+      fan = num(pr.cooling_fan_speed[0]);
+    } else if (pr.cooling_fan_speed != null && String(pr.cooling_fan_speed).trim() !== '') {
+      const rawFan = Number(pr.cooling_fan_speed);
+      if (Number.isFinite(rawFan)) {
+        fan = rawFan <= BAMBU_FAN_SCALE
+          ? Math.round((rawFan / BAMBU_FAN_SCALE) * 100)
+          : clamp(Math.round(rawFan), 0, 100);
+      }
+    }
+
+    // 速度：spd_mag 是真实百分比（50–200），spd_lvl 只是档位枚举。
+    // speed 保留枚举值以兼容既有契约；speedPct 才是能直接画的百分比。
+    const lvl = pr.spd_lvl != null ? num(pr.spd_lvl) : null;
+    let speedPct = null;
+    if (pr.spd_mag != null && Number(pr.spd_mag) >= 50 && Number(pr.spd_mag) <= 200) {
+      speedPct = Math.round(Number(pr.spd_mag));
+    } else if (lvl != null && BAMBU_SPEED_PCT[lvl]) {
+      speedPct = BAMBU_SPEED_PCT[lvl];
+    }
+
     return {
       id: p.id, kind: 'bambu', name: p.name,
-      brand: 'bambu', brandLabel: catalog.BRANDS.bambu.label,
+      brand: 'bambu', brandLabel: this._brandLabelOf(p),
       adapter: 'bambu', beta: false, betaNote: '',
       capabilities: catalog.capabilitiesOf('bambu'),
       model: p.model || pr.machine_name || 'Bambu Lab', ip: p.ip,
@@ -620,8 +728,9 @@ class PrinterService extends EventEmitter {
         chamber: pr.chamber_temper != null ? { cur: round1(pr.chamber_temper), target: 0 } : null,
       },
       materials,
-      fan: Array.isArray(pr.cooling_fan_speed) ? num(pr.cooling_fan_speed[0]) : null,
+      fan,
       speed: pr.spd_lvl != null ? num(pr.spd_lvl) : null,
+      speedPct,
       camera: { kind: 'frame' },
       updatedAt: Date.now(), error: '',
     };
@@ -804,9 +913,38 @@ class PrinterService extends EventEmitter {
     }
     if (this._isMoonraker(p)) {
       await this._moonrakerFor(p).setLight(flag);
+      setTimeout(() => { this._pollMoonraker(p).catch(() => {}); }, 600);
       return { ok: true, light: flag };
     }
     throw new Error('当前机型暂不支持灯光控制');
+  }
+
+  async probeRemoteScreen(id, force = false) {
+    const p = this.get(id);
+    if (!p || !p.ip) return { available: false, url: '' };
+    if (p.kind !== 'snapmaker') return { available: false, url: '' };
+    if (!this._screenCache) this._screenCache = new Map();
+    const key = `${p.id}|${p.ip}`;
+    const cached = this._screenCache.get(key);
+    if (!force && cached && (Date.now() - cached.at < 60000)) {
+      return cached.result;
+    }
+    const url = `http://${p.ip}/screen/`;
+    const available = await new Promise((resolve) => {
+      const http = require('http');
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; resolve(v); };
+      const req = http.request({ host: p.ip, port: 80, path: '/screen/', method: 'HEAD', timeout: 1500 }, (res) => {
+        res.resume();
+        finish(res.statusCode >= 200 && res.statusCode < 400);
+      });
+      req.on('error', () => finish(false));
+      req.on('timeout', () => { req.destroy(); finish(false); });
+      req.end();
+    });
+    const result = { available, url: available ? url : '' };
+    this._screenCache.set(key, { at: Date.now(), result });
+    return result;
   }
 
   async motion(id, { action, axis, delta, axes } = {}) {
@@ -942,7 +1080,14 @@ class PrinterService extends EventEmitter {
         id: p.id, kind: 'bambu', ip: p.ip, serial: p.serial, accessCode: p.accessCode, model: p.model,
       });
       try {
-        if (!liveLan) await a.connect();
+        if (!liveLan) {
+          try {
+            await a.connect();
+          } catch (e) {
+            const raw = (e && e.message) || '';
+            throw new Error(`拓竹打印机「${p.name || p.ip}」当前离线或未唤醒（${p.ip}），无法发送切片文件。请唤醒打印机或在设备中心确认在线后再试${raw ? '（' + raw + '）' : ''}`);
+          }
+        }
         return await a.sendJob(filePath, { ...opts, plateIndex, client: liveLan });
       } finally {
         if (!liveLan) { try { await a.disconnect(); } catch (_) { /* 忽略 */ } }
@@ -999,17 +1144,11 @@ class PrinterService extends EventEmitter {
 
   // ------------------------------------------------------------------ 发现
 
-  /** 本机 IPv4 网段，例如 192.168.0 */
+  /** 本机 IPv4 网段，例如 192.168.0（跳过 TUN/VPN 虚拟网卡） */
   _subnet() {
-    const ifs = os.networkInterfaces();
-    for (const name of Object.keys(ifs)) {
-      for (const a of ifs[name] || []) {
-        if (a.family === 'IPv4' && !a.internal) {
-          return a.address.split('.').slice(0, 3).join('.');
-        }
-      }
-    }
-    return '';
+    const { localSubnets } = require('./discovery');
+    const subs = localSubnets();
+    return subs[0] || '';
   }
 
   _probe(host, port, timeout = 420) {
@@ -1131,22 +1270,32 @@ class PrinterService extends EventEmitter {
     });
   }
 
-  /** 从 Bambu Studio 自己的配置里取访问码（用户不用手抄） */
+  /** 从本机 Bambu Studio / OrcaSlicer 配置里取访问码（免登录、不用手抄） */
   _bambuAccessCode(serial) {
+    if (!serial) return '';
     const cands = [];
     if (process.env.APPDATA) {
       cands.push(path.join(process.env.APPDATA, 'BambuStudio', 'BambuStudio.conf'));
       cands.push(path.join(process.env.APPDATA, 'BambuStudioInternal', 'BambuStudio.conf'));
+      cands.push(path.join(process.env.APPDATA, 'OrcaSlicer', 'OrcaSlicer.conf'));
     }
     for (const f of cands) {
       let txt = '';
       try { txt = fs.readFileSync(f, 'utf8'); } catch (_) { continue; }
-      // 形如 "access_code": { "<序列号>": "<8 位访问码>" }
-      const i = txt.indexOf('"access_code"');
-      if (i < 0) continue;
-      const seg = txt.slice(i, i + 2000);
-      const m = new RegExp('"' + serial + '"\\s*:\\s*"([0-9a-fA-F]{6,12})"').exec(seg);
-      if (m) return m[1];
+      try {
+        const parsed = JSON.parse(txt);
+        const map = parsed && parsed.access_code;
+        if (map && typeof map === 'object' && typeof map[serial] === 'string' && map[serial].trim()) {
+          return map[serial].trim();
+        }
+      } catch (_) {
+        // 兼容非严格 JSON 配置文件
+        const i = txt.indexOf('"access_code"');
+        if (i < 0) continue;
+        const seg = txt.slice(i, i + 8000);
+        const m = new RegExp('"' + serial + '"\\s*:\\s*"([0-9a-fA-F]{6,12})"').exec(seg);
+        if (m) return m[1];
+      }
     }
     return '';
   }
@@ -1157,9 +1306,30 @@ class PrinterService extends EventEmitter {
    */
   async discover(opts = {}) {
     const list = await discoverPrinters(opts);
-    const known = new Set(this.list().map((p) => p.ip));
-    // 协议允许免凭据直连的（Moonraker / Anycubic 原生 / OctoPrint）扫描后直接入库，
-    // 用户在设备卡片上就能看到第一次状态；拓竹/闪铸缺访问码或 Check Code，只呈现不自动加。
+    const savedList = this.list();
+    const known = new Set(savedList.map((p) => p.ip));
+
+    // 先为发现到的拓竹补全本机 Bambu Studio / OrcaSlicer 访问码，并自动修正已保存设备的漂移 IP
+    for (const d of list) {
+      if (d.kind === 'bambu' && d.serial) {
+        const code = this._bambuAccessCode(d.serial) || d.accessCode || '';
+        if (code) {
+          d.accessCode = code;
+          d.needs = [];
+          d.autoConnect = true;
+        }
+        const sameSerial = savedList.find((p) => p.kind === 'bambu' && p.serial === d.serial);
+        if (sameSerial && sameSerial.ip !== d.host) {
+          try {
+            await this.update(sameSerial.id, { ip: d.host, ...(code && !sameSerial.accessCode ? { accessCode: code } : {}) });
+            known.add(d.host);
+            d.added = true;
+          } catch (_) { /* 忽略单台更新失败 */ }
+        }
+      }
+    }
+
+    // 协议允许免凭据直连的（Moonraker / Anycubic 原生 / OctoPrint）以及已读到本机访问码的拓竹，扫描后直接入库
     for (const d of list) {
       if (!d.autoConnect || known.has(d.host)) continue;
       try {
@@ -1176,7 +1346,7 @@ class PrinterService extends EventEmitter {
     const connected = new Set(this.snapshot().filter((s) => s.online).map((s) => s.ip));
     return list.map((d) => ({
       ...d,
-      accessCode: d.kind === 'bambu' && d.serial ? (this._bambuAccessCode(d.serial) || d.accessCode || '') : (d.accessCode || ''),
+      accessCode: d.accessCode || '',
       added: known.has(d.host),
       connected: connected.has(d.host),
       id: 'disc:' + d.host,

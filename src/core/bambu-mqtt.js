@@ -61,10 +61,12 @@ class BambuMqtt extends EventEmitter {
     sock.on('error', (e) => {
       this.connected = false;
       this._stopKeepAlive();
-      if (!this._closed) this.emit('error', e);
+      if (!this._closed) this._emitError(e);
     });
     sock.on('timeout', () => {
-      this.emit('error', new Error('连接打印机超时'));
+      this.connected = false;
+      this._stopKeepAlive();
+      if (!this._closed) this._emitError(new Error('连接打印机超时'));
       try { sock.destroy(); } catch (_) { /* 已结束 */ }
     });
     return this;
@@ -73,6 +75,7 @@ class BambuMqtt extends EventEmitter {
   close() {
     this._closed = true;
     this._stopKeepAlive();
+    try { this._sock && this._sock.setTimeout && this._sock.setTimeout(0); } catch (_) { /* 忽略 */ }
     try { this._sock && this._sock.end(); } catch (_) { /* 忽略 */ }
     try { this._sock && this._sock.destroy(); } catch (_) { /* 忽略 */ }
     this._sock = null;
@@ -220,11 +223,17 @@ class BambuMqtt extends EventEmitter {
       const code = body.length > 1 ? body[1] : 0xff;
       if (code !== 0) {
         // 文案保持中性：局域网可能是访问码错/没开局域网模式，云端可能是 token 过期
-        this.emit('error', new Error('打印机拒绝连接（认证失败），返回码 ' + code));
+        this._emitError(new Error('打印机拒绝连接（认证失败），返回码 ' + code));
         this.close();
         return;
       }
       this.connected = true;
+      // 握手成功后必须清除 6s 建连空闲超时，改由 25s MQTT PINGREQ + 75s 保活超时维持长连接，
+      // 否则拓竹空闲/待机超过 6 秒不发报文时会被本机 socket timeout 误判掉线！
+      try {
+        if (this._sock && this._sock.setTimeout) this._sock.setTimeout(75000);
+        if (this._sock && this._sock.setKeepAlive) this._sock.setKeepAlive(true, 15000);
+      } catch (_) { /* 忽略 */ }
       this._startKeepAlive();
       this._write(this._subscribePacket());
       this.emit('connected', { host: this.host, serial: this.serial });

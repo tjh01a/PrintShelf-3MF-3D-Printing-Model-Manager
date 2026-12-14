@@ -9,6 +9,7 @@ import { t as tr } from '../i18n.js';
  */
 import { api } from '../api.js';
 import { escapeHtml, icon } from '../utils.js';
+import { openBambuSendDialog, getActiveBambuPreset, formatBambuPresetSummary } from './bambusend.js';
 
 let pop = null;
 let hideTimer = null;
@@ -112,6 +113,14 @@ function build() {
       if (typeof fn === 'function') fn();
       return;
     }
+    const presetBtn = e.target && e.target.closest ? e.target.closest('[data-qp-bambu-preset]') : null;
+    if (presetBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeQuickPrint();
+      void openBambuSendDialog({ manageOnly: true });
+      return;
+    }
     const btn = e.target && e.target.closest ? e.target.closest('[data-printer-id]') : null;
     if (!btn) return;
     e.preventDefault();
@@ -137,7 +146,7 @@ function renderList(rec, data) {
   if (rec && Number(rec.weightG) > 0) subParts.push(Number(rec.weightG).toFixed(1) + ' g');
 
   const head = '<div class="qprint-head">' +
-    '<strong>' + escapeHtml(tr('一键发送到打印机')) + '</strong>' +
+    '<strong>' + escapeHtml(tr('一键发送到打印机')) + ' <span class="dh-beta" title="发送打印功能仍在开发完善中">BETA</span></strong>' +
     '<small>' + escapeHtml(subParts.join(' · ')) + '</small>' +
   '</div>';
 
@@ -190,7 +199,14 @@ function renderList(rec, data) {
     '</button>';
   }).join('');
 
-  pop.innerHTML = head + '<div class="qprint-list">' + itemsHtml + '</div>';
+  const hasBambu = rows.some((r) => r.p && r.p.kind === 'bambu');
+  const presetFoot = hasBambu
+    ? '<div style="padding:6px 8px 4px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:6px">' +
+        '<small style="font-size:10.5px;color:var(--text-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml('拓竹预设：' + formatBambuPresetSummary(getActiveBambuPreset())) + '</small>' +
+        '<button type="button" class="dh-chip-btn" data-qp-bambu-preset>配置预设</button>' +
+      '</div>'
+    : '';
+  pop.innerHTML = head + '<div class="qprint-list">' + itemsHtml + '</div>' + presetFoot;
 }
 
 function place() {

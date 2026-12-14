@@ -698,6 +698,7 @@ class Services extends EventEmitter {
   printerAdd(cfg) { return this.printers.add(cfg || {}); }
   printerUpdate(id, patch) { return this.printers.update(id, patch || {}); }
   printerRemove(id) { return this.printers.remove(id); }
+  printersReorder(ids) { return this.printers.reorder(ids || []); }
   printerTest(id) { return this.printers.test(id); }
   printerAction(id, cmd) { return this.printers.action(id, cmd); }
   printerSetTemp(id, temps) { return this.printers.setTemp(id, temps || {}); }
@@ -709,10 +710,14 @@ class Services extends EventEmitter {
   printerFiles(id, limit) { return this.printers.listFiles(id, limit); }
   printerStartFile(id, fileName) { return this.printers.startFile(id, fileName); }
   printerKlipperAction(id, opts) { return this.printers.klipperAction(id, opts || {}); }
+  printerProbeScreen(id, force) { return this.printers.probeRemoteScreen(id, !!force); }
   printerSendJob(id, filePath, opts) { return this.printers.sendJob(id, filePath, opts || {}); }
 
   /** 从切片模型库一键发送文件到指定打印机开始打印 */
-  async slicedSendToPrinter({ slicedId, printerId, plateIndex = 1, start = true, useAms } = {}) {
+  async slicedSendToPrinter({
+    slicedId, printerId, plateIndex = 1, start = true,
+    useAms, amsMapping, bedLeveling, flowCalibration, flowCali, timelapse,
+  } = {}) {
     const rec = this.sliced.get(slicedId);
     if (!rec) throw new Error('找不到该切片记录，可能已被移除');
     if (!rec.path || !fs.existsSync(rec.path)) throw new Error('切片源文件不存在：' + (rec.path || ''));
@@ -723,6 +728,10 @@ class Services extends EventEmitter {
       plateIndex: plate,
       start: start !== false,
       useAms: useAms === true,
+      amsMapping: Array.isArray(amsMapping) ? amsMapping : undefined,
+      bedLeveling: bedLeveling !== undefined ? !!bedLeveling : undefined,
+      flowCalibration: (flowCalibration === true || flowCali === true),
+      timelapse: timelapse === true,
     });
     try { await this.sliced.recordSent(rec.id, printer.id, printer.name); } catch (_) { /* 记录历史失败不影响发单 */ }
     return {

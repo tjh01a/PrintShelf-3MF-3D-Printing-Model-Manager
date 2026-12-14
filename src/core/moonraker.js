@@ -113,13 +113,17 @@ class Moonraker {
       for (const e of exts) if (!CORE_OBJECTS.includes(e)) extras.push(e);
     } catch (_) { /* 连 objects/list 都失败时退回核心对象，交给下面的请求报错 */ }
     let cavity = false;
+    let cavityLed = false;
     try {
       const r = await this.get('/printer/objects/list');
       const all = (r && r.result && r.result.objects) || [];
       cavity = all.includes('temperature_sensor cavity');
+      cavityLed = all.includes('led cavity_led');
     } catch (_) { /* 忽略 */ }
 
-    const q = CORE_OBJECTS.concat(extras).join('&') + (cavity ? '&' + encodeURIComponent('temperature_sensor cavity') : '');
+    const q = CORE_OBJECTS.concat(extras).join('&')
+      + (cavity ? '&' + encodeURIComponent('temperature_sensor cavity') : '')
+      + (cavityLed ? '&' + encodeURIComponent('led cavity_led') : '');
     const r = await this.get('/printer/objects/query?' + q);
     if (!r || !r.result || !r.result.status) throw new Error('打印机返回了意外的内容');
     return r.result.status;
@@ -185,7 +189,8 @@ class Moonraker {
   }
 
   setLight(on) {
-    return this.script(on ? 'M355 S1' : 'M355 S0');
+    // 快造 U1 机舱灯对象为 led cavity_led（SET_LED LED=cavity_led WHITE=1/0）
+    return this.script(on ? 'SET_LED LED=cavity_led WHITE=1' : 'SET_LED LED=cavity_led WHITE=0');
   }
 
   home(axes = 'XYZ') {

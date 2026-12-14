@@ -600,6 +600,77 @@ img.detail-hero {
 .about-logo > div { min-width: 0; }
 .about-logo strong { display: block; font-size: 18px; line-height: 1.2; color: var(--text); }
 .about-logo span { display: block; margin-top: 2px; font-size: 12px; color: var(--text-mute); }
+
+/* 关于页：项目简介 + 开源地址 / 作者（版本号之外让人知道这是谁做的、去哪反馈） */
+.about-intro {
+  margin: 10px 0 12px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-dim);
+}
+.about-credit {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.about-credit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.about-credit-k {
+  flex: 0 0 auto;
+  min-width: 60px;
+  font-size: 11.5px;
+  color: var(--text-mute);
+}
+.about-credit-note {
+  font-size: 11px;
+  color: var(--text-mute);
+}
+.about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.about-link:hover { background: var(--accent-soft); border-color: var(--border); }
+.about-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.about-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-link .ico { flex: 0 0 auto; width: 13px; height: 13px; }
+.about-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  font-size: 11px;
+  color: var(--text-mute);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.about-copy:hover { color: var(--text); border-color: var(--accent); }
+.about-copy .ico { width: 12px; height: 12px; }
+@media (max-width: 720px) {
+  /* 窄屏地址会超出，让链接单独占一行并可换行显示 */
+  .about-credit-row { align-items: flex-start; }
+  .about-link span { white-space: normal; word-break: break-all; }
+}
 .privacy-note {
   display: flex;
   align-items: flex-start;

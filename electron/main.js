@@ -108,6 +108,14 @@ if (!app || !protocol || typeof protocol.registerSchemesAsPrivileged !== 'functi
   process.exit(1);
 }
 
+// PrintShelf 为本地模型库与局域网打印机控制工具：强制不走系统 HTTP/SOCKS 代理，
+// 避免后台开启 Clash / 代理软件后导致局域网扫描、设备连接或摄像头流被代理劫持。
+for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+  delete process.env[k];
+}
+process.env.NO_PROXY = '*';
+app.commandLine.appendSwitch('no-proxy-server');
+
 // capture / smoke 是自动化通道：窗口经常处于「被遮挡」或未聚焦状态，
 // Chromium 会把帧与定时器节流（实测 50ms 定时器被拉到 ~1s），导致所有 CSS 过渡
 // 停在起始值、探针量到的是动画第一帧。这里只在这两个通道关掉节流，

@@ -910,8 +910,10 @@ html[data-motion-effective="full"] #detail.is-closing {
   100% { transform: translateX(110%); opacity: 0; }
 }
 
-/* 10.8 卡片左上角勾选框默认隐藏，仅长按唤醒卡片管理模式（bulk-manage-mode / edit-mode）后 Q 弹浮出 */
-body:not(.bulk-manage-mode):not(.edit-mode) #content .card .card-check {
+/* 10.8 卡片左上角勾选框默认隐藏，仅长按唤醒卡片管理模式（bulk-manage-mode / edit-mode）后 Q 弹浮出
+   同时约束 .scan-vortex-ghost .card-check：扫描替身舞台挂在 #content 之外，必须同步强制隐藏，避免最后一秒闪现几帧 */
+body:not(.bulk-manage-mode):not(.edit-mode) #content .card .card-check,
+body:not(.bulk-manage-mode):not(.edit-mode) .scan-vortex-ghost .card-check {
   opacity: 0 !important;
   pointer-events: none !important;
   transform: scale(0.72);
@@ -939,15 +941,18 @@ html[data-motion-effective="full"] .content-grid .card.is-drawn {
   z-index: 4;
   border-color: var(--accent) !important;
   box-shadow:
-    0 12px 24px color-mix(in srgb, var(--accent) 20%, rgba(15, 23, 42, .14)),
-    0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
-  transform: translateY(-6px);
-  transition: transform 300ms cubic-bezier(0.22, 1.28, 0.36, 1),
-              box-shadow 220ms ease-out,
+    0 18px 34px color-mix(in srgb, var(--accent) 26%, rgba(15, 23, 42, .18)),
+    0 0 0 2px var(--accent);
+  transform: translateY(-9px) rotate(-1.6deg);
+  transition: transform 380ms cubic-bezier(0.34, 1.56, 0.64, 1),
+              box-shadow 260ms ease-out,
               border-color 180ms ease-out;
 }
 html[data-motion-effective="full"] .content-grid .card.is-drawn:hover {
-  transform: translateY(-6px);
+  transform: translateY(-9px) rotate(-1.6deg);
+}
+html[data-motion-effective="full"] .content-grid .card.is-drawn .card-img {
+  transform: scale(1.04);
 }
 html[data-motion-effective="reduced"] .content-grid .card.is-drawn {
   border-color: var(--accent) !important;

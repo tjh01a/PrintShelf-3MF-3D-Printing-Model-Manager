@@ -43,7 +43,7 @@ async function requestJson(opts = {}) {
   return { ...r, json };
 }
 
-function probeTcp(host, port, timeout = 350) {
+function probeTcp(host, port, timeout = 350, localAddress = '') {
   return new Promise((resolve) => {
     let done = false;
     const s = new net.Socket();
@@ -52,17 +52,21 @@ function probeTcp(host, port, timeout = 350) {
     s.once('connect', () => finish(true));
     s.once('timeout', () => finish(false));
     s.once('error', () => finish(false));
-    s.connect(port, host);
+    const opts = { host, port };
+    if (localAddress) opts.localAddress = localAddress;
+    s.connect(opts);
   });
 }
 
-function tlsSerial(host, port = 8883, timeout = 1200) {
+function tlsSerial(host, port = 8883, timeout = 1200, localAddress = '') {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (done) return; done = true; resolve(v); };
     let sock;
     try {
-      sock = tls.connect({ host, port, rejectUnauthorized: false, timeout }, () => {
+      const opts = { host, port, rejectUnauthorized: false, timeout };
+      if (localAddress) opts.localAddress = localAddress;
+      sock = tls.connect(opts, () => {
         const c = sock.getPeerCertificate() || {};
         const cn = String((c.subject && c.subject.CN) || '');
         try { sock.destroy(); } catch (_) { /* 忽略 */ }

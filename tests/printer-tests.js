@@ -363,6 +363,55 @@ async function testControlsAndSafety() {
   ok('setFan 拒绝超限转速 120%', await throwsSyncOrReject(() => ps.setFan('m1', 120)));
   ok('打印中禁止回零/轴移动', await throwsSyncOrReject(() => ps.motion('m1', { action: 'home' })));
   ok('startFile 拒绝路径穿越 ..', await throwsSyncOrReject(() => ps.startFile('m1', '../secret.gcode')));
+
+  const multi = ps._normalizeSnapmaker({ id: 'u1', kind: 'snapmaker', name: 'U1', ip: '192.168.0.108' }, {
+    print_stats: { state: 'printing', filename: 'a.gcode' },
+    heater_bed: { temperature: 70, target: 70 },
+    toolhead: { extruder: 'extruder1' },
+    extruder: { temperature: 40, target: 0, extruder_index: 0 },
+    extruder1: { temperature: 235, target: 235 },
+    extruder2: { temperature: 120, target: 85 },
+    extruder3: { temperature: 40, target: 0 },
+  });
+  ok('四喷嘴主温度显示正在工作的 T1（235°/235°）而非常温 T0',
+    multi.temps.nozzle.index === 1 && multi.temps.nozzle.cur === 235 && multi.temps.nozzle.target === 235);
+
+  // ---- 拓竹速度档位与风扇档位（2026-12：spd_lvl 枚举曾被当成百分比，机器显示 3%）----
+  const bCfg = { id: 'b1', kind: 'bambu', name: 'X1C', ip: '192.168.0.9' };
+  const bs = ps._normalizeBambu(bCfg, { print: { spd_lvl: 3 } });
+  ok('拓竹 spd_lvl=3 保留枚举 speed=3，同时给出 speedPct=124',
+    bs.speed === 3 && bs.speedPct === 124, JSON.stringify([bs.speed, bs.speedPct]));
+  const bs2 = ps._normalizeBambu(bCfg, { print: { spd_mag: 166 } });
+  ok('拓竹 spd_mag=166 时 speedPct=166', bs2.speedPct === 166, String(bs2.speedPct));
+  const bs3 = ps._normalizeBambu(bCfg, { print: { cooling_fan_speed: '12' } });
+  ok('拓竹风扇字符串档位 "12" → 80%', bs3.fan === 80, String(bs3.fan));
+
+  // ---- 改名 / 改品牌名不能断开正在跑的连接 ----
+  const store2 = fakeStore({ printers: [{ id: 'm2', kind: 'snapmaker', name: 'U1 旧名', ip: '192.168.1.11', port: 7125, enabled: true }] });
+  const ps2 = new PrinterService({ store: store2 });
+  let dropped = 0;
+  const origDrop = ps2._dropConnection.bind(ps2);
+  ps2._dropConnection = (id) => { dropped++; return origDrop(id); };
+  const upd = await ps2.update('m2', { name: '新名字', brandLabel: '我的快造' });
+  const saved = ps2.list().find((p) => p.id === 'm2');
+  ok('改名 + 改品牌名写盘成功且不断连',
+    upd.name === '新名字' && saved.brandLabel === '我的快造' && dropped === 0,
+    JSON.stringify([saved && saved.name, saved && saved.brandLabel, dropped]));
+
+  // ---- 拖拽排序持久化：漏传 / 未知 ID 也不能丢设备 ----
+  const store3 = fakeStore({
+    printers: [
+      { id: 'a1', kind: 'snapmaker', name: 'A', ip: '10.0.0.1', enabled: true },
+      { id: 'a2', kind: 'snapmaker', name: 'B', ip: '10.0.0.2', enabled: true },
+      { id: 'a3', kind: 'snapmaker', name: 'C', ip: '10.0.0.3', enabled: true },
+    ],
+  });
+  const ps3 = new PrinterService({ store: store3 });
+  const r = await ps3.reorder(['a2', 'a1', 'zz-unknown']);
+  const ids = ps3.list().map((p) => p.id);
+  ok('reorder 按给定顺序重排且不丢设备',
+    r.ok === true && ids[0] === 'a2' && ids[1] === 'a1' && ids[2] === 'a3',
+    JSON.stringify(ids));
 }
 
 // ============================================================ 主流程

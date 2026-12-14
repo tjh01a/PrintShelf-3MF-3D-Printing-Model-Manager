@@ -5,7 +5,7 @@
  */
 const assert = require('assert');
 const catalog = require('../src/core/device-catalog');
-const { decodeMdns, parseServiceName, parseSsdp, mergeRecords, PROBE_PORTS } = require('../src/core/discovery');
+const { decodeMdns, parseServiceName, parseSsdp, mergeRecords, PROBE_PORTS, isLanIpv4, isVirtualAdapterName } = require('../src/core/discovery');
 
 let pass = 0;
 let fail = 0;
@@ -105,6 +105,18 @@ ok('兜底探测端口覆盖五品牌 + 通用协议', () => {
   for (const k of ['anycubic', 'creality', 'bambu', 'snapmaker', 'flashforge']) {
     assert.ok(catalog.BRANDS[k], k + ' 未注册');
   }
+});
+
+ok('排除 TUN/VPN 虚拟网段（198.18.0.x）与虚拟网卡，避免误报 255 台假拓竹', () => {
+  assert.strictEqual(isLanIpv4('198.18.0.2'), false);
+  assert.strictEqual(isLanIpv4('198.19.1.1'), false);
+  assert.strictEqual(isLanIpv4('169.254.1.2'), false);
+  assert.strictEqual(isLanIpv4('100.64.0.1'), false);
+  assert.strictEqual(isLanIpv4('192.168.0.107'), true);
+  assert.strictEqual(isLanIpv4('10.0.0.12'), true);
+  assert.strictEqual(isVirtualAdapterName('Clash'), true);
+  assert.strictEqual(isVirtualAdapterName('vEthernet (WSL)'), true);
+  assert.strictEqual(isVirtualAdapterName('WLAN'), false);
 });
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

@@ -200,7 +200,10 @@ function buildStartPayload(name, opts = {}) {
   }
   const plate = Math.max(1, Math.round(Number(opts.plateIndex) || 1));
   const useAms = opts.useAms === true;
-  const mapping = Array.isArray(opts.amsMapping) && opts.amsMapping.length ? opts.amsMapping : [0];
+  const mapping = Array.isArray(opts.amsMapping) && opts.amsMapping.length
+    ? opts.amsMapping.map((x) => Math.max(-1, Math.min(15, Math.round(Number(x) || 0))))
+    : [0];
+  const flowCali = opts.flowCalibration === true || opts.flowCali === true;
   return {
     print: {
       sequence_id: seq,
@@ -217,9 +220,12 @@ function buildStartPayload(name, opts = {}) {
       bed_type: String(opts.bedType || 'auto'),
       bed_levelling: opts.bedLeveling !== false,
       timelapse: opts.timelapse === true,
-      flow_calibration: opts.flowCalibration === true,
-      ams_mapping: mapping,
-      ams_mapping2: mapping.map((slot) => ({ ams_id: 0, slot_id: Number(slot) || 0 })),
+      flow_calibration: flowCali,
+      flow_cali: flowCali,
+      ams_mapping: useAms ? mapping : [-1],
+      ams_mapping2: useAms
+        ? mapping.map((slot) => ({ ams_id: 0, slot_id: Math.max(0, Number(slot) || 0) }))
+        : [],
     },
   };
 }

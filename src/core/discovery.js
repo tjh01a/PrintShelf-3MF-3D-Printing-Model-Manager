@@ -219,11 +219,14 @@ function ssdpDiscover(timeoutMs = 3200) {
       let kind = catalog.inferBrand(usn + ' ' + server + ' ' + devName + ' ' + devModel);
       if (/bambulab-com:device:3dprinter/.test(st + usn)) kind = 'bambu';
       if (!kind) kind = 'unknown';
+      const rawUsn = String(h.usn || '').trim();
+      const serial = (kind === 'bambu' && /^[0-9A-Z]{12,20}$/i.test(rawUsn)) ? rawUsn : '';
       out.push(newRecord(host, {
-        kind, name: devName || (kind === 'bambu' ? 'Bambu Lab' : host),
+        kind, name: devName || (kind === 'bambu' ? (serial ? '拓竹 ' + serial.slice(-3) : 'Bambu Lab') : host),
         model: devModel, port: kind === 'bambu' ? 8883 : 0,
+        serial,
         protocol: kind === 'bambu' ? 'Bambu LAN · MQTT/FTPS' : 'SSDP',
-        sources: ['ssdp'], confidence: kind === 'unknown' ? 'low' : 'medium',
+        sources: ['ssdp'], confidence: kind === 'unknown' ? 'low' : (serial ? 'high' : 'medium'),
         extra: { ssdp: h },
       }));
     });
@@ -245,18 +248,53 @@ function ssdpDiscover(timeoutMs = 3200) {
   });
 }
 
-function localSubnets() {
-  const out = [];
-  for (const list of Object.values(os.networkInterfaces())) {
+function isLanIpv4(ip) {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(String(ip || ''));
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  // 排除代理 TUN/Fake-IP（198.18.0.0/15）、APIPA（169.254/16）、CGNAT/Tailscale（100.64/10）与回环
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 127 || a === 0) return false;
+  // 仅扫描局域网私有网段（RFC 1918）
+  if (a === 192 && b === 168) return true;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+function isVirtualAdapterName(name) {
+  return /(?:clash|mihomo|sing-?box|meta|utun|\btun\d*\b|\btap\d*\b|wireguard|tailscale|zerotier|vethernet|wsl|vmware|virtualbox|vbox|docker|hyper-?v|loopback|nordlynx|wintun)/i.test(String(name || ''));
+}
+
+function lanInterfaces() {
+  const preferred = [];
+  const fallback = [];
+  const seenPref = new Set();
+  const seenFall = new Set();
+  for (const [ifName, list] of Object.entries(os.networkInterfaces())) {
+    const virtual = isVirtualAdapterName(ifName);
     for (const a of list || []) {
       if (a.family !== 'IPv4' || a.internal) continue;
       const ip = String(a.address || '');
-      if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) continue;
+      if (!isLanIpv4(ip)) continue;
       const base = ip.split('.').slice(0, 3).join('.');
-      if (!out.includes(base)) out.push(base);
+      if (virtual) {
+        if (!seenFall.has(base)) { seenFall.add(base); fallback.push({ base, address: ip, name: ifName }); }
+      } else if (!seenPref.has(base)) {
+        seenPref.add(base);
+        preferred.push({ base, address: ip, name: ifName });
+      }
     }
   }
+  const out = preferred.length ? preferred : fallback;
   return out.slice(0, 4);
+}
+
+function localSubnets() {
+  return lanInterfaces().map((x) => x.base);
 }
 
 function arpHosts() {
@@ -270,7 +308,7 @@ function arpHosts() {
   } catch (_) { return []; }
 }
 
-async function identifyHost(host, ports, hints = {}) {
+async function identifyHost(host, ports, hints = {}, localAddress = '') {
   const out = [];
   const has = (p) => ports.includes(p);
   const hintText = `${hints.name || ''} ${hints.model || ''} ${hints.brand || ''} ${hints.txt || ''}`;
@@ -368,11 +406,12 @@ async function identifyHost(host, ports, hints = {}) {
     }
   }
 
-  if (has(8883)) {
+  if (has(8883) || has(990)) {
     // 拓竹嵌入式 TLS 握手实测要 3s 左右（默认 1.2s 只够连上 TCP，读不到证书 CN），
-    // CN 就是序列号；读不到序列号就没法从 Bambu Studio 配置里自动补访问码。
-    const serial = await tlsSerial(host, 8883, 6000);
-    if (serial || has(990) || catalog.inferBrand(hintText) === 'bambu') {
+    // CN 就是序列号；即使 8883 端口初扫超时但 990（FTPS）已响应，也要补测 8883 TLS 证书。
+    // 注意：不能只凭裸端口建连就判为拓竹，必须拿到证书序列号或 SSDP/mDNS 品牌证据，避免 TUN 虚拟网卡误报。
+    const serial = await tlsSerial(host, 8883, 6000, localAddress);
+    if (serial || catalog.inferBrand(hintText) === 'bambu') {
       out.push(newRecord(host, {
         kind: 'bambu', name: hints.name || (serial ? ('拓竹 ' + serial.slice(-3)) : '拓竹（需访问码）'),
         model: hints.model || 'Bambu Lab', port: 8883, ports: [8883, 990].filter((p) => has(p) || p === 8883),
@@ -384,16 +423,19 @@ async function identifyHost(host, ports, hints = {}) {
   return out;
 }
 
-async function portScan(timeoutMs = 350, concurrency = 64) {
-  const subnets = localSubnets();
+async function portScan(timeoutMs = 350, concurrency = 32) {
+  const ifaces = lanInterfaces();
+  const baseToLocal = new Map(ifaces.map((x) => [x.base, x.address]));
+  const subnets = ifaces.map((x) => x.base);
   const hosts = [];
   for (const base of subnets) {
     for (let i = 1; i <= 254; i++) hosts.push(base + '.' + i);
   }
   if (!hosts.length) return [];
-  // ARP 表里的地址优先，先扫它们，能更快出结果；剩余地址作为兜底。
-  const arp = arpHosts().filter((h) => subnets.some((b) => h.startsWith(b + '.')));
-  const ordered = [...new Set([...arp, ...hosts])];
+  // ARP 表里的真实局域网邻居优先扫描，并给足 700ms 超时（拓竹 Wi-Fi 芯片偶发响应较慢）
+  const arpList = arpHosts().filter((h) => subnets.some((b) => h.startsWith(b + '.')));
+  const arpSet = new Set(arpList);
+  const ordered = [...new Set([...arpList, ...hosts])];
   const result = [];
   let idx = 0;
   const worker = async () => {
@@ -401,11 +443,14 @@ async function portScan(timeoutMs = 350, concurrency = 64) {
       const i = idx++;
       if (i >= ordered.length) return;
       const host = ordered[i];
+      const base = host.split('.').slice(0, 3).join('.');
+      const localAddr = baseToLocal.get(base) || '';
+      const hostTimeout = arpSet.has(host) ? Math.max(timeoutMs, 700) : timeoutMs;
       const open = [];
       await Promise.all(PROBE_PORTS.map(async (port) => {
-        if (await probeTcp(host, port, timeoutMs)) open.push(port);
+        if (await probeTcp(host, port, hostTimeout, localAddr)) open.push(port);
       }));
-      if (open.length) result.push({ host, ports: open });
+      if (open.length) result.push({ host, ports: open, localAddress: localAddr });
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, worker));
@@ -418,7 +463,7 @@ async function portScan(timeoutMs = 350, concurrency = 64) {
  */
 async function discoverPrinters(opts = {}) {
   const timeout = Math.max(150, Math.min(1200, Number(opts.timeout) || 320));
-  const concurrency = Math.max(16, Math.min(128, Number(opts.concurrency) || 64));
+  const concurrency = Math.max(16, Math.min(64, Number(opts.concurrency) || 32));
   const startedAt = Date.now();
   const [mdns, ssdp] = await Promise.all([mdnsDiscover(3600), ssdpDiscover(3200)]);
   const byHostHints = new Map();
@@ -445,21 +490,14 @@ async function discoverPrinters(opts = {}) {
   }
 
   const scanned = await portScan(timeout, concurrency);
-  const existing = new Set(records.map((r) => r.host));
-  await Promise.all(scanned.map(async ({ host, ports }) => {
+  await Promise.all(scanned.map(async ({ host, ports, localAddress }) => {
     let found = [];
-    try { found = await identifyHost(host, ports, byHostHints.get(host) || {}); } catch (_) { /* 忽略单机 */ }
-    if (!found.length && !existing.has(host)) {
-      found = [newRecord(host, {
-        kind: 'unknown', name: '未知设备', port: ports[0], ports,
-        protocol: '开放端口: ' + ports.join(', '), sources: ['port'],
-        confidence: 'low', extra: { openPorts: ports },
-      })];
-    }
-    records.push(...found);
+    try { found = await identifyHost(host, ports, byHostHints.get(host) || {}, localAddress); } catch (_) { /* 忽略单机 */ }
+    // 不再把无法确认协议的裸端口主机作为「未知设备」塞进列表，彻底避免代理/TUN 模式下刷出 200+ 条噪音
+    if (found.length) records.push(...found);
   }));
 
-  const merged = mergeRecords(records);
+  const merged = mergeRecords(records).filter((r) => r.kind && r.kind !== 'unknown');
   // 端口探测只保留“有证据”的；纯未知开放端口仍列出，但标 low，不自动连。
   for (const r of merged) {
     r.elapsedMs = Date.now() - startedAt;
@@ -471,5 +509,5 @@ async function discoverPrinters(opts = {}) {
 
 module.exports = {
   discoverPrinters, mergeRecords, decodeMdns, parseSsdp, parseServiceName,
-  identifyHost, localSubnets, PROBE_PORTS, MDNS_TYPES,
+  identifyHost, localSubnets, isLanIpv4, isVirtualAdapterName, PROBE_PORTS, MDNS_TYPES,
 };

@@ -93,15 +93,15 @@ function memberRow(g, m, isKeeper) {
   const reasons = (isKeeper && g.keeperReasons && g.keeperReasons.length)
     ? tr('<span class="muted dup-reasons">推荐保留：') + esc(g.keeperReasons.join('、')) + '</span>' : '';
   const trashed = m.aliasState === 'trashed';
-  return '<article class="dup-item dup-pick' + (isKeeper ? ' is-keeper' : '') + '" data-id="' + esc(m.id) + '">' +
-    '<label class="dup-radio" title="' + esc(tr('设为保留的主记录')) + '">' +
+  return '<article class="dup-item dup-pick' + (isKeeper ? ' is-keeper' : '') + '" data-id="' + esc(m.id) + '" data-act="sp-pick" data-group="' + esc(g.key) + '">' +
+    '<label class="dup-radio" title="' + esc(tr('点击设为保留文件')) + '">' +
       '<input type="radio" name="pick-' + esc(g.key) + '"' + (isKeeper ? ' checked' : '') +
         ' data-act="sp-pick" data-group="' + esc(g.key) + '" data-id="' + esc(m.id) + '">' +
       '<span class="dup-radio-dot"></span></label>' +
     '<img class="dup-thumb" src="' + thumb(m) + '" alt="">' +
     '<div class="dup-info">' +
       '<div class="dup-name">' + esc(shortName(m)) + role +
-        (isKeeper ? tr('<span class="badge badge-dup">保留</span>') : '') +
+        '<span class="badge badge-dup dup-keep-badge"' + (isKeeper ? '' : ' hidden') + '>' + esc(tr('保留')) + '</span>' +
         (trashed ? tr('<span class="badge">文件已进回收站</span>') : '') + '</div>' +
       '<div class="mono dup-path" title="' + esc(m.path || '') + '">' + pathHtml(m.path) + '</div>' +
       '<div class="muted">' + (m.size != null ? fmtBytes(m.size) : '—') +
@@ -151,29 +151,20 @@ function groupCard(g) {
   const newest = isVariant ? newestMember(g) : null;
   const rows = g.members.map((m) => memberRow(g, m, m.id === keeperId)).join('');
   const note = isExact
-    ? tr('每组的文件内容一模一样，可以放心合并。')
+    ? tr('这组文件内容完全一样，点击卡片可改选保留哪 1 份，其余可直接移入回收站。')
     : (isVariant
-      ? tr('这些文件的缩略图一致，通常是同一个模型复制、缩放或换颜色后重新导出的版本；合并前仍建议看一眼缩略图。')
-      : tr('文件名与体积相近，但不保证内容相同，请谨慎处理。'));
+      ? tr('这组模型缩略图相同，通常是同一款的不同版本。点击卡片可改选要保留的那 1 份，确认后点右侧按钮清理。')
+      : tr('文件名与体积相近，请先看缩略图确认，再决定保留哪 1 份。'));
   return '<section class="dup-group' + (isExact ? '' : ' similar') + '" data-group="' + esc(g.key) + '">' +
     '<div class="dup-group-head">' +
       '<span class="badge' + cls + '">' + icon(isExact ? 'i-copy' : 'i-layers') + esc(label) + '</span>' +
       tr('<span class="muted">共 ') + g.members.length + tr(' 个文件</span>') +
-      (g.freedBytes ? tr('<span class="muted">合并后可释放约 ') + esc(fmtBytes(g.freedBytes)) + '</span>' : '') +
+      (g.freedBytes ? tr('<span class="muted">清理后可释放约 ') + esc(fmtBytes(g.freedBytes)) + '</span>' : '') +
       '<span class="spacer"></span>' +
-      (isVariant && newest
-        ? '<button type="button" class="btn btn-ghost btn-sm" data-act="sp-keep-new" data-group="' + esc(g.key) +
-          '" data-keep="' + esc(newest.id) + '" title="' + esc(tr('保留文件修改时间最新的这一份，把其余旧版本移入系统回收站；会先弹确认框。')) + '">' +
-          icon('i-trash') + tr('<span>保留最新 · 删旧版</span></button>')
-        : '') +
-      '<button type="button" class="btn btn-ghost btn-sm" data-act="sp-merge" data-group="' + esc(g.key) + '" title="' + esc(tr('其余文件降为这个主记录的「副本」，不再出现在列表里；磁盘文件保持不动')) + '">' +
-        icon('i-copy') + tr('<span>合并 · 只标为副本</span></button>') +
-      '<button type="button" class="btn btn-primary btn-sm" data-act="sp-merge-trash" data-group="' + esc(g.key) + '" title="' + esc(tr('其余文件降为副本，并把它们的文件移入系统回收站')) + '">' +
-        icon('i-trash') + tr('<span>合并并移入回收站</span></button>') +
-      (isVariant ? '' :
-        '<button type="button" class="btn btn-ghost btn-sm danger" data-act="sp-trash-group" data-ids="' + esc(g.members.map((m) => m.id).join(',')) + '">' +
-          icon('i-trash') + tr('<span>整组移入回收站</span></button>')
-      ) +
+      '<button type="button" class="btn btn-primary btn-sm" data-act="sp-merge-trash" data-group="' + esc(g.key) + '" title="' + esc(tr('保留本组推荐（或你手动选中）的那 1 份文件，把其余重复文件移入系统回收站')) + '">' +
+        icon('i-trash') + tr('<span>保留推荐，其他移入回收站</span></button>') +
+      '<button type="button" class="btn btn-ghost btn-sm danger" data-act="sp-trash-group" data-ids="' + esc(g.members.map((m) => m.id).join(',')) + '" title="' + esc(tr('把本组所有文件（含本体和重复文件）全部移入系统回收站')) + '">' +
+        icon('i-trash') + tr('<span>整组移入回收站</span></button>') +
     '</div>' +
     '<p class="dup-note">' + esc(note) + '</p>' +
     '<div class="dup-items">' + rows + '</div></section>';
@@ -228,12 +219,12 @@ async function renderDuplicates() {
   const totalBytes = shownGroups.reduce((s, g) => s + (Number(g.freedBytes) || 0), 0);
   setSpecialMeta(shownGroups.length, fileCount);
   let out = '<div class="special-head"><div class="special-head-main">' +
-    tr('<h2>重复文件</h2><p>每组选一条作为主记录，其余降为它的「副本」：不再占列表、不重复计数，备注和打印记录都会保留。</p>') +
+    tr('<h2>重复文件</h2><p>每组已自动推荐保留 1 份完整文件（也可点击卡片改选），其余重复文件可直接移入系统回收站释放空间。</p>') +
     '<p class="muted">' + tr('共 ') + shownGroups.length + tr(' 组 · ') + fileCount + tr(' 个文件 · ') +
       tr('可释放约 ') + esc(fmtBytes(totalBytes)) + '</p></div>' +
     (exact.length
       ? '<button type="button" class="btn btn-primary btn-sm" data-act="sp-merge-all" data-ids="' + esc(exact.map((g) => g.key).join('|')) + '">' +
-        icon('i-trash') + tr('<span>一键合并全部完全重复（') + aliasCount + tr(' 个 · 约 ') + esc(fmtBytes(exactBytes)) + '）</span></button>'
+        icon('i-trash') + tr('<span>一键保留推荐，其他移入回收站（') + aliasCount + tr(' 个 · 约 ') + esc(fmtBytes(exactBytes)) + '）</span></button>'
       : '') +
     '</div>';
   out += exact.map(groupCard).join('');
@@ -288,20 +279,25 @@ async function renderVariants() {
     if ((running || pending) && !shapeTimer) shapeTimer = setInterval(() => { if (state.contentMode === 'variants') refreshSpecial('variants'); else stopShapePolling(); }, 2500);
     return;
   }
+  const variantGroups = groups.map((list) => ({
+    key: 'variant:' + list[0].variantGroup,
+    kind: 'variant',
+    members: list.map((m) => Object.assign({ reasons: [] }, m)),
+    keeperId: (list.find((x) => x.variantRole === 'base') || list[0]).id,
+    keeperReasons: [tr('最早入库的那一个')],
+    freedBytes: list.slice(1).reduce((s, m) => s + (Number(m.size) || 0), 0),
+  }));
+  const variantAliasCount = variantGroups.reduce((s, g) => s + g.members.length - 1, 0);
+  const variantBytes = variantGroups.reduce((s, g) => s + (Number(g.freedBytes) || 0), 0);
   let out = '<div class="special-head"><div class="special-head-main">' +
-    tr('<h2>同款变体</h2><p>按缩略图比对得出的结果，不看文件名和几何形状。') +
-    tr('<b>缩略图相同</b>通常是同一模型的不同版本；合并前仍建议看一眼缩略图。</p>') + statusHtml + '</div></div>';
-  out += groups.map((list) => {
-    const g = {
-      key: 'variant:' + list[0].variantGroup,
-      kind: 'variant',
-      members: list.map((m) => Object.assign({ reasons: [] }, m)),
-      keeperId: (list.find((x) => x.variantRole === 'base') || list[0]).id,
-      keeperReasons: [tr('最早入库的那一个')],
-      freedBytes: list.slice(1).reduce((s, m) => s + (Number(m.size) || 0), 0),
-    };
-    return groupCard(g);
-  }).join('');
+    tr('<h2>同款变体</h2><p>缩略图相同的模型通常是同一款的不同版本（例如改色、缩放或微调）。每组已默认推荐保留 1 份，点击任意卡片即可改选想留下的那 1 份，其余直接移入回收站。</p>') +
+    statusHtml + '</div>' +
+    (variantGroups.length
+      ? '<button type="button" class="btn btn-primary btn-sm" data-act="sp-merge-all" data-ids="' + esc(variantGroups.map((g) => g.key).join('|')) + '">' +
+        icon('i-trash') + tr('<span>一键保留推荐，其他移入回收站（') + variantAliasCount + tr(' 个 · 约 ') + esc(fmtBytes(variantBytes)) + '）</span></button>'
+      : '') +
+    '</div>';
+  out += variantGroups.map(groupCard).join('');
   content.innerHTML = out;
   if ((running || pending) && !shapeTimer) shapeTimer = setInterval(() => { if (state.contentMode === 'variants') refreshSpecial('variants'); else stopShapePolling(); }, 2500);
 }
@@ -370,7 +366,7 @@ async function trashOne(id) {
       emitToast('error', (r.failed[0] && r.failed[0].error) || tr('移入回收站失败'));
     } else {
       emitToast('success', tr('已移入回收站'));
-      await refreshSpecial('duplicates');
+      await refreshSpecial(state.contentMode === 'variants' ? 'variants' : 'duplicates');
     }
   } catch (e) { toastErr(e); }
 }
@@ -390,7 +386,7 @@ async function trashGroup(idsStr) {
       emitToast('error', r.failed.length + tr(' 个文件移入回收站失败'));
     } else {
       emitToast('success', tr('已移入回收站'));
-      await refreshSpecial('duplicates');
+      await refreshSpecial(state.contentMode === 'variants' ? 'variants' : 'duplicates');
     }
   } catch (e) { toastErr(e); }
 }
@@ -403,7 +399,7 @@ function linesForMerge(selection) {
     if (!g) continue;
     const keepId = selection[key];
     const keep = g.members.find((m) => m.id === keepId);
-    lines.push(tr('保留「') + shortName(keep || {}) + tr('」，其余 ') + (g.members.length - 1) + tr(' 个降为副本'));
+    lines.push(tr('保留「') + shortName(keep || {}) + tr('」，其余 ') + (g.members.length - 1) + tr(' 个移入回收站'));
     n += g.members.length - 1;
     if (lines.length >= 8) break;
   }
@@ -432,20 +428,11 @@ async function doMerge(keys, trash, opts = {}) {
   const keepNewest = !!opts.keepNewest;
   const keepName = keepNewest ? shortName((groupIndex.get(keys[0]) || {}).members.find((m) => m.id === selection[keys[0]])) : '';
   const ok = await confirmDialog({
-    title: keepNewest ? tr('保留最新 · 删除旧版') : (trash ? tr('合并并移入回收站') : tr('合并 · 只标为副本')),
-    message: keepNewest
-      ? tr('将保留「') + keepName + tr('」（文件修改时间最新），其余 ') + n + tr(' 个旧版本降为副本，并把旧文件移入系统回收站（约 ') + esc(fmtBytes(freed)) + tr('）。如果系统回收站不可用，会保留文件、只标为副本，不会直接删除。')
-      : (trash
-        ? tr('共 ') + groupCount + tr(' 组：保留 ') + groupCount + tr(' 个主记录，其余 ') + n + tr(' 个降为副本，并把它们的文件移入系统回收站（约 ') + esc(fmtBytes(freed)) + tr('）。如果系统回收站不可用，会保留文件、只标为副本，不会直接删除。')
-        : tr('共 ') + groupCount + tr(' 组：保留 ') + groupCount + tr(' 个主记录，其余 ') + n + tr(' 个降为副本。磁盘文件不动。')),
-    detail: (keepNewest
-      ? tr('“最新版本”按文件修改时间判断，不看文件名。删除的是旧版本文件，不是整组；确认后可在系统回收站还原。')
-      : tr('保留规则：优先留有缩略图、备注、打印记录的那份，其次留最早入库的。可在每组里手动改选。'))
-      + (trash
-        ? tr('副本的备注和打印记录会保留在主记录的详情页。软件只能解除副本关系，不能把文件从回收站取回；要还原请到系统回收站操作。')
-        : tr('副本的备注和打印记录会保留在主记录的详情页，随时可以解除。')),
+    title: groupCount > 1 ? tr('一键保留推荐，其他移入回收站') : tr('保留推荐，其他移入回收站'),
+    message: tr('共 ') + groupCount + tr(' 组：保留 ') + groupCount + tr(' 个推荐文件，其余 ') + n + tr(' 个重复文件移入系统回收站（约释放 ') + esc(fmtBytes(freed)) + tr('）。'),
+    detail: tr('保留规则：优先保留有缩略图、备注、打印记录的那份（也可先在每组里点击卡片改选）。移入系统回收站后如需还原，可在系统回收站找回。'),
     items: lines, danger: !!trash,
-    confirmText: keepNewest ? tr('保留最新 · 删旧版') : (trash ? tr('合并并移入回收站') : tr('合并')),
+    confirmText: groupCount > 1 ? tr('一键清理重复文件') : tr('保留推荐并清理'),
   });
   if (!ok) return;
   mergeBusy = true;
@@ -541,6 +528,8 @@ function pick(d) {
     row.classList.toggle('is-keeper', on);
     const radio = row.querySelector('input[type="radio"]');
     if (radio) radio.checked = on;
+    const badge = row.querySelector('.dup-keep-badge');
+    if (badge) badge.hidden = !on;
   }
 }
 

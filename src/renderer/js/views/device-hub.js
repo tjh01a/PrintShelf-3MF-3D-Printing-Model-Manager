@@ -13,6 +13,9 @@ import { escapeHtml, icon } from '../utils.js';
 import { setState } from '../state.js';
 import { confirmDialog } from '../components/modal.js';
 import { openBambuAccount } from '../components/bambuaccount.js';
+import { openBambuSendDialog, resolveBambuSendOpts } from '../components/bambusend.js';
+import { openMenu } from '../components/menu.js';
+import { effectiveLevel } from '../components/motion.js';
 
 const BETA_TIP = '未经过实机验证，协议基于公开资料/社区实现';
 
@@ -51,6 +54,7 @@ let scanResults = null;
 let scanning = false;
 let scanNote = '';
 let modal = null;
+let brandModal = null;
 let pollTimer = null;
 let camTimer = null;
 let camEpoch = 0;
@@ -66,18 +70,33 @@ let camPaused = false;
 let camRotate = 0;
 let camMirror = false;
 let camFullscreen = false;
+let screenFullscreen = false;
+let screenReloadNonce = 0;
 let libModal = null;
 const onboardFiles = new Map();
 const chartCache = new Map();
+const screenProbeCache = new Map();
 const sliderTimers = new Map();
 const localSpeed = new Map();
 const localFan = new Map();
 const localLight = new Map();
+// 用户正在拖速度滑块时不要被 3 秒轮询把数值抢回去（否则手感像卡住）
+let speedDragging = false;
 const unlockedPrinters = new Set();
 let lockAnimId = '';
 
+let renamingId = '';
+
 function isPrinterUnlocked(id) {
   return !!id && unlockedPrinters.has(id);
+}
+
+function lightIconSvg(on) {
+  return `<svg class="dh-light-svg" viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9 18h6"/>
+    <path d="M10 22h4"/>
+    <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>
+  </svg>`;
 }
 
 function lockIconSvg() {
@@ -94,6 +113,35 @@ function statusOf(id) {
 
 function brandOf(kind) {
   return BRANDS.find((b) => b.id === kind) || { id: kind, label: kind || '未知设备', beta: true };
+}
+
+/** 拓竹 spd_lvl 是档位枚举，映射成真实百分比；spd_mag 才是机器自己给的百分比 */
+const BAMBU_SPEED_PCT = { 1: 50, 2: 100, 3: 124, 4: 166 };
+const BAMBU_LVL_BY_PCT = { 50: '静音', 100: '标准', 124: '运动', 166: '狂暴' };
+
+/**
+ * 统一速度百分比口径。
+ * 后端已经尽量给 speedPct；旧报文/旧配置只有枚举 speed 时在这里兜住，
+ * 否则拓竹「运动档」会被当成 3% 画出来（本次修复的核心 bug）。
+ */
+function resolveSpeedPct(p, st) {
+  if (st && st.speedPct != null && Number(st.speedPct) > 0) return Math.round(Number(st.speedPct));
+  if (p && p.kind === 'bambu' && st && st.speed != null) {
+    const mapped = BAMBU_SPEED_PCT[Number(st.speed)];
+    if (mapped) return mapped;
+  }
+  if (st && st.speed != null && Number(st.speed) >= 50) return Math.round(Number(st.speed));
+  return localSpeed.get(p && p.id) || 100;
+}
+
+/** 拓竹只有 4 个离散档位，标签要说人话：运动 124%，而不是光秃秃的数字 */
+function bambuSpeedLabel(pct) {
+  const name = BAMBU_LVL_BY_PCT[Math.round(Number(pct))];
+  return name ? `${name} ${Math.round(Number(pct))}%` : `${Math.round(Number(pct) || 0)}%`;
+}
+/** 预设按钮旁边那枚「当前值」胶囊：加个前缀，避免和已经高亮的同名按钮看起来重复 */
+function bambuSpeedNowText(pct) {
+  return '当前 ' + bambuSpeedLabel(pct);
 }
 
 function isBeta(p, st) {
@@ -306,15 +354,19 @@ function filteredDevices() {
 
 function cardTempText(st, online) {
   if (!online || !st || !st.temps) return '—';
-  const nz = st.temps.nozzle ? fmtTemp(st.temps.nozzle.cur) : '—';
+  const nzObj = st.temps.nozzle;
+  const nz = nzObj ? fmtTemp(nzObj.cur) : '—';
+  const nzTag = (nzObj && nzObj.index != null) ? ('T' + nzObj.index) : '喷头';
   const bd = st.temps.bed ? fmtTemp(st.temps.bed.cur) : '—';
-  return `喷头 ${nz}° · 热床 ${bd}°`;
+  return `${nzTag} ${nz}° · 热床 ${bd}°`;
 }
 
 // ------------------------------------------------------------------ 渲染
 
 function paint() {
   if (!hub || hub.hidden) return;
+  // 拖拽排序期间整块重画会把浮起的卡片和设备列表一起销毁，5 秒轮询也会打断手势
+  if (isReordering) return;
   const online = devices.filter((p) => {
     const s = statusOf(p.id);
     return s && s.online !== false;
@@ -382,12 +434,16 @@ function paint() {
     </div>
     ${scanResults ? renderDiscover() : ''}
     ${modal ? renderModal() : ''}
+    ${brandModal ? renderBrandModal() : ''}
     ${libModal ? renderLibraryModal() : ''}
     ${camFullscreen ? renderCamLightbox() : ''}
+    ${screenFullscreen ? renderScreenLightbox() : ''}
   `;
   applyCameraTransform();
   restoreCameraFrame();
-  loadMiniChart(selectedId);
+  const curDev = selectedDevice();
+  if (curDev && curDev.kind === 'snapmaker') loadRemoteScreenProbe(curDev.id);
+  else loadMiniChart(selectedId);
   // 不要 force：状态轮询每 5 秒会重画，强制重启会一直打断正在取的那一帧。
   startCameraLoop();
 }
@@ -470,25 +526,31 @@ function renderStage() {
 
   const heads = Array.isArray(temps.heads) ? temps.heads : [];
   const isPrintingNow = ['printing', 'preparing', 'busy'].includes(st.state);
-  const speedPct = (st.speed != null && Number(st.speed) > 0)
-    ? Math.round(Number(st.speed))
-    : (localSpeed.get(p.id) || 100);
+  const speedPct = resolveSpeedPct(p, st);
   const fanPct = (st.fan != null && Number.isFinite(Number(st.fan)))
     ? Math.round(Number(st.fan))
     : (localFan.get(p.id) || 0);
-  const isLightOn = !!localLight.get(p.id);
+  const isLightOn = (typeof st.light === 'boolean') ? st.light : !!localLight.get(p.id);
   const speedPresets = p.kind === 'bambu'
     ? [[50, '静音 50%'], [100, '标准 100%'], [124, '运动 124%'], [166, '狂暴 166%']]
     : [[50, '50%'], [75, '75%'], [100, '100%'], [125, '125%'], [150, '150%']];
   const cachedFiles = onboardFiles.get(p.id) || null;
   const cachedChart = chartCache.get(p.id);
 
+  const isRenaming = renamingId === p.id;
   return `<div class="dh-stage-head">
     <div class="dh-stage-title">
-      <h2>${escapeHtml(p.name || p.ip)} ${betaBadge(p, st)}</h2>
+      ${isRenaming
+    ? `<div class="dh-rename-row">
+        <input class="dh-input dh-rename-input" id="dh-rename-input" value="${escapeHtml(p.name || '')}" placeholder="输入打印机名称" maxlength="60" autocomplete="off">
+        <button class="dh-btn primary" data-act="rename-save">保存</button>
+        <button class="dh-btn ghost" data-act="rename-cancel">取消</button>
+      </div>`
+    : `<h2><span class="dh-stage-name-editable" data-act="rename-start" role="button" tabindex="0" title="点击修改打印机名称">${escapeHtml(p.name || p.ip)}</span>${betaBadge(p, st)}</h2>`}
       <div class="dh-sub">${escapeHtml(st.brandLabel || brandOf(p.kind).label)}${model ? ' · ' + escapeHtml(model) : ''} · ${escapeHtml(p.ip)}${p.port ? ':' + p.port : ''}</div>
     </div>
     <div class="dh-stage-actions">
+      ${caps.setLight ? `<button class="dh-light-btn ${isLightOn ? 'is-on' : ''}" data-act="light" aria-pressed="${isLightOn ? 'true' : 'false'}" title="${isLightOn ? '关闭机舱灯' : '开启机舱灯'}" ${!online ? 'disabled' : ''}>${lightIconSvg(isLightOn)}</button>` : ''}
       <button class="dh-lock-btn ${unlocked ? 'is-unlocked' : 'is-locked'} ${lockAnimId === p.id ? 'is-pop' : ''}" data-act="toggle-lock" aria-pressed="${unlocked ? 'true' : 'false'}" title="${unlocked ? '已解锁，点击重新锁定以防止误触' : '已锁定防误触（仅看监控），点击解锁后可调节参数'}">
         ${lockIconSvg()}<span>${unlocked ? '已解锁' : '已锁定'}</span>
       </button>
@@ -520,7 +582,7 @@ function renderStage() {
       <div class="dh-section-title"><span>温度</span><em>当前 / 目标</em></div>
       <div class="dh-metrics">
         <div class="dh-metric">
-          <div class="dh-metric-top"><span>喷头</span><i>NOZZLE</i></div>
+          <div class="dh-metric-top"><span id="dh-nozzle-label">${nozzle.index != null ? ('喷头 T' + nozzle.index) : '喷头'}</span><i id="dh-nozzle-tag">${nozzle.index != null ? ('NOZZLE T' + nozzle.index) : 'NOZZLE'}</i></div>
           <div class="dh-metric-val"><b id="dh-nozzle-cur">${fmtTemp(nozzle.cur)}</b><small>°C</small><i style="font-style:normal;font-size:10px;color:var(--text-mute)">/ <span id="dh-nozzle-target">${fmtTemp(nozzle.target)}</span>°</i></div>
           <div class="dh-metric-track hot"><i id="dh-nozzle-bar" style="width:${Math.min(100, (Number(nozzle.cur) || 0) / 3)}%"></i></div>
         </div>
@@ -572,15 +634,17 @@ function renderStage() {
     </div>
 
     ${(caps.setSpeed || caps.setFan) ? `<div class="dh-section">
-      <div class="dh-section-title"><span>速度与散热</span><em>预设或拖动调节</em></div>
-      ${caps.setSpeed ? `<div class="dh-presets" id="dh-speed-presets">${speedPresets.map(([val, lbl]) =>
+      <div class="dh-section-title"><span>速度与散热</span><em>${p.kind === 'bambu' ? '拓竹只有 4 个固定档位' : '预设或拖动调节'}</em></div>
+      ${caps.setSpeed ? `<div class="dh-presets ${p.kind === 'bambu' ? 'is-compact' : ''}" id="dh-speed-presets">${speedPresets.map(([val, lbl]) =>
         `<button class="dh-preset-btn ${speedPct === val ? 'active' : ''}" data-act="speed-preset" data-speed="${val}" ${!canCtrl ? 'disabled' : ''}>${lbl}</button>`
-      ).join('')}</div>
-      <div class="dh-slider-row">
+      ).join('')}${p.kind === 'bambu'
+        ? `<span class="dh-speed-now" id="dh-val-speed" title="机器回报的当前档位">${bambuSpeedNowText(speedPct)}</span>`
+        : ''}</div>
+      ${p.kind === 'bambu' ? '' : `<div class="dh-slider-row">
         <label for="dh-slider-speed">打印速度</label>
         <input id="dh-slider-speed" data-slider="speed" type="range" min="50" max="200" step="5" value="${speedPct}" ${!canCtrl ? 'disabled' : ''}>
         <b id="dh-val-speed">${speedPct}%</b>
-      </div>` : ''}
+      </div>`}` : ''}
       ${caps.setFan ? `<div class="dh-slider-row">
         <label for="dh-slider-fan">模型风扇</label>
         <input id="dh-slider-fan" data-slider="fan" type="range" min="0" max="100" step="5" value="${fanPct}" ${!canCtrl ? 'disabled' : ''}>
@@ -616,10 +680,11 @@ function renderStage() {
     </div>` : ''}
 
     <div class="dh-section">
-      <div class="dh-section-title"><span>打印任务</span><em>支持拖拽或选择 .gcode / .3mf</em></div>
+      <div class="dh-section-title"><span>打印任务 <span class="dh-beta" title="发送打印功能仍在持续开发完善中">BETA</span></span><em>支持拖拽或选择 .gcode / .3mf</em></div>
       <div class="dh-controls">
         <button class="dh-btn" style="flex:1" data-act="send" ${!canCtrl || !caps.sendJob ? 'disabled' : ''}>${icon('upload')}本地文件发送</button>
         <button class="dh-btn" style="flex:1" data-act="send-library" ${!canCtrl || !caps.sendJob ? 'disabled' : ''}>${icon('folder')}从模型库发送</button>
+        ${p.kind === 'bambu' ? `<button class="dh-btn ghost" data-act="bambu-presets" title="配置拓竹发送预设（槽位 / 调平 / 流量校准 / 延时）">${icon('sliders')}发送预设</button>` : ''}
       </div>
     </div>
     </div>
@@ -642,10 +707,10 @@ function renderStage() {
         </div>
       </div>
 
-      <div class="dh-section">
+      ${p.kind === 'snapmaker' ? renderSnapmakerScreenSection(p, online, unlocked) : `<div class="dh-section">
         <div class="dh-section-title"><span>温度与进度趋势</span><em>自动采样记录</em></div>
         <div class="dh-chart-box" id="dh-chart-box">${cachedChart ? cachedChart.html : '<div class="dh-chart-empty">暂无历史采样曲线</div>'}</div>
-      </div>
+      </div>`}
 
       ${caps.onboardFiles ? `<details class="dh-details" ${cachedFiles ? 'open' : ''}>
         <summary>机载文件与重打（${cachedFiles ? cachedFiles.length : '点击加载'}）</summary>
@@ -777,8 +842,38 @@ function renderModal() {
 
 // ------------------------------------------------------------------ 实时
 
+/**
+ * 轻量品牌改名弹窗：复用 .dh-modal 样式，只改显示名，不碰连接参数。
+ * 留空保存 = 恢复目录里的默认品牌名。
+ */
+function renderBrandModal() {
+  const m = brandModal;
+  const p = devices.find((d) => d.id === m.id) || m.device;
+  if (!p) return '';
+  const def = brandOf(p.kind).label;
+  return `<div class="dh-modal" data-act="brand-backdrop">
+    <div class="dh-modal-card" data-stop="1">
+      <div class="dh-modal-head">
+        <h2>重命名打印机品牌</h2>
+        <button class="dh-icon-btn" data-act="brand-close">${icon('close')}</button>
+      </div>
+      <div class="dh-modal-body">
+        <div class="dh-field"><label>品牌显示名称</label>
+          <input class="dh-input" id="dh-brand-input" value="${escapeHtml(p.brandLabel || def)}" placeholder="留空恢复默认：${escapeHtml(def)}" maxlength="24" autocomplete="off">
+        </div>
+        <div class="dh-modal-note">只改左侧卡片和监控台副标题上显示的品牌名，不影响协议与连接；留空保存即恢复默认「${escapeHtml(def)}」。</div>
+      </div>
+      <div class="dh-modal-foot">
+        <button class="dh-btn ghost" data-act="brand-close">取消</button>
+        <button class="dh-btn primary" data-act="brand-save">保存</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function paintCards() {
   if (!hub || hub.hidden) return;
+  if (isReordering) return;
   const list = hub.querySelector('.dh-device-list');
   if (!list) return;
   // 就地增量更新：设备列表成员未变时直接改对应卡片里的节点，避免每秒高频重排与闪烁
@@ -861,6 +956,8 @@ function paintLive() {
   const t = st.temps || {};
   const nz = t.nozzle || {};
   const bd = t.bed || {};
+  set('dh-nozzle-label', nz.index != null ? ('喷头 T' + nz.index) : '喷头');
+  set('dh-nozzle-tag', nz.index != null ? ('NOZZLE T' + nz.index) : 'NOZZLE');
   set('dh-nozzle-cur', fmtTemp(nz.cur));
   set('dh-nozzle-target', fmtTemp(nz.target));
   set('dh-bed-cur', fmtTemp(bd.cur));
@@ -869,6 +966,20 @@ function paintLive() {
   if (nzBar) nzBar.style.width = Math.min(100, (Number(nz.cur) || 0) / 3) + '%';
   const bdBar = hub.querySelector('#dh-bed-bar');
   if (bdBar) bdBar.style.width = Math.min(100, (Number(bd.cur) || 0) / 1.2) + '%';
+
+  // 速度档位实时同步：收到新 MQTT/Moonraker 报文后，档位按钮高亮和当前值跟着变。
+  // 用户正在拖滑块或键盘调值时先让位，避免手还没松开就被轮询改回去。
+  const sliderActive = !!(document.activeElement && document.activeElement.id === 'dh-slider-speed');
+  const speedNow = resolveSpeedPct(p, st);
+  if (!speedDragging && !sliderActive) {
+    const speedLabel = hub.querySelector('#dh-val-speed');
+    if (speedLabel) speedLabel.textContent = p.kind === 'bambu' ? bambuSpeedNowText(speedNow) : `${speedNow}%`;
+    hub.querySelectorAll('#dh-speed-presets .dh-preset-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-speed')) === speedNow);
+    });
+    const speedSlider = hub.querySelector('#dh-slider-speed');
+    if (speedSlider) speedSlider.value = String(speedNow);
+  }
   if (st.temps && st.temps.chamber) {
     set('dh-chamber-cur', fmtTemp(st.temps.chamber.cur));
     const chBar = hub.querySelector('#dh-chamber-bar');
@@ -890,6 +1001,90 @@ function applyCameraTransform() {
   if (!hub) return;
   hub.style.setProperty('--dh-cam-rot', `${camRotate}deg`);
   hub.style.setProperty('--dh-cam-flip', camMirror ? '-1' : '1');
+}
+
+function renderSnapmakerScreenSection(p, online, unlocked) {
+  const probe = screenProbeCache.get(p.id);
+  if (!online) {
+    return `<div class="dh-section">
+      <div class="dh-section-title"><span>远程触控屏</span><em>设备离线</em></div>
+      <div class="dh-screen-disabled">
+        <strong>远程触控屏暂不可用</strong>
+        <p>打印机离线，上线后将自动检测是否已刷入第三方扩展固件。</p>
+      </div>
+    </div>`;
+  }
+  if (!probe) {
+    return `<div class="dh-section">
+      <div class="dh-section-title"><span>远程触控屏</span><em>检测固件中…</em></div>
+      <div class="dh-screen-disabled">
+        <strong>正在检测扩展固件远程屏幕…</strong>
+        <p>正在探测 http://${escapeHtml(p.ip)}/screen/</p>
+      </div>
+    </div>`;
+  }
+  if (!probe.available) {
+    return `<div class="dh-section">
+      <div class="dh-section-title"><span>远程触控屏</span><em>需第三方扩展固件</em></div>
+      <div class="dh-screen-disabled">
+        <strong>远程触控屏（原版固件不可用）</strong>
+        <p>检测到当前为原版固件或未启用 Remote Screen，需刷入 Snapmaker U1 第三方扩展固件并在 Firmware Config 中开启 Remote Screen 后使用。</p>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button class="dh-btn" disabled>操控小屏幕（需第三方固件）</button>
+          <button class="dh-chip-btn" data-act="screen-recheck">重新检测</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  const src = `${probe.url}${screenReloadNonce ? ('?_r=' + screenReloadNonce) : ''}`;
+  return `<div class="dh-section">
+    <div class="dh-section-title"><span>远程触控屏</span><em>${unlocked ? '扩展固件 · 可直接点按操控' : '已锁定防误触 · 解锁后可点按'}</em></div>
+    <div class="dh-screen-box">
+      <div class="dh-screen-tools">
+        <button class="dh-cam-tool" data-act="screen-reload" title="刷新远程屏幕">${icon('refresh')}</button>
+        <button class="dh-cam-tool" data-act="screen-full" title="放大操控屏幕">⛶</button>
+      </div>
+      <iframe class="dh-screen-frame" src="${escapeHtml(src)}" title="Snapmaker U1 远程触控屏"></iframe>
+      ${!unlocked ? '<div class="dh-screen-lock-guard"><span>已锁定防误触 · 点击右上角解锁后可操控屏幕</span></div>' : ''}
+    </div>
+  </div>`;
+}
+
+function renderScreenLightbox() {
+  const p = selectedDevice();
+  const probe = p ? screenProbeCache.get(p.id) : null;
+  if (!p || !probe || !probe.available) return '';
+  const src = `${probe.url}${screenReloadNonce ? ('?_r=' + screenReloadNonce) : ''}`;
+  return `<div class="dh-cam-lightbox" data-act="screen-full-close">
+    <div class="dh-cam-lightbox-head" data-stop="1">
+      <strong>${escapeHtml(p.name || p.ip)} · 远程触控屏</strong>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="dh-cam-tool" data-act="screen-reload" title="刷新屏幕">${icon('refresh')}</button>
+        <button class="dh-btn ghost" data-act="screen-full-close">${icon('close')}关闭 (Esc)</button>
+      </div>
+    </div>
+    <div class="dh-cam-lightbox-body" data-stop="1">
+      <iframe class="dh-screen-lightbox-frame" src="${escapeHtml(src)}" title="Snapmaker U1 远程触控屏全屏"></iframe>
+    </div>
+  </div>`;
+}
+
+async function loadRemoteScreenProbe(id, force = false) {
+  if (!id || !hub || hub.hidden) return;
+  const cached = screenProbeCache.get(id);
+  if (!force && cached && (Date.now() - cached.at < 60000)) return;
+  try {
+    const res = await api.printerProbeScreen(id, force);
+    screenProbeCache.set(id, {
+      at: Date.now(),
+      available: !!(res && res.available),
+      url: (res && res.url) || '',
+    });
+    if (selectedId === id && hub && !hub.hidden) paint();
+  } catch (_) {
+    screenProbeCache.set(id, { at: Date.now(), available: false, url: '' });
+    if (selectedId === id && hub && !hub.hidden) paint();
+  }
 }
 
 function renderCamLightbox() {
@@ -1311,16 +1506,34 @@ async function sendFromFile(filePath, targetId = selectedId) {
     return;
   }
   const p = devices.find((d) => d.id === targetId) || {};
-  const ok = await confirmDialog({
-    title: '发送切片任务并打印',
-    message: `确定发送到「${p.name || p.ip || '打印机'}」吗？`,
-    detail: filePath,
-    confirmText: '发送并打印',
-    cancelText: '取消',
-  });
-  if (!ok) return;
+  const st = statusOf(targetId);
+  let extraOpts = {};
+  if (p.kind === 'bambu') {
+    const bambuOpts = await resolveBambuSendOpts({
+      fileName: filePath.split(/[\\/]/).pop() || filePath,
+      printer: p,
+      snapshot: st,
+    });
+    if (!bambuOpts) return;
+    extraOpts = {
+      useAms: bambuOpts.useAms,
+      amsMapping: bambuOpts.amsMapping,
+      bedLeveling: bambuOpts.bedLeveling,
+      flowCalibration: bambuOpts.flowCalibration,
+      timelapse: bambuOpts.timelapse,
+    };
+  } else {
+    const ok = await confirmDialog({
+      title: '发送切片任务并打印（BETA）',
+      message: `确定发送到「${p.name || p.ip || '打印机'}」吗？`,
+      detail: filePath,
+      confirmText: '发送并打印',
+      cancelText: '取消',
+    });
+    if (!ok) return;
+  }
   try {
-    const r = await api.printerSendJob(targetId, filePath, { start: true });
+    const r = await api.printerSendJob(targetId, filePath, { start: true, ...extraOpts });
     emitToast('success', '已上传' + (r && r.started ? '并开始打印' : '，请在机器上开始'));
     setTimeout(() => refreshAll(), 1400);
   } catch (e) {
@@ -1341,10 +1554,13 @@ async function openLibraryModal() {
 
 async function toggleLight() {
   if (!selectedId) return;
-  const next = !localLight.get(selectedId);
+  const st = statusOf(selectedId);
+  const cur = (st && typeof st.light === 'boolean') ? st.light : !!localLight.get(selectedId);
+  const next = !cur;
   try {
     await api.printerSetLight(selectedId, next);
     localLight.set(selectedId, next);
+    if (st && typeof st === 'object') st.light = next;
     emitToast('success', next ? '已开启照明' : '已关闭照明');
     paint();
   } catch (e) {
@@ -1467,9 +1683,7 @@ async function sendJob() {
   try {
     const file = await api.printerPickFile();
     if (!file) return;
-    const r = await api.printerSendJob(selectedId, file, { start: true });
-    emitToast('success', '已上传' + (r && r.started ? '并开始打印' : '，请在机器上开始'));
-    setTimeout(() => refreshAll(), 1400);
+    await sendFromFile(file, selectedId);
   } catch (e) {
     emitToast('error', (e && e.message) || '发送失败');
   }
@@ -1487,8 +1701,8 @@ async function testConn() {
   }
 }
 
-async function removeDevice() {
-  const p = selectedDevice();
+async function removeDevice(pArg) {
+  const p = pArg || selectedDevice();
   if (!p) return;
   const ok = await confirmDialog({
     title: '移除设备',
@@ -1725,11 +1939,277 @@ async function saveModal() {
   }
 }
 
+// ------------------------------------------------------------------ 改名 / 右键菜单
+
+let suppressClickUntil = 0;
+
+/** 选中某台设备并让监控台标题原地变成输入框（右键菜单与点击标题共用） */
+function startInlineRename(id) {
+  const target = id || selectedId;
+  if (!target || !devices.some((p) => p.id === target)) return;
+  if (target !== selectedId) {
+    selectedId = target;
+    camLast = null;
+  }
+  renamingId = target;
+  paint();
+  const inp = hub && hub.querySelector('#dh-rename-input');
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+function openBrandRenameModal(p) {
+  if (!p) return;
+  brandModal = { id: p.id, device: p };
+  paint();
+  const inp = hub && hub.querySelector('#dh-brand-input');
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+/** 保存标题改名。Enter、失去焦点、点「保存」三条路径都走这里 */
+async function saveInlineRename() {
+  const p = devices.find((d) => d.id === renamingId) || selectedDevice();
+  const inp = hub && hub.querySelector('#dh-rename-input');
+  const nextName = String((inp && inp.value) || '').trim();
+  if (!p) { renamingId = ''; return; }
+  if (!nextName) { emitToast('info', '名称不能为空'); return; }
+  if (nextName === String(p.name || '').trim()) {
+    // 名字没改就只是退出编辑态，别白写一次盘
+    renamingId = '';
+    paint();
+    return;
+  }
+  renamingId = '';
+  try {
+    await api.printerUpdate(p.id, { name: nextName });
+    emitToast('success', '已重命名为 ' + nextName);
+    await refreshAll();
+  } catch (err) {
+    emitToast('error', (err && err.message) || '重命名失败');
+    paint();
+  }
+}
+
+async function saveBrandRename() {
+  const m = brandModal;
+  if (!m) return;
+  const p = devices.find((d) => d.id === m.id) || m.device;
+  if (!p) { brandModal = null; paint(); return; }
+  const inp = hub.querySelector('#dh-brand-input');
+  const next = String((inp && inp.value) || '').trim();
+  brandModal = null;
+  try {
+    await api.printerUpdate(p.id, { brandLabel: next });
+    emitToast('success', next ? ('品牌显示名已改为 ' + next) : '已恢复默认品牌名');
+    await refreshAll();
+  } catch (err) {
+    emitToast('error', (err && err.message) || '品牌名保存失败');
+  }
+}
+
+/** 左侧卡片右键：重命名名字 / 重命名品牌 / 删除，复用统一右键菜单组件 */
+function onContextMenu(e) {
+  const card = e.target && e.target.closest ? e.target.closest('.dh-card[data-id]') : null;
+  if (!card || !hub || !hub.contains(card)) return;
+  const p = devices.find((d) => d.id === card.getAttribute('data-id'));
+  if (!p) return;
+  e.preventDefault();
+  openMenu(e.clientX, e.clientY, [
+    { icon: 'sliders', label: '重命名打印机名字', action: () => startInlineRename(p.id) },
+    { icon: 'tag', label: '重命名打印机品牌', action: () => openBrandRenameModal(p) },
+    { divider: true },
+    { icon: 'trash', label: '删除打印机', danger: true, action: () => removeDeviceById(p.id) },
+  ]);
+}
+
+function removeDeviceById(id) {
+  const p = devices.find((d) => d.id === id);
+  if (p) void removeDevice(p);
+}
+
+// ------------------------------------------------------------------ 拖拽排序（Pointer Events + FLIP）
+
+const DRAG_THRESHOLD = 5;
+let isReordering = false;
+let dragState = null;
+
+/** 让位/落位时长按动效档位降级，off 档直接瞬移 */
+function reorderTransition(kind) {
+  const lv = effectiveLevel();
+  if (lv === 'off') return 'none';
+  if (lv === 'reduced') return 'transform 180ms ease-out';
+  // 'full'：撞位用带一点回弹的曲线，落位稍短一些
+  return kind === 'drop'
+    ? 'transform 260ms cubic-bezier(0.34, 1.48, 0.64, 1)'
+    : 'transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)';
+}
+
+function clearCardMotion(el) {
+  if (!el) return;
+  el.style.transition = '';
+  el.style.transform = '';
+}
+
+function onCardPointerDown(e) {
+  if (e.button !== 0 || !hub) return;
+  if (filterMode !== 'all' || devices.length <= 1) return;
+  const card = e.target && e.target.closest ? e.target.closest('.dh-card[data-id]') : null;
+  if (!card || !hub.contains(card)) return;
+  if (card.classList.contains('is-dragging-card')) return;
+  const list = card.closest('.dh-device-list');
+  if (!list) return;
+  dragState = {
+    pointerId: e.pointerId,
+    card,
+    list,
+    startX: e.clientX,
+    startY: e.clientY,
+    started: false,
+  };
+}
+
+function beginCardDrag(e) {
+  const st = dragState;
+  if (!st) return;
+  const card = st.card;
+  const rect = card.getBoundingClientRect();
+  const placeholder = document.createElement('div');
+  placeholder.className = 'dh-card-placeholder';
+  placeholder.style.height = rect.height + 'px';
+  // 占位框先顶在卡片原位，被拖卡片脱离文档流浮起来
+  card.parentNode.insertBefore(placeholder, card.nextSibling);
+  card.classList.add('is-dragging-card');
+  card.style.width = rect.width + 'px';
+  card.style.height = rect.height + 'px';
+  card.style.left = rect.left + 'px';
+  card.style.top = rect.top + 'px';
+  card.style.transform = 'translate3d(0, 0, 0) scale(1.03) rotate(-1.2deg)';
+  st.list.classList.add('is-reordering');
+  st.placeholder = placeholder;
+  st.rect = rect;
+  st.started = true;
+  st.orderBefore = filteredDevices().map((p) => p.id);
+  isReordering = true;
+}
+
+/** 占位框按指针位置挪到目标索引，兄弟卡片用 FLIP 做 Q 弹让位 */
+function movePlaceholderTo(centerY) {
+  const st = dragState;
+  if (!st || !st.placeholder) return;
+  const { card, list, placeholder } = st;
+  const siblings = Array.from(list.querySelectorAll('.dh-card[data-id]')).filter((el) => el !== card);
+  let target = null;
+  for (const sib of siblings) {
+    const r = sib.getBoundingClientRect();
+    if (centerY < r.top + r.height / 2) { target = sib; break; }
+  }
+  // 已经就位就别重复测量，避免每帧抖一下
+  if (target && placeholder.nextElementSibling === target) return;
+  if (!target && !placeholder.nextElementSibling) return;
+
+  const before = new Map();
+  for (const sib of siblings) before.set(sib, sib.getBoundingClientRect().top);
+
+  if (target) list.insertBefore(placeholder, target);
+  else list.appendChild(placeholder);
+
+  const lv = effectiveLevel();
+  for (const sib of siblings) {
+    const dy = before.get(sib) - sib.getBoundingClientRect().top;
+    if (Math.abs(dy) < 0.5) continue;
+    if (lv === 'off') continue;
+    sib.style.transition = 'none';
+    sib.style.transform = `translateY(${dy}px)`;
+    // 下一帧再放开：先瞬移回旧位置，再动画到新位置，视觉上就是被挤开
+    requestAnimationFrame(() => {
+      sib.style.transition = reorderTransition('move');
+      sib.style.transform = 'translateY(0)';
+    });
+  }
+}
+
+function onCardPointerMove(e) {
+  const st = dragState;
+  if (!st || (st.pointerId != null && e.pointerId !== st.pointerId)) return;
+  if (!st.started) {
+    const dist = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
+    if (dist < DRAG_THRESHOLD) return;
+    beginCardDrag(e);
+    return;
+  }
+  const dx = e.clientX - st.startX;
+  const dy = e.clientY - st.startY;
+  st.card.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.03) rotate(-1.2deg)`;
+  movePlaceholderTo(st.rect.top + dy + st.rect.height / 2);
+}
+
+function endCardDrag() {
+  const st = dragState;
+  dragState = null;
+  if (!st || !st.started) return;
+  // 松手后浏览器还会补一个 click，先挡掉，免得把拖拽当成一次点选
+  suppressClickUntil = Date.now() + 400;
+  const { card, placeholder, list, rect } = st;
+  const dest = placeholder.getBoundingClientRect();
+  const dx = dest.left - rect.left;
+  const dy = dest.top - rect.top;
+  const cleanup = () => {
+    // 先把卡片插回占位框的位置，再撤掉 fixed：这样 DOM 顺序与松手位置一致，
+    // 否则清掉定位后会瞬间弹回拖动前的旧位置。
+    if (placeholder && placeholder.parentNode) {
+      placeholder.parentNode.insertBefore(card, placeholder);
+      placeholder.parentNode.removeChild(placeholder);
+    }
+    clearCardMotion(card);
+    card.classList.remove('is-dragging-card');
+    // 撤掉手工尺寸/坐标，让卡片回到正常文档流（此时它已经站在新位置）
+    card.style.width = '';
+    card.style.height = '';
+    card.style.left = '';
+    card.style.top = '';
+    list.classList.remove('is-reordering');
+    for (const sib of list.querySelectorAll('.dh-card[data-id]')) {
+      if (sib !== card) clearCardMotion(sib);
+    }
+    isReordering = false;
+    commitReorder(st);
+  };
+  if (effectiveLevel() === 'off') { cleanup(); return; }
+  card.style.transition = reorderTransition('drop');
+  card.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1) rotate(0deg)`;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    card.removeEventListener('transitionend', finish);
+    cleanup();
+  };
+  card.addEventListener('transitionend', finish);
+  // transitionend 有时不触发（窗口失焦等），兜底计时器保证一定收尾
+  setTimeout(finish, 340);
+}
+
+/** 松手后按 DOM 新顺序落盘；顺序没变就不写盘 */
+function commitReorder(st) {
+  const { list } = st;
+  const ids = Array.from(list.querySelectorAll('.dh-card[data-id]')).map((el) => el.getAttribute('data-id'));
+  const before = st.orderBefore || [];
+  const changed = ids.length === before.length && ids.some((id, i) => id !== before[i]);
+  if (!changed) return;
+  const byId = new Map(devices.map((p) => [p.id, p]));
+  devices = ids.map((id) => byId.get(id)).filter(Boolean);
+  emitToast('success', '设备顺序已保存');
+  api.printersReorder(ids).catch((err) => {
+    emitToast('error', (err && err.message) || '顺序保存失败');
+  });
+}
+
 // ------------------------------------------------------------------ 事件
 
 function onClick(e) {
   const t = e.target.closest('[data-act]');
   if (!t || !hub.contains(t)) return;
+  // 拖拽排序松手后会补发一个 click，别让它把设备选中状态改掉
+  if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
   const act = t.getAttribute('data-act');
   if (act === 'modal-backdrop') {
     if (e.target === t) { modal = null; paint(); }
@@ -1749,7 +2229,23 @@ function onClick(e) {
     setTimeout(() => { if (lockAnimId === selectedId) lockAnimId = ''; }, 420);
     return;
   }
+  if (act === 'rename-start') {
+    startInlineRename(selectedId);
+    return;
+  }
+  if (act === 'rename-cancel') {
+    renamingId = '';
+    paint();
+    return;
+  }
+  if (act === 'rename-save') { void saveInlineRename(); return; }
   if (act === 'edit') return openEdit(selectedDevice());
+  if (act === 'brand-backdrop') {
+    if (e.target === t) { brandModal = null; paint(); }
+    return;
+  }
+  if (act === 'brand-close') { brandModal = null; paint(); return; }
+  if (act === 'brand-save') return void saveBrandRename();
   if (act === 'filter') {
     filterMode = t.getAttribute('data-filter') || 'all';
     paint();
@@ -1765,16 +2261,32 @@ function onClick(e) {
   }
   if (act === 'pause' || act === 'resume' || act === 'stop') return void doAction(act);
   if (act === 'light') return void toggleLight();
+  if (act === 'screen-reload') { screenReloadNonce++; paint(); return; }
+  if (act === 'screen-recheck') { if (selectedId) { screenProbeCache.delete(selectedId); paint(); void loadRemoteScreenProbe(selectedId, true); } return; }
+  if (act === 'screen-full') {
+    if (!isPrinterUnlocked(selectedId)) {
+      emitToast('info', '设备已锁定防误触，请先点击右上角锁图标解锁');
+      return;
+    }
+    screenFullscreen = true;
+    paint();
+    return;
+  }
+  if (act === 'screen-full-close') {
+    if (e.target === t || t.tagName === 'BUTTON') { screenFullscreen = false; paint(); }
+    return;
+  }
   if (act === 'set-temp') return void applyTemp();
   if (act === 'temp-preset') return void applyTempPreset(Number(t.getAttribute('data-nozzle')), Number(t.getAttribute('data-bed')));
   if (act === 'speed-preset') {
     const val = Number(t.getAttribute('data-speed'));
     if (!selectedId || !Number.isFinite(val)) return;
     localSpeed.set(selectedId, val);
+    const p = devices.find((d) => d.id === selectedId);
     const slider = hub.querySelector('#dh-slider-speed');
     const lbl = hub.querySelector('#dh-val-speed');
     if (slider) slider.value = String(val);
-    if (lbl) lbl.textContent = `${val}%`;
+    if (lbl) lbl.textContent = p && p.kind === 'bambu' ? bambuSpeedLabel(val) : `${val}%`;
     hub.querySelectorAll('#dh-speed-presets .dh-preset-btn').forEach((b) => {
       b.classList.toggle('active', Number(b.getAttribute('data-speed')) === val);
     });
@@ -1787,6 +2299,7 @@ function onClick(e) {
   if (act === 'estop') return void doEmergencyStop();
   if (act === 'send') return void sendJob();
   if (act === 'send-library') return void openLibraryModal();
+  if (act === 'bambu-presets') return void openBambuSendDialog({ manageOnly: true, printer: selectedDevice() || {}, snapshot: statusOf(selectedId) });
   if (act === 'lib-backdrop') { if (e.target === t) { libModal = null; paint(); } return; }
   if (act === 'lib-close') { libModal = null; paint(); return; }
   if (act === 'lib-send') {
@@ -1841,13 +2354,42 @@ function onChange(e) {
 }
 
 function onKey(e) {
-  if (e.key === 'Escape') {
-    if (camFullscreen) { camFullscreen = false; paint(); return; }
-    if (libModal) { libModal = null; paint(); return; }
-    if (modal) { modal = null; paint(); return; }
+  // 标题是「隐形按钮」：键盘回车/空格也能进改名态
+  if (e.target && e.target.closest && e.target.closest('.dh-stage-name-editable') &&
+      (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    startInlineRename(selectedId);
     return;
   }
-  if (!isHubVisible() || modal || libModal || camFullscreen) return;
+  if (renamingId && e.target && e.target.id === 'dh-rename-input') {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const btn = hub && hub.querySelector('[data-act="rename-save"]');
+      if (btn) btn.click();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      renamingId = '';
+      paint();
+      return;
+    }
+  }
+  if (brandModal && e.target && e.target.id === 'dh-brand-input' && e.key === 'Enter') {
+    e.preventDefault();
+    void saveBrandRename();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (screenFullscreen) { screenFullscreen = false; paint(); return; }
+    if (camFullscreen) { camFullscreen = false; paint(); return; }
+    if (libModal) { libModal = null; paint(); return; }
+    if (brandModal) { brandModal = null; paint(); return; }
+    if (modal) { modal = null; paint(); return; }
+    if (renamingId) { renamingId = ''; paint(); return; }
+    return;
+  }
+  if (!isHubVisible() || modal || libModal || camFullscreen || brandModal) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1867,8 +2409,22 @@ function onKey(e) {
   }
 }
 
-function onSliderInput(e) {
-  const el = e.target;
+/** 输入框失去焦点即保存（点「保存/取消」不重复触发，Esc 已主动退出） */
+function onRenameBlur(e) {
+  if (!e.target || e.target.id !== 'dh-rename-input') return;
+  if (!renamingId) return;
+  const to = e.relatedTarget;
+  if (to && to.closest && to.closest('.dh-rename-row')) return;
+  // 等一拍再判：可能是 paint() 把输入框整体换掉了，别误存
+  setTimeout(() => {
+    if (!renamingId || !hub) return;
+    const inp = hub.querySelector('#dh-rename-input');
+    if (!inp || document.activeElement === inp) return;
+    void saveInlineRename();
+  }, 0);
+}
+
+function onSliderInput(e) {  const el = e.target;
   if (!el || !el.getAttribute) return;
   const kind = el.getAttribute('data-slider');
   if (!kind || !selectedId) return;
@@ -1951,10 +2507,20 @@ export function mountDeviceHub() {
   if (!hub) return null;
   hub.addEventListener('click', onClick);
   hub.addEventListener('change', onChange);
+  hub.addEventListener('focusout', onRenameBlur);
   hub.addEventListener('input', (e) => { onTempInput(e); onSliderInput(e); });
   hub.addEventListener('dragover', onDragOver);
   hub.addEventListener('dragleave', onDragLeave);
   hub.addEventListener('drop', onDrop);
+  // 左侧卡片右键菜单（改名 / 改品牌 / 删除）与 Pointer Events 拖拽排序
+  hub.addEventListener('contextmenu', onContextMenu);
+  hub.addEventListener('pointerdown', onCardPointerDown);
+  hub.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.id === 'dh-slider-speed') speedDragging = true;
+  });
+  window.addEventListener('pointermove', onCardPointerMove);
+  window.addEventListener('pointerup', () => { speedDragging = false; endCardDrag(); });
+  window.addEventListener('pointercancel', () => { speedDragging = false; endCardDrag(); });
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
   window.addEventListener('printers:changed', () => { refreshAll(); });

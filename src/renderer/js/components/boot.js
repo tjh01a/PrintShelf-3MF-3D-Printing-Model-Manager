@@ -18,11 +18,10 @@ import { t as tr } from '../i18n.js';
 const FADE_MS = 280;
 // 首屏缩略图在动画期间最多等 5 秒（app.js），启动链本身再留余量；超时才让动画自己退场。
 const HARD_TIMEOUT_MS = 16000;
-// 库小的时候首屏 300ms 就能画完，直接淡出会变成一次刺眼的闪白；给个很短的最小展示时长
-const MIN_VISIBLE_MS = 460;
-// 每个阶段至少展示这么久，避免几毫秒一闪而过；总时长另有上限兜底
-const STAGE_EACH_MS = 200;
-const MAX_STAGE_WAIT_MS = 900;
+// 即便高配电脑 200ms 就加载完，也至少完整丝滑播完 ~750ms 的载入动画再进主界面
+const MIN_ANIM_MS = 750;
+// 进度满 100% 后停顿一小拍让眼睛看清「100% 完成」再淡出
+const FULL_HOLD_MS = 160;
 
 const STAGE_LABELS = {
   starting: tr('正在启动 PrintShelf'),
@@ -48,92 +47,146 @@ const boot = {
 if (typeof window !== 'undefined') window.__printshelfBoot = boot;
 
 let finished = false;
+let leaving = false;
 let timer = null;
 let removeTimer = null;
-let stageTimer = null;
-let pumping = false;
-const stageQueue = [];
+let rafId = 0;
+let lastFrameAt = 0;
+let targetPct = 0;
+let displayPct = 0;
+let lastLabelName = '';
 
 function root() {
   return typeof document !== 'undefined' ? document.getElementById('boot-splash') : null;
 }
 
-function applyStage({ name, percent }) {
-  boot.stage = name || 'stage';
+function renderProgress(pctVal) {
+  const clamped = Math.max(0, Math.min(100, pctVal));
   const track = typeof document !== 'undefined' ? document.getElementById('boot-track') : null;
-  const text = typeof document !== 'undefined' ? document.getElementById('boot-stage-text') : null;
   const pct = typeof document !== 'undefined' ? document.getElementById('boot-pct') : null;
-  const hint = typeof document !== 'undefined' ? document.getElementById('boot-hint') : null;
   if (track) {
     track.classList.add('is-determinate');
-    track.style.setProperty('--boot-pct', Math.round(percent || 0) + '%');
+    track.style.setProperty('--boot-scale', (clamped / 100).toFixed(4));
   }
+  if (pct) pct.textContent = Math.round(clamped) + '%';
+}
+
+function renderLabel(name) {
+  if (!name || name === lastLabelName) return;
+  lastLabelName = name;
+  boot.stage = name;
+  const text = typeof document !== 'undefined' ? document.getElementById('boot-stage-text') : null;
+  const hint = typeof document !== 'undefined' ? document.getElementById('boot-hint') : null;
   if (text) {
     text.textContent = STAGE_LABELS[name] || (name === 'paint' ? tr('界面准备完成') : tr('正在加载…'));
     if (hint) {
       hint.classList.remove('is-changing');
-      // 强制回流，让同一个节点上的动画能重播
       void hint.offsetWidth;
       hint.classList.add('is-changing');
     }
   }
-  if (pct) pct.textContent = Math.round(percent || 0) + '%';
 }
 
-function pumpStage() {
-  if (pumping || finished || !stageQueue.length) return;
-  pumping = true;
-  const next = () => {
-    if (finished) { pumping = false; stageQueue.length = 0; return; }
-    const s = stageQueue.shift();
-    if (!s) { pumping = false; return; }
-    applyStage(s);
-    stageTimer = setTimeout(next, STAGE_EACH_MS);
+function startFadeOut() {
+  if (leaving) return;
+  leaving = true;
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  boot.endedAt = Date.now();
+  boot.visible = false;
+  const el = root();
+  if (!el) { boot.removed = true; return; }
+  el.classList.add('is-leaving');
+  el.setAttribute('aria-hidden', 'true');
+  let done = false;
+  const remove = () => {
+    if (done) return;
+    done = true;
+    if (el.parentNode) el.remove();
+    boot.removed = true;
   };
-  next();
+  el.addEventListener('transitionend', remove, { once: true });
+  removeTimer = setTimeout(remove, FADE_MS + 90);
 }
 
-/** 供主进程 boot:stage 事件调用；只做视觉排队，不影响启动链路 */
+function stepAnimation(now) {
+  rafId = 0;
+  if (leaving) return;
+  const dt = lastFrameAt ? Math.min(0.05, Math.max(0.004, (now - lastFrameAt) / 1000)) : 0.016;
+  lastFrameAt = now;
+
+  // 计算当前帧的目标上限：未完成时不超过真实进度 targetPct；
+  // 已完成时按 MIN_ANIM_MS 保证高配机也能完整丝滑走完 0%→100% 而不突兀跳变
+  let effectiveTarget = targetPct;
+  if (finished) {
+    const elapsed = Date.now() - boot.startedAt;
+    const minPaceCap = Math.min(100, (elapsed / MIN_ANIM_MS) * 100);
+    effectiveTarget = Math.max(displayPct, Math.min(100, minPaceCap));
+    if (elapsed >= MIN_ANIM_MS) effectiveTarget = 100;
+  }
+
+  const diff = effectiveTarget - displayPct;
+  if (diff > 0.05) {
+    // 丝滑指数逼近 + 速度平滑上限，杜绝进度条瞬移跳动
+    const ease = 1 - Math.exp(-dt * (finished ? 10 : 7));
+    const maxStep = (finished ? 160 : 95) * dt;
+    displayPct = Math.min(effectiveTarget, displayPct + Math.min(maxStep, Math.max(diff * ease, dt * 18)));
+  } else if (finished && effectiveTarget >= 100) {
+    displayPct = 100;
+  }
+
+  renderProgress(displayPct);
+
+  if (finished && displayPct >= 99.7) {
+    displayPct = 100;
+    renderProgress(100);
+    renderLabel('paint');
+    timer = setTimeout(startFadeOut, FULL_HOLD_MS);
+    return;
+  }
+
+  if (finished || displayPct < targetPct - 0.05) {
+    rafId = requestAnimationFrame(stepAnimation);
+  }
+}
+
+function ensureRaf() {
+  if (leaving || rafId) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    displayPct = targetPct;
+    renderProgress(displayPct);
+    if (finished) startFadeOut();
+    return;
+  }
+  lastFrameAt = 0;
+  rafId = requestAnimationFrame(stepAnimation);
+}
+
+/** 供主进程 boot:stage 事件调用：更新真实目标进度，由 rAF 丝滑追赶 */
 export function setStage(name, percent) {
   if (finished || !name) return;
   boot.stages.push(name);
-  stageQueue.push({ name, percent });
-  pumpStage();
+  const nextPct = Math.max(targetPct, Math.min(98, Math.round(Number(percent) || 0)));
+  targetPct = nextPct;
+  renderLabel(name);
+  ensureRaf();
 }
 
 function finish(reason) {
   if (finished) return;
   finished = true;                 // 先占位，保证 ready/error/timeout 只有第一次生效
   if (timer) { clearTimeout(timer); timer = null; }
-  if (stageTimer) { clearTimeout(stageTimer); stageTimer = null; }
-  pumping = false;
   boot.reason = reason;
+  targetPct = 100;
 
-  const apply = () => {
-    boot.endedAt = Date.now();
-    boot.visible = false;
-    // 收尾前把进度推到 100%，避免用户最后一眼停在 92%
-    applyStage({ name: 'paint', percent: 100 });
-    const el = root();
-    if (!el) { boot.removed = true; return; }
-    el.classList.add('is-leaving');
-    el.setAttribute('aria-hidden', 'true');
-    let done = false;
-    const remove = () => {
-      if (done) return;
-      done = true;
-      if (el.parentNode) el.remove();
-      boot.removed = true;
-    };
-    el.addEventListener('transitionend', remove, { once: true });
-    // transitionend 在「减少动效」或窗口被遮挡时可能不触发，定时器兜底
-    removeTimer = setTimeout(remove, FADE_MS + 90);
-  };
-  const elapsed = Date.now() - boot.startedAt;
-  const stageWait = Math.min(MAX_STAGE_WAIT_MS, stageQueue.length * STAGE_EACH_MS);
-  const wait = Math.max(Math.max(0, MIN_VISIBLE_MS - elapsed), stageWait);
-  if (wait) timer = setTimeout(apply, wait);
-  else apply();
+  if (reason === 'timeout' || reason === 'pagehide') {
+    displayPct = 100;
+    renderProgress(100);
+    renderLabel('paint');
+    startFadeOut();
+    return;
+  }
+
+  ensureRaf();
 }
 
 export function finishBoot(reason = 'ready') {

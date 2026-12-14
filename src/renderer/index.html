@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light" data-iconset="lucide" data-motion="full" data-motion-effective="full">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' shelf: data: blob: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' shelf: data: blob: http: https:; frame-src 'self' http:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- 7 张外部样式表（原 6 张 + motion.css）。启动动画仍内联在 <head>，首帧不依赖它们。 -->
   <title data-i18n="3MF模型管理器 · 本地 3MF 模型库">3MF模型管理器 · 本地 3MF 模型库</title>
@@ -53,9 +53,11 @@
     }
     /* 后端把阶段推过来后切成「确定进度」：宽度平滑增长，用户看得到在往前走 */
     .boot-track.is-determinate > i {
-      width: var(--boot-pct, 0%);
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(var(--boot-scale, 0));
       animation: none;
-      transition: width .32s cubic-bezier(.22,.8,.3,1);
+      transition: none;
     }
     @keyframes boot-slide { from { transform: translateX(-110%); } to { transform: translateX(240%); } }
     .boot-hint { margin-top: 14px; font-size: 11px; color: #5b6b80; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 16px; text-align: center; }

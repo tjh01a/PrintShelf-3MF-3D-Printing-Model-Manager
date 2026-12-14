@@ -690,14 +690,15 @@
   /* 悬停时底部会滑出 48px 高的动作条，色板必须让开，否则会盖住“更多”等按钮 */
   bottom: calc(48px + 8px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
   max-width: 48%;
   padding: 3px 5px;
-  overflow: hidden;
+  overflow: visible;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 10px;
   box-shadow: var(--shadow-sm);
   cursor: help;
 }
@@ -782,12 +783,15 @@
 }
 .card-info .card-colors {
   position: static;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   z-index: 2;
   max-width: 52%;
-  padding: 2px 5px;
+  padding: 3px 6px;
   margin-top: 1px;
   box-shadow: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  border-radius: 10px;
 }
 .card-title {
   display: -webkit-box;

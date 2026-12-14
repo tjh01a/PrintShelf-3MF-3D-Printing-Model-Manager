@@ -20,6 +20,14 @@ const esc = (v) => escapeHtml(v == null ? '' : String(v));
 const el = (id) => document.getElementById(id);
 const toastErr = (e) => emitToast('error', (e && e.message) || tr('操作失败'));
 
+/** 关于页展示的开源信息：仓库地址与作者主页（点一下用系统浏览器打开） */
+const REPO_URL = 'https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager';
+const REPO_LABEL = 'github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager';
+const AUTHOR_URL = 'https://github.com/tjh01a';
+const AUTHOR_NAME = '@tjh01a';
+const AFDIAN_URL = 'https://afdian.com/a/PrintShelf3MF';
+const AFDIAN_LABEL = 'afdian.com/a/PrintShelf3MF';
+
 const TABS = [
   { key: 'general',    label: tr('通用'),     icon: 'i-sliders' },
   { key: 'folders',    label: tr('监控目录'), icon: 'i-folder' },
@@ -841,7 +849,34 @@ function renderAbout() {
         kv(tr('应用版本'), i.version) + kv('Electron', i.electron) + kv('Node', i.node) +
         kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir, true) +
       '</div>' +
-      tr('<p class="hint">扫描、分类、预览、去重、一键送切片软件，全部功能离线可用。</p>') +
+      '<p class="about-intro">' +
+        tr('PrintShelf 是一个只跑在本机的 3MF / STL 模型管家：把散落在硬盘、移动硬盘里的模型扫成缩略图图库，分类、去重、预览、一键送切片软件，还能把切好的 G-code 直接发到局域网里的打印机。不上传模型、不需要注册，全部功能离线可用。') +
+      '</p>' +
+      '<div class="about-credit">' +
+        '<div class="about-credit-row">' +
+          '<span class="about-credit-k">' + tr('开源地址') + '</span>' +
+          '<button type="button" class="about-link mono" data-act="about-repo" title="' + esc(tr('用浏览器打开 GitHub 仓库')) + '">' +
+            icon('i-globe') + '<span>' + esc(REPO_LABEL) + '</span>' +
+          '</button>' +
+          '<button type="button" class="about-copy" data-act="about-copy-repo" title="' + esc(tr('复制仓库地址')) + '">' +
+            icon('i-copy') + '<span>' + tr('复制') + '</span>' +
+          '</button>' +
+        '</div>' +
+        '<div class="about-credit-row">' +
+          '<span class="about-credit-k">' + tr('作者') + '</span>' +
+          '<button type="button" class="about-link" data-act="about-author" title="' + esc(tr('用浏览器打开开发者主页')) + '">' +
+            icon('i-link') + '<span>' + esc(AUTHOR_NAME) + '</span>' +
+          '</button>' +
+          '<span class="about-credit-note">' + tr('MIT 许可，欢迎提 Issue 和 PR') + '</span>' +
+        '</div>' +
+        '<div class="about-credit-row">' +
+          '<span class="about-credit-k">' + tr('爱发电') + '</span>' +
+          '<button type="button" class="about-link mono" data-act="about-afdian" title="' + esc(tr('用浏览器打开爱发电主页')) + '">' +
+            icon('i-heart') + '<span>' + esc(AFDIAN_LABEL) + '</span>' +
+          '</button>' +
+          '<span class="about-credit-note">' + tr('赞助支持项目持续更新') + '</span>' +
+        '</div>' +
+      '</div>' +
       '<div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" data-act="create-shortcut">' +
         icon('i-external') + '<span>' + tr('在桌面创建快捷方式') + '</span></button></div>' +
       '<div class="privacy-note">' + icon('i-check-circle') + tr('模型库、缩略图和打印数据只保存在本机，不会上传；只有你点左下角「更新软件」时才会访问 GitHub。') + '</div>'
@@ -1531,6 +1566,40 @@ async function createShortcut() {
   }
 }
 
+/** 关于页：用系统浏览器打开 GitHub 仓库（主进程会再校验 http/https 协议） */
+async function openRepoPage() {
+  try {
+    await api.openExternal(REPO_URL);
+  } catch (_) { /* api 已统一提示 */ }
+}
+
+/** 关于页：把仓库地址复制到剪贴板，方便贴到浏览器或发给别人 */
+async function copyRepoUrl() {
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(REPO_URL);
+      ok = true;
+    }
+  } catch (_) { /* 窗口未聚焦时会被拒绝，走下面的兜底 */ }
+  if (!ok) {
+    // 兜底：隐藏 textarea + execCommand，不依赖窗口聚焦状态
+    let ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = REPO_URL;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+    } catch (_) { ok = false; }
+    if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+  }
+  if (ok) emitToast('success', tr('已复制仓库地址'));
+  else emitToast('error', tr('复制失败，请先选中地址再手动复制'));
+}
+
 async function backup() {
   try { const name = await api.backup(); emitToast('success', tr('备份完成：') + (name || '')); loadDataExtras(); }
   catch (e) { toastErr(e); }
@@ -1682,6 +1751,10 @@ async function dispatch(act, node) {
     case 'update-release': return openUpdateRelease();
     case 'update-pick-local': return pickLocalInstaller();
     case 'create-shortcut': return createShortcut();
+    case 'about-repo': return openRepoPage();
+    case 'about-author': return api.openExternal(AUTHOR_URL).catch(toastErr);
+    case 'about-afdian': return api.openExternal(AFDIAN_URL).catch(toastErr);
+    case 'about-copy-repo': return copyRepoUrl();
     default: return;                       // slicer-default 等由 change 事件处理
   }
 }
