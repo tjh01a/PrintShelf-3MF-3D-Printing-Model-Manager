@@ -10,7 +10,7 @@ const zlib = require('zlib');
 
 const DEFAULT_W = 320;
 const DEFAULT_H = 240;
-const MAX_RASTER_TRIS = 60000;
+const MAX_RASTER_TRIS = 120000;
 
 // ---- PNG CRC32 ----
 const CRC_TABLE = (() => {
@@ -131,6 +131,8 @@ function renderStlThumbnail(tris, triCount, bounds, opts = {}) {
   const l3x = 0.15, l3y = -0.58, l3z = 0.80; // 底部轻反光
 
   const step = triCount > MAX_RASTER_TRIS ? Math.ceil(triCount / MAX_RASTER_TRIS) : 1;
+  let keptTris = 0;
+  let subPixelTris = 0;
 
   for (let f = 0; f < triCount; f += step) {
     const o = f * 9;
@@ -182,7 +184,39 @@ function renderStlThumbnail(tris, triCount, bounds, opts = {}) {
     const sx2 = vx2 * scale + offX, sy2 = offY - vy2 * scale;
 
     const area = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);
-    if (Math.abs(area) < 0.05) continue;
+    const absArea = Math.abs(area);
+    keptTris++;
+
+    // 高模/亚像素三角面：不再直接丢弃（否则 100w+ 面手办会碎成点云），
+    // 改为在质心处按 Z-Buffer 写入带法线光照的实心像素簇，保持雕塑轮廓饱满。
+    if (absArea < 1.2) {
+      subPixelTris++;
+      const cpx = Math.round((sx0 + sx1 + sx2) / 3);
+      const cpy = Math.round((sy0 + sy1 + sy2) / 3);
+      const czv = (vz0 + vz1 + vz2) / 3;
+      if (cpx >= 0 && cpx < w && cpy >= 0 && cpy < h) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const py = cpy + dy;
+          if (py < 0 || py >= h) continue;
+          const rowOff = py * w;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx !== 0 && dy !== 0 && absArea < 0.3) continue; // 极小面用十字 5 像素避免过胖
+            const px = cpx + dx;
+            if (px < 0 || px >= w) continue;
+            const idx = rowOff + px;
+            if (czv > zbuf[idx]) {
+              zbuf[idx] = czv;
+              const pOff = idx * 4;
+              rgba[pOff] = sr;
+              rgba[pOff + 1] = sg;
+              rgba[pOff + 2] = sb;
+              rgba[pOff + 3] = 255;
+            }
+          }
+        }
+      }
+      continue;
+    }
     const invArea = 1 / area;
 
     const minPx = Math.max(0, Math.floor(Math.min(sx0, sx1, sx2)));
@@ -214,6 +248,38 @@ function renderStlThumbnail(tris, triCount, bounds, opts = {}) {
           rgba[pOff + 3] = 255;
         }
       }
+    }
+  }
+
+  // 针对高模点云状抽样结果做两轮轻量邻域补洞（仅填内部微小针孔，不糊外轮廓）
+  if (keptTris > 0 && subPixelTris > keptTris * 0.2) {
+    const tmpRgba = new Uint8Array(rgba.length);
+    for (let pass = 0; pass < 2; pass++) {
+      tmpRgba.set(rgba);
+      const minNeighbors = pass === 0 ? 2 : 3;
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          const pOff = idx * 4;
+          if (rgba[pOff + 3] !== 0) continue;
+          let cnt = 0, rr = 0, gg = 0, bb = 0;
+          const nOffs = [(idx - 1) * 4, (idx + 1) * 4, (idx - w) * 4, (idx + w) * 4];
+          for (let k = 0; k < 4; k++) {
+            const no = nOffs[k];
+            if (rgba[no + 3] === 255) {
+              cnt++; rr += rgba[no]; gg += rgba[no + 1]; bb += rgba[no + 2];
+            }
+          }
+          if (cnt >= minNeighbors) {
+            tmpRgba[pOff] = Math.round(rr / cnt);
+            tmpRgba[pOff + 1] = Math.round(gg / cnt);
+            tmpRgba[pOff + 2] = Math.round(bb / cnt);
+            tmpRgba[pOff + 3] = 255;
+          }
+        }
+      }
+      rgba.set(tmpRgba);
     }
   }
 

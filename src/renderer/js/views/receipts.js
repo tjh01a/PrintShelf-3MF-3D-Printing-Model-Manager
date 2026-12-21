@@ -25,9 +25,71 @@ let loading = false;
 let refreshQueued = false;
 // 保留上一轮有效数据：刷新时绝不先画空列表/空态再画真内容
 let currentReceipts = [];
-let currentSummary = { prints: 0, failures: 0, totalGrams: 0, totalCost: 0 };
+let currentSummary = { prints: 0, failures: 0, totalGrams: 0, totalCost: 0, errorByCategory: {} };
 // 回执结果筛选：all | ok | error。只影响卡片列表，汇总仍按全部回执计算。
 let resultFilter = 'all';
+// 异常分类二级筛选：'' | filament | thermal | motion | calibration | cancelled | other
+let errorCatFilter = '';
+let errPopoverEl = null;
+
+const ERROR_CATS = {
+  filament: { label: '断料/送料', tip: '检查耗材是否用完、缠绕、断料传感器触发，或 AMS/四头送料口是否打滑堵塞。' },
+  thermal: { label: '温控异常', tip: '检查喷嘴/热床热敏电阻、加热棒接线与硅胶套，避免风道直吹导致控温波动。' },
+  motion: { label: '运动/限位', tip: '检查皮带松紧、轨道异物、切片尺寸是否超出打印范围或喷嘴是否发生碰撞。' },
+  calibration: { label: '调平/校准', tip: '清洁热床板与喷嘴残料，重新执行自动热床调平或首层/流量校准。' },
+  cancelled: { label: '已取消', tip: '任务被手动停止或取消，通常并非硬件故障。' },
+  other: { label: '其他异常', tip: '查看原始错误码或设备屏幕提示，必要时检查网络/SD卡与最新日志。' },
+};
+const ERROR_CAT_KEYS = ['filament', 'thermal', 'motion', 'calibration', 'cancelled', 'other'];
+
+function weightSourceLabel(src) {
+  if (src === 'printer') return tr('来源：打印机实测挤出量');
+  if (src === 'gcode') return tr('来源：本地切片 G-code 匹配');
+  if (src === 'meta') return tr('来源：3MF 文件内置克数');
+  return '';
+}
+
+function hideErrPopover() {
+  if (errPopoverEl && errPopoverEl.parentNode) errPopoverEl.parentNode.removeChild(errPopoverEl);
+  errPopoverEl = null;
+}
+
+function showErrPopover(anchor, rec) {
+  hideErrPopover();
+  if (!anchor || !rec) return;
+  const catKey = rec.errorCategory || 'other';
+  const meta = ERROR_CATS[catKey] || ERROR_CATS.other;
+  const hasRaw = !!(rec.errorCode || rec.errorDetail);
+  const el = document.createElement('div');
+  el.id = 'rc-err-popover';
+  el.className = 'rc-err-popover';
+  el.setAttribute('role', 'tooltip');
+  el.innerHTML =
+    '<div class="rc-err-pop-head">' +
+      '<span class="rc-err-pop-cat">' + esc(tr(meta.label)) + '</span>' +
+      (rec.errorCode ? '<code class="rc-err-pop-code">' + esc(rec.errorCode) + '</code>' : '') +
+    '</div>' +
+    '<div class="rc-err-pop-meta">' +
+      esc(rec.printerName || tr('未知机器')) + ' · ' + esc(fmtDate(rec.endedAt)) +
+    '</div>' +
+    '<div class="rc-err-pop-detail">' +
+      esc(hasRaw ? (rec.errorDetail || (tr('错误码：') + rec.errorCode)) : tr('历史异常（未记录原始错误码）')) +
+    '</div>' +
+    '<div class="rc-err-pop-tip">' +
+      esc(rec.errorTip ? tr(rec.errorTip) : tr(meta.tip)) +
+    '</div>';
+  document.body.appendChild(el);
+  errPopoverEl = el;
+  const rect = anchor.getBoundingClientRect();
+  const pw = el.offsetWidth || 260;
+  const ph = el.offsetHeight || 120;
+  let left = rect.left;
+  let top = rect.bottom + 8;
+  if (left + pw > window.innerWidth - 12) left = Math.max(12, window.innerWidth - pw - 12);
+  if (top + ph > window.innerHeight - 12) top = Math.max(12, rect.top - ph - 8);
+  el.style.left = Math.round(left) + 'px';
+  el.style.top = Math.round(top) + 'px';
+}
 
 // 长按进编辑模式：参数与主页面 grid.js 完全一致
 const LONG_PRESS_MS = 480;
@@ -75,13 +137,20 @@ function cardHtml(r) {
   const dots = colors.slice(0, 6).map((c) =>
     '<i class="rc-dot" style="background:' + esc(/^#[0-9a-fA-F]{6}$/.test(c) ? c : '#94a3b8') + '"></i>').join('');
   const on = state.selection.has(r.id);
+  const errCatKey = r.errorCategory || 'other';
+  const errCatLabel = (ERROR_CATS[errCatKey] && ERROR_CATS[errCatKey].label) || '其他异常';
+  const errBadgeText = (!ok && errCatKey !== 'other') ? (tr('异常') + ' · ' + tr(errCatLabel)) : tr('异常');
+  const wSrcTip = weightSourceLabel(r.weightSource);
+  const wTitle = tr('点击修改用料和金额') + (wSrcTip ? '（' + wSrcTip + '）' : '');
   return '<article class="rc-card' + (on ? ' is-selected' : '') + '" data-id="' + esc(r.id) + '" tabindex="0">' +
     tr('<label class="rc-check" title="选中这条回执"><input type="checkbox" class="rc-cb"') + (on ? ' checked' : '') + '></label>' +
     '<div class="rc-media"><img src="' + thumb(m) + '" alt="" loading="lazy"></div>' +
     '<div class="rc-body">' +
       tr('<div class="rc-title" title="原任务：') + esc(r.jobName) + '">' + esc(linkedTitle) + '</div>' +
       '<div class="rc-badges">' +
-        '<span class="rc-result ' + (ok ? 'is-ok' : 'is-err') + '">' + (ok ? tr('完成') : tr('异常')) + '</span>' +
+        '<span class="rc-result ' + (ok ? 'is-ok' : 'is-err') + '"' +
+          (ok ? '' : ' data-err-tip="1" data-id="' + esc(r.id) + '" tabindex="0"') + '>' +
+          (ok ? tr('完成') : esc(errBadgeText)) + '</span>' +
         '<button type="button" class="rc-link' + (m ? ' is-linked' : '') + '" data-act="rc-link" ' +
           'title="' + (m ? tr('更换这条回执关联的模型') : tr('把这条回执关联到模型库里的模型')) + '">' +
           icon('i-link') + (m ? tr('更换关联') : tr('关联模型')) + '</button>' +
@@ -93,7 +162,7 @@ function cardHtml(r) {
       '</div>' +
       '<div class="rc-foot">' +
         '<button type="button" class="rc-weight rc-metric" data-act="rc-metrics" ' +
-          'title="' + tr('点击修改用料和金额') + '" aria-label="' + tr('点击修改用料和金额') + '">' +
+          'title="' + esc(wTitle) + '" aria-label="' + esc(wTitle) + '">' +
           (r.weightG != null ? Number(r.weightG).toFixed(2) + ' g' : '—') + '</button>' +
         (dots ? '<span class="rc-dots">' + dots + '</span>' : '') +
         '<button type="button" class="rc-cost rc-metric" data-act="rc-metrics" ' +
@@ -129,6 +198,7 @@ function toggleSelect(id) {
 }
 
 function render(snapshot) {
+  hideErrPopover();
   const content = qs('#content');
   if (!content) return;
   // snapshot 为 null 只是「先沿用缓存、稍后异步拉新数据」，不是「真的没有回执」。
@@ -143,9 +213,13 @@ function render(snapshot) {
   const s = currentSummary;
   // 成功/失败筛选（36 号计划 3.2 · 回执「成功/失败筛选」）：只过滤可见卡片，
   // 顶部汇总始终按全部回执统计，避免「筛了失败就看不到总成本」。
-  const visible = resultFilter === 'all'
+  let visible = resultFilter === 'all'
     ? items
     : items.filter((r) => (r && r.result === 'finished') === (resultFilter === 'ok'));
+  if (resultFilter === 'error' && errorCatFilter) {
+    visible = visible.filter((r) => (r && (r.errorCategory || 'other')) === errorCatFilter);
+  }
+  const errCounts = (s && s.errorByCategory) || {};
   const unlinkedCount = items.filter((r) => r && !r.modelId).length;
   window.__receiptsIds = visible.map((r) => r.id);
   // 只有拿到确定快照才裁剪选择集；沿用缓存时绝不因为「暂时 items=[]」清掉勾选
@@ -178,12 +252,25 @@ function render(snapshot) {
       '</div>' +
     '</div>';
 
+  const errPills = resultFilter === 'error'
+    ? ERROR_CAT_KEYS
+      .filter((k) => (Number(errCounts[k]) || 0) > 0 || errorCatFilter === k)
+      .map((k) => {
+        const n = Number(errCounts[k]) || 0;
+        const on = errorCatFilter === k;
+        return '<button type="button" class="rc-filter-btn rc-filter-cat' + (on ? ' is-on' : '') +
+          '" data-rc-errcat="' + k + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          esc(tr(ERROR_CATS[k].label)) + ' ' + n + '</button>';
+      }).join('')
+    : '';
+
   const filterBar =
     '<div class="rc-filter" role="group" aria-label="' + esc(tr('筛选回执结果')) + '">' +
       [['all', tr('全部')], ['ok', tr('成功')], ['error', tr('失败')]].map(([k, label]) =>
         '<button type="button" class="rc-filter-btn' + (resultFilter === k ? ' is-on' : '') +
         '" data-rc-filter="' + k + '" aria-pressed="' + (resultFilter === k ? 'true' : 'false') + '">' +
         esc(label) + '</button>').join('') +
+      (errPills ? '<span class="rc-filter-sep" aria-hidden="true"></span>' + errPills : '') +
     '</div>';
 
   const body = items.length
@@ -206,8 +293,8 @@ function render(snapshot) {
   content.innerHTML = head + filterBar + body;
   content.className = 'content-special';
   if (isEditMode()) window.dispatchEvent(new CustomEvent('shelf:selectionchange'));
-  // 工具栏的「共 N 条回执」要等异步数据到位后才知道，这里通知它补刷一次
-  window.dispatchEvent(new CustomEvent('shelf:receipts-rendered'));
+  // 工具栏的「共 N 条回执」与侧栏角标要等异步数据到位后才知道，这里通知补刷一次
+  window.dispatchEvent(new CustomEvent('shelf:receipts-rendered', { detail: { fresh: hasFresh } }));
 }
 
 async function refresh() {
@@ -509,10 +596,22 @@ function onClick(e) {
     const next = rf.dataset.rcFilter;
     if (next === 'all' || next === 'ok' || next === 'error') {
       resultFilter = next;
+      if (next !== 'error') errorCatFilter = '';
+      hideErrPopover();
       state.selection.clear();
       render(null);
       applySelection();
     }
+    return;
+  }
+  const ef = e.target.closest ? e.target.closest('[data-rc-errcat]') : null;
+  if (ef) {
+    const cat = ef.dataset.rcErrcat;
+    errorCatFilter = errorCatFilter === cat ? '' : cat;
+    hideErrPopover();
+    state.selection.clear();
+    render(null);
+    applySelection();
     return;
   }
   // 勾选框交给 change 事件，避免点一次切两次
@@ -558,6 +657,30 @@ export function mountReceipts() {
     content.addEventListener('pointerup', onPointerUp, { signal });
     content.addEventListener('pointercancel', onPointerUp, { signal });
     content.addEventListener('pointerleave', onPointerUp, { signal });
+    content.addEventListener('pointerover', (e) => {
+      if (state.contentMode !== 'receipts') return;
+      const badge = e.target && e.target.closest ? e.target.closest('.rc-result.is-err[data-err-tip]') : null;
+      if (!badge) return;
+      const rec = currentReceipts.find((r) => r && r.id === badge.dataset.id);
+      if (rec) showErrPopover(badge, rec);
+    }, { signal });
+    content.addEventListener('pointerout', (e) => {
+      if (state.contentMode !== 'receipts') return;
+      const badge = e.target && e.target.closest ? e.target.closest('.rc-result.is-err[data-err-tip]') : null;
+      if (badge && (!e.relatedTarget || !badge.contains(e.relatedTarget))) hideErrPopover();
+    }, { signal });
+    content.addEventListener('focusin', (e) => {
+      if (state.contentMode !== 'receipts') return;
+      const badge = e.target && e.target.closest ? e.target.closest('.rc-result.is-err[data-err-tip]') : null;
+      if (!badge) return;
+      const rec = currentReceipts.find((r) => r && r.id === badge.dataset.id);
+      if (rec) showErrPopover(badge, rec);
+    }, { signal });
+    content.addEventListener('focusout', (e) => {
+      const badge = e.target && e.target.closest ? e.target.closest('.rc-result.is-err[data-err-tip]') : null;
+      if (badge) hideErrPopover();
+    }, { signal });
+    content.addEventListener('scroll', hideErrPopover, { signal, passive: true });
   }
   window.addEventListener('receipts:changed', () => {
     if (state.contentMode === 'receipts') refresh();
@@ -592,6 +715,7 @@ export function unmountReceipts() {
   if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
   pressStart = null;
   suppressClick = false;
+  hideErrPopover();
   currentReceipts = [];
 }
 

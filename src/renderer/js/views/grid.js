@@ -11,11 +11,10 @@ import { openMenu } from '../components/menu.js';
 import { syncBulkbar } from '../components/bulkbar.js';
 import { confirmDialog, promptDialog } from '../components/modal.js';
 import { chooseCategory } from '../components/assign.js';
-import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
-import { motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn, attachSmoothScroll, detachSmoothScroll, animateCardsRemove } from '../components/motion.js';
+import { effectiveLevel, recordPlatePop, motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn, attachSmoothScroll, detachSmoothScroll, animateCardsRemove } from '../components/motion.js';
 import { computeMosaic, mosaicEnabled, flyEnabled, mosaicMetricOf } from '../components/size-mosaic.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
@@ -344,9 +343,306 @@ function showColorTip(el) {
   tip.style.top = top + 'px';
 }
 
+function hidePlateTipImmediate() { hidePlateTip(true); }
+
 function bindColorTip() {
   window.addEventListener('scroll', hideColorTip, true);
   window.addEventListener('resize', hideColorTip);
+  window.addEventListener('scroll', hidePlateTipImmediate, true);
+  window.addEventListener('resize', hidePlateTipImmediate);
+}
+
+// ---------- 多盘 3MF 缩略图悬停浮层（挂 body，避免被卡片 overflow:hidden 裁切） ----------
+const PLATE_HOVER_DELAY_MS = 220;
+const PLATE_OPEN_SPRING = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+const PLATE_CLOSE_EASE = 'cubic-bezier(0.4, 0, 0.85, 0.25)';
+let plateTipEl = null;
+let plateTipOwner = null;
+let plateTipTimer = null;
+let plateTipHideTimer = null;
+let plateTipToken = 0;
+let plateTipAnims = [];
+const plateTipCache = new Map();
+
+function cancelPlateAnims() {
+  if (plateTipHideTimer) { clearTimeout(plateTipHideTimer); plateTipHideTimer = null; }
+  for (const a of plateTipAnims) {
+    try { a.cancel(); } catch (_) { /* 忽略 */ }
+  }
+  plateTipAnims = [];
+}
+
+/** 读取节点当前真实屏幕变换与透明度，支持半途打断零跳帧续接 */
+function snapshotPlateStates(tip) {
+  const map = new Map();
+  const nodes = tip.querySelectorAll('.plate-tip-item, .plate-tip-more');
+  for (const el of nodes) {
+    const cs = getComputedStyle(el);
+    map.set(el, {
+      transform: (cs.transform && cs.transform !== 'none') ? cs.transform : 'translate(0px, 0px) scale(1) rotate(0deg)',
+      opacity: Number.isFinite(Number(cs.opacity)) ? Number(cs.opacity) : 1,
+    });
+  }
+  return map;
+}
+
+function ensurePlateTip() {
+  if (plateTipEl && document.body.contains(plateTipEl)) return plateTipEl;
+  plateTipEl = document.createElement('div');
+  plateTipEl.className = 'plate-tip';
+  plateTipEl.setAttribute('role', 'tooltip');
+  document.body.appendChild(plateTipEl);
+  return plateTipEl;
+}
+
+function hidePlateTip(immediate = false) {
+  if (plateTipTimer) { clearTimeout(plateTipTimer); plateTipTimer = null; }
+  const token = ++plateTipToken;
+  const tip = plateTipEl;
+  const wasOpen = !!(tip && tip.classList.contains('is-on'));
+  plateTipOwner = null;
+  if (!tip) { cancelPlateAnims(); return; }
+
+  const mode = effectiveLevel();
+  if (immediate || !wasOpen || mode === 'off') {
+    cancelPlateAnims();
+    tip.classList.remove('is-on', 'is-closing');
+    return;
+  }
+
+  // 先采样当前真实屏幕态（弹出一半移走鼠标也不跳帧），再取消在途动画
+  const snap = snapshotPlateStates(tip);
+  cancelPlateAnims();
+  tip.classList.remove('is-on');
+  tip.classList.add('is-closing');
+
+  if (mode === 'reduced') {
+    const curOp = Number(getComputedStyle(tip).opacity);
+    const a = tip.animate(
+      [{ opacity: Number.isFinite(curOp) ? curOp : 1 }, { opacity: 0 }],
+      { duration: 100, easing: 'ease-out', fill: 'forwards' }
+    );
+    plateTipAnims.push(a);
+    plateTipHideTimer = setTimeout(() => {
+      if (token !== plateTipToken) return;
+      tip.classList.remove('is-closing');
+      cancelPlateAnims();
+    }, 115);
+    return;
+  }
+
+  // 收起：全部迷你卡与徽标同步磁吸回缩略图中心（170ms，无反向排队）
+  const items = Array.from(tip.querySelectorAll('.plate-tip-item'));
+  const badge = tip.querySelector('.plate-tip-more');
+  const closeDur = 170;
+
+  for (const el of items) {
+    const s = snap.get(el) || { transform: 'translate(0px, 0px) scale(1) rotate(0deg)', opacity: 1 };
+    const dx = Number(el.dataset.dx) || 0;
+    const dy = Number(el.dataset.dy) || 0;
+    const rot = Number(el.dataset.rot) || 0;
+    plateTipAnims.push(el.animate(
+      [
+        { opacity: s.opacity, transform: s.transform },
+        {
+          opacity: 0,
+          transform: `translate(${Math.round(dx * 0.85)}px, ${Math.round(dy * 0.85)}px) scale(.70) rotate(${(rot * 0.65).toFixed(1)}deg)`,
+        },
+      ],
+      { duration: closeDur, easing: PLATE_CLOSE_EASE, fill: 'forwards' }
+    ));
+  }
+
+  if (badge) {
+    const s = snap.get(badge) || { opacity: 1 };
+    plateTipAnims.push(badge.animate(
+      [{ opacity: s.opacity }, { opacity: 0 }],
+      { duration: 110, easing: 'ease-out', fill: 'forwards' }
+    ));
+  }
+
+  plateTipHideTimer = setTimeout(() => {
+    if (token !== plateTipToken) return;
+    tip.classList.remove('is-closing');
+    cancelPlateAnims();
+  }, closeDur + 16);
+}
+
+function positionPlateTip(tip, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const ax = r.left + r.width / 2;
+  const ay = r.top + r.height / 2;
+  const tw = tip.offsetWidth;
+  const th = tip.offsetHeight;
+  let left = ax - tw / 2;
+  // 向上微偏 6px，把视觉重心留在缩略图区域，尽量少压底部标题
+  let top = ay - th / 2 - 6;
+  left = Math.max(12, Math.min(left, window.innerWidth - tw - 12));
+  top = Math.max(12, Math.min(top, window.innerHeight - th - 12));
+  tip.style.left = Math.round(left) + 'px';
+  tip.style.top = Math.round(top) + 'px';
+
+  // 计算每张盘图从「缩略图中心」分裂弹向各自槽位的向量、距离与象限倾角
+  const items = tip.querySelectorAll('.plate-tip-item');
+  const maxAbsX = Math.max(1, ...Array.from(items).map((el) => {
+    const ir = el.getBoundingClientRect();
+    return Math.abs(ax - (ir.left + ir.width / 2));
+  }));
+  items.forEach((el) => {
+    const ir = el.getBoundingClientRect();
+    const ix = ir.left + ir.width / 2;
+    const iy = ir.top + ir.height / 2;
+    const dx = Math.round(ax - ix);
+    const dy = Math.round(ay - iy);
+    const dist = Math.hypot(dx, dy);
+    // 左卡微左倾、右卡微右倾，居中列近乎端正（更像扑克扇面展开）
+    const relX = (ix - ax) / maxAbsX;
+    const tilt = Math.abs(relX) < 0.12 ? 0 : Math.round(relX * 9);
+    el.dataset.dx = String(dx);
+    el.dataset.dy = String(dy);
+    el.dataset.dist = String(Math.round(dist));
+    el.dataset.rot = String(tilt);
+    el.style.setProperty('--dx', dx + 'px');
+    el.style.setProperty('--dy', dy + 'px');
+    el.style.setProperty('--rot', tilt + 'deg');
+  });
+}
+
+function playPlateOpenAnim(tip, resumeSnap = null) {
+  cancelPlateAnims();
+  tip.classList.remove('is-closing');
+  tip.classList.add('is-on');
+  recordPlatePop();
+  const mode = effectiveLevel();
+  const items = Array.from(tip.querySelectorAll('.plate-tip-item'));
+  const badge = tip.querySelector('.plate-tip-more');
+
+  if (mode === 'off') return;
+  if (mode === 'reduced') {
+    const curOp = resumeSnap ? Number(getComputedStyle(tip).opacity) : 0;
+    plateTipAnims.push(tip.animate(
+      [{ opacity: Number.isFinite(curOp) ? curOp : 0 }, { opacity: 1 }],
+      { duration: 130, easing: 'ease-out', fill: 'both' }
+    ));
+    return;
+  }
+
+  // 弹入：单段抽牌弹簧曲线（360ms）+ 前半程快速显影 + 递减错峰（总错峰 ≤95ms）
+  const ordered = items.slice().sort((a, b) => (Number(a.dataset.dist) || 0) - (Number(b.dataset.dist) || 0));
+  ordered.forEach((el, idx) => {
+    const dx = Number(el.dataset.dx) || 0;
+    const dy = Number(el.dataset.dy) || 0;
+    const rot = Number(el.dataset.rot) || 0;
+    const prev = resumeSnap && resumeSnap.get(el);
+    const delay = prev ? 0 : Math.round(95 * (1 - Math.pow(0.72, idx)));
+    const startTransform = prev
+      ? prev.transform
+      : `translate(${dx}px, ${dy}px) scale(.68) rotate(${rot}deg)`;
+    const startOpacity = prev ? prev.opacity : 0;
+
+    plateTipAnims.push(el.animate(
+      [
+        { transform: startTransform },
+        { transform: 'translate(0px, 0px) scale(1) rotate(0deg)' },
+      ],
+      { duration: prev ? 280 : 360, delay, easing: PLATE_OPEN_SPRING, fill: 'both' }
+    ));
+    plateTipAnims.push(el.animate(
+      [
+        { opacity: startOpacity },
+        { opacity: 1 },
+      ],
+      { duration: prev ? 100 : 140, delay, easing: 'ease-out', fill: 'both' }
+    ));
+  });
+
+  if (badge) {
+    const prevB = resumeSnap && resumeSnap.get(badge);
+    plateTipAnims.push(badge.animate(
+      [{ opacity: prevB ? prevB.opacity : 0 }, { opacity: 1 }],
+      { duration: 180, delay: prevB ? 0 : 70, easing: 'ease-out', fill: 'both' }
+    ));
+  }
+}
+
+function renderPlateTipContent(tip, data) {
+  const plates = (data && Array.isArray(data.plates)) ? data.plates : [];
+  if (!plates.length) return false;
+  const total = Math.max(plates.length, Number(data.total) || 0);
+  const more = total > plates.length ? total - plates.length : 0;
+  const cols = plates.length <= 2 ? plates.length : (plates.length <= 4 ? 2 : (plates.length <= 9 ? 3 : 4));
+  const grid = plates.map((p, i) =>
+    '<div class="plate-tip-item" style="--pi:' + i + '">' +
+      '<div class="plate-tip-img-wrap">' +
+        '<img src="' + escapeHtml(p.dataUrl) + '" alt="" decoding="async">' +
+      '</div>' +
+      '<span class="plate-tip-label">P' + escapeHtml(String(p.index)) + '</span>' +
+    '</div>'
+  ).join('');
+  // 卡片本身已显示总盘数，仅超出 12 盘上限时展示轻量 +N 提示，避免遮挡模型标题
+  const badge = more > 0
+    ? '<div class="plate-tip-more"><span>+' + escapeHtml(String(more) + ' ' + tr('盘')) + '</span></div>'
+    : '';
+  tip.innerHTML = '<div class="plate-tip-grid" style="--plate-cols:' + cols + '">' + grid + '</div>' + badge;
+  return true;
+}
+
+function schedulePlateTip(media) {
+  if (!media || state.view === 'list' || isEditMode()) { hidePlateTip(true); return; }
+  const card = media.closest ? media.closest('.card') : null;
+  if (!card || !card.dataset.id) { hidePlateTip(); return; }
+  if (plateTipOwner === media && plateTipEl && plateTipEl.classList.contains('is-on')) return;
+  const m = findItem(card.dataset.id);
+  if (!m || /\.(stl|glb)$/i.test(String(m.fileName || m.path || ''))) { hidePlateTip(); return; }
+  const pCount = plateCountOf(m.meta);
+  if (!(pCount > 1)) { hidePlateTip(); return; }
+
+  // 若正在收起同一张卡片，采样当前真实中间态并无缝弹回
+  const sameClosing = !!(plateTipEl && plateTipEl.classList.contains('is-closing') && plateTipEl.dataset.modelId === String(m.id));
+  if (sameClosing) {
+    const resumeSnap = snapshotPlateStates(plateTipEl);
+    plateTipToken++;
+    plateTipOwner = media;
+    playPlateOpenAnim(plateTipEl, resumeSnap);
+    return;
+  }
+
+  hidePlateTip(true);
+  plateTipOwner = media;
+  const token = ++plateTipToken;
+  const cacheKey = String(m.id) + '|' + String(m.mtimeMs || 0);
+
+  plateTipTimer = setTimeout(async () => {
+    plateTipTimer = null;
+    if (token !== plateTipToken || plateTipOwner !== media || !media.isConnected) return;
+    if (state.view === 'list' || isEditMode()) return;
+
+    let data = plateTipCache.get(cacheKey);
+    if (!data) {
+      if (typeof api.modelPlateThumbs !== 'function') return;
+      try {
+        data = await api.modelPlateThumbs(m.id);
+      } catch (_) {
+        return;
+      }
+      if (data && data.ok) {
+        plateTipCache.set(cacheKey, data);
+        if (plateTipCache.size > 40) {
+          const oldest = plateTipCache.keys().next().value;
+          plateTipCache.delete(oldest);
+        }
+      }
+    }
+    if (token !== plateTipToken || plateTipOwner !== media || !media.isConnected) return;
+    if (!data || !data.ok || !Array.isArray(data.plates) || !data.plates.length) return;
+
+    const tip = ensurePlateTip();
+    tip.classList.remove('is-on', 'is-closing');
+    tip.dataset.modelId = String(m.id);
+    if (!renderPlateTipContent(tip, data)) return;
+    positionPlateTip(tip, media);
+    playPlateOpenAnim(tip, null);
+  }, PLATE_HOVER_DELAY_MS);
 }
 
 /**
@@ -453,10 +749,11 @@ function cardHtml(m) {
   const ms = activeMosaic ? activeMosaic.get(m.id) : null;
   const sizeAttrs = ms ? ' data-tier="' + ms.tier + '" data-shape="' + ms.shape + '"' : '';
 
-  const badges = ['<span class="badge status-' + st + tr('" data-act="status" title="点击切换打印状态">') +
-    PRINT_STATUS[st].label + '</span>'];
+  const badges = [];
   const isStl = m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''));
+  const isGlb = m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''));
   if (isStl) badges.push('<span class="badge badge-stl" title="' + escapeHtml(tr('STL 三角网格模型')) + '">STL</span>');
+  if (isGlb) badges.push('<span class="badge badge-stl badge-glb" title="' + escapeHtml(tr('GLB 三维模型（仅支持用拓竹打开）')) + '">GLB</span>');
   // 失效记录不会出现在普通视图（见 library.query），所以这里不再画「失效」徽标
   if (m.status === 'error') badges.push(tr('<span class="badge badge-warn">解析失败</span>'));
   if (m.duplicateGroup) {
@@ -474,7 +771,7 @@ function cardHtml(m) {
       '<label class="card-check" title="' + tr('选择这个模型') + '"><input type="checkbox" class="card-cb" aria-label="' + tr('选择 ') + title + '"></label>' +
       tr('<button class="card-fav' + (m.favorite ? ' is-fav' : '') + '" data-act="fav" title="收藏" aria-pressed="') +
         (m.favorite ? 'true' : 'false') + '">' + icon('i-star') + '</button>' +
-      '<div class="card-badges">' + badges.join('') + '</div>' +
+      (badges.length ? '<div class="card-badges">' + badges.join('') + '</div>' : '') +
       // 悬停时从卡片底部滑出：切片打开、来源网页、定位、删除、更多。网格模式按需插入，列表模式常显。
       (state.view === 'list' ? quickHtml(m) : '') +
     '</div>' +
@@ -790,6 +1087,7 @@ export function renderGrid(opts = {}) {
   const content = qs('#content');
   if (!content) return;
   hideColorTip();
+  hidePlateTip(true);
   // 上一次飞入还没播完就换视图：立刻收掉，避免两套动画叠加
   cancelFlyIn();
   // 42 · 拼贴分档必须在生成卡片之前定好：cardHtml / cardSig 都要读 activeMosaic
@@ -951,8 +1249,11 @@ function rangeSelect(a, b) {
 function openModels(ids, which) {
   if (!ids.length) return;
   const one = ids.length === 1 ? findItem(ids[0]) : null;
+  // GLB 文件仅支持拓竹打开
+  const hasGlb = ids.some((x) => isGlbItem(findItem(x)));
+  const finalWhich = hasGlb ? 'bambu' : which;
   // which 为空时按设置走（可能是每次询问）
-  openModelsWithChoice(ids, { which, name: one ? (one.title || one.fileName || '') : '' })
+  openModelsWithChoice(ids, { which: finalWhich, name: one ? (one.title || one.fileName || '') : '' })
     .then(() => emitRefresh('opened'))
     .catch(() => {});
 }
@@ -1040,18 +1341,29 @@ async function renameModel(ids) {
   }
 }
 
+function isGlbItem(m) {
+  return !!(m && (m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''))));
+}
+
 function menuItemsFor(ids) {
   const one = ids.length === 1 ? findItem(ids[0]) : null;
   const allIds = visibleItems().map((m) => m.id);
+  const hasGlb = ids.some((x) => isGlbItem(findItem(x)));
+  const vis = (state.settings && state.settings.u1 && state.settings.u1.openWithVisible) || {};
+  const slicerItems = hasGlb
+    ? [{ key: 'bambu', label: tr('用拓竹打开'), icon: 'i-box', action: () => openModels(ids, 'bambu') }]
+    : [
+      { key: 'bambu', label: tr('用拓竹打开'), icon: 'i-box', action: () => openModels(ids, 'bambu') },
+      { key: 'orca-official-direct', label: tr('用官方 Orca 打开（原文件）'), icon: 'i-printer', action: () => openModels(ids, 'orca-official-direct') },
+      { key: 'creality-clean', label: tr('转换后用创想三维打开'), icon: 'i-printer', action: () => openModels(ids, 'creality-clean') },
+      { key: 'snapmaker', label: tr('用 Orca 打开（快造 U1，先转换）'), icon: 'i-cube', action: () => openModels(ids, 'snapmaker') },
+      { key: 'orca-official', label: tr('转换后用官方 Orca 打开'), icon: 'i-printer', action: () => openModels(ids, 'orca-official') },
+    ].filter((it) => vis[it.key] !== false);
   return [
-    { label: tr('用切片软件打开'), icon: 'i-printer', action: () => openModels(ids) },
-    { label: tr('用拓竹打开'), icon: 'i-box', action: () => openModels(ids, 'bambu') },
-    { label: tr('用官方 Orca 打开（原文件）'), icon: 'i-printer', action: () => openModels(ids, 'orca-official-direct') },
-    { label: tr('用 Orca 打开（快造 U1，先转换）'), icon: 'i-cube', action: () => openModels(ids, 'snapmaker') },
-    { label: tr('转换后用官方 Orca 打开'), icon: 'i-printer', action: () => openModels(ids, 'orca-official') },
-    { label: tr('仅转换为快造格式…'), icon: 'i-shuffle', action: () => convertOnly(ids) },
+    { label: tr('用切片软件打开'), icon: 'i-printer', action: () => openModels(ids, hasGlb ? 'bambu' : undefined) },
+    ...slicerItems,
+    ...(!hasGlb && vis.snapmaker !== false ? [{ label: tr('仅转换为快造格式…'), icon: 'i-shuffle', action: () => convertOnly(ids) }] : []),
     { label: tr('大图预览'), icon: 'i-eye', action: () => openLightbox(allIds, Math.max(0, allIds.indexOf(ids[0]))) },
-    { label: tr('模型体检 / 优化…'), icon: 'i-sparkle', action: () => openMeshOpt(ids[0]) },
     { divider: true },
     { label: tr('添加到分类…'), icon: 'i-folder', action: () => chooseCategory(ids) },
     ...(one ? [{ label: tr('重命名'), icon: 'i-edit', action: () => renameModel(ids) }] : []),
@@ -1111,6 +1423,7 @@ function handleAct(act, el, card, e) {
 }
 
 function onClick(e) {
+  hidePlateTip(true);
   // 27 · 切片视图复用 #content 和 .card，但卡片 id 来自 sliced.json；
   // 不能让模型网格的委托把它当成模型去选中/开详情。
   if (state.contentMode === 'sliced') return;
@@ -1237,6 +1550,7 @@ function cancelPress() {
   pressStart = null;
 }
 function onPointerDown(e) {
+  hidePlateTip(true);
   if (state.contentMode === 'sliced') return;
   if (e.button !== 0) return;                 // 只认左键
   suppressClick = false;
@@ -1270,19 +1584,29 @@ function onPointerUp() { cancelPress(); }
 
 // ---------- 切片软件打开：悬停弹出「拓竹 / Orca 快造 / Orca 官方」 ----------
 function onMouseOver(e) {
+  const content = qs('#content');
+  if (content && content.dataset.flying === '1') return;
   // 网格里动作条是按需插的：鼠标一进卡片就先补上，悬停动画照常播放
   const hoverCard = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (hoverCard) ensureQuickBar(hoverCard);
   const colorEl = e.target && e.target.closest ? e.target.closest('.card-colors') : null;
-  if (colorEl) { showColorTip(colorEl); return; }
+  if (colorEl) { hidePlateTip(); showColorTip(colorEl); return; }
   const btn = e.target && e.target.closest ? e.target.closest('.card-quick [data-act="open"]') : null;
-  if (!btn) return;
-  const card = btn.closest('.card');
-  if (!card) return;
-  const id = card.dataset.id;
-  // 多选时"打开"作用于整组，和直接点按钮的行为保持一致
-  const ids = (state.selection.has(id) && state.selection.size > 1) ? Array.from(state.selection) : [id];
-  showQuickOpen(btn, ids, (pick) => { openModels(ids, pick); });
+  if (btn) {
+    hidePlateTip();
+    const card = btn.closest('.card');
+    if (!card) return;
+    const id = card.dataset.id;
+    // 多选时"打开"作用于整组，和直接点按钮的行为保持一致
+    const ids = (state.selection.has(id) && state.selection.size > 1) ? Array.from(state.selection) : [id];
+    const bambuOnly = ids.some((x) => isGlbItem(findItem(x)));
+    showQuickOpen(btn, ids, (pick) => { openModels(ids, pick); }, { bambuOnly });
+    return;
+  }
+  const inQuick = e.target && e.target.closest ? e.target.closest('.card-quick, .card-fav, .card-check') : null;
+  if (inQuick) { hidePlateTip(); return; }
+  const media = e.target && e.target.closest ? e.target.closest('.card-media') : null;
+  if (media) { schedulePlateTip(media); }
 }
 function onMouseOut(e) {
   const colorEl = e.target && e.target.closest ? e.target.closest('.card-colors') : null;
@@ -1290,6 +1614,11 @@ function onMouseOut(e) {
     const to = e.relatedTarget;
     if (to && colorEl.contains(to)) return;
     hideColorTip();
+  }
+  const media = e.target && e.target.closest ? e.target.closest('.card-media') : null;
+  if (media) {
+    const to = e.relatedTarget;
+    if (!to || !media.contains(to)) hidePlateTip();
   }
   const btn = e.target && e.target.closest ? e.target.closest('.card-quick [data-act="open"]') : null;
   if (!btn) return;
@@ -1324,6 +1653,7 @@ function clearDragMarks() {
   document.body.classList.remove('drag-holding-card');
 }
 function onDragStart(e) {
+  hidePlateTip(true);
   if (state.contentMode === 'sliced') { e.preventDefault(); return; }
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
@@ -1459,6 +1789,8 @@ export function unmountGrid() {
   }
   window.removeEventListener('scroll', hideColorTip, true);
   window.removeEventListener('resize', hideColorTip);
+  window.removeEventListener('scroll', hidePlateTipImmediate, true);
+  window.removeEventListener('resize', hidePlateTipImmediate);
   window.removeEventListener('resize', onResizeFill);
   window.removeEventListener('shelf:editpick', onEditPick);
   window.removeEventListener('shelf:selectall', onSelectAll);
@@ -1471,9 +1803,14 @@ export function unmountGrid() {
   clearDragMarks();
   closeQuickOpen();
   hideColorTip();
+  hidePlateTip(true);
   if (colorTipEl && colorTipEl.parentElement) colorTipEl.parentElement.removeChild(colorTipEl);
   colorTipEl = null;
   colorTipOwner = null;
+  if (plateTipEl && plateTipEl.parentElement) plateTipEl.parentElement.removeChild(plateTipEl);
+  plateTipEl = null;
+  plateTipOwner = null;
+  plateTipCache.clear();
   detachedCache = null;
   returnScrollTop = 0;
   lastRender = { cls: '', items: [], sig: [] };

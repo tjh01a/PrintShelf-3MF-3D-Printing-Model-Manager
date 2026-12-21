@@ -77,6 +77,8 @@ const SLICER_CANDIDATES = [
   { name: 'PrusaSlicer',   rel: 'Prusa3D/PrusaSlicer 2/prusaslicer.exe' },
   { name: 'Creality Print',rel: 'Creality/Creality Print 7.3/CrealityPrint.exe' },
   { name: 'Creality Print',rel: 'Creality/Creality Print 6/CrealityPrint.exe' },
+  { name: 'Creality Print',rel: 'Creality/Creality Print 5/CrealityPrint.exe' },
+  { name: 'Creality Print',rel: 'Creality/Creality Print/CrealityPrint.exe' },
   // 快造 U1 专用版 Orca。目录名实测是 Snapmaker_Orca（不是「Snapmaker_Orca切片软件」）
   { name: '快造 Orca',      rel: 'Snapmaker_Orca/snapmaker-orca.exe' },
   { name: '快造 Orca',      rel: 'Snapmaker Orca/snapmaker-orca.exe' },
@@ -95,7 +97,15 @@ const DEFAULT_SETTINGS = {
   // 打印机管理：局域网直连（快造走 Moonraker，拓竹走 MQTT）
   printers: [],
   u1: {
-    openWith: 'ask',            // 'ask' = 每次询问 | 'bambu' | 'snapmaker'
+    openWith: 'ask',            // 'ask' = 每次询问 | 'bambu' | 'snapmaker' | 'orca-official-direct' | 'orca-official' | 'creality-clean'
+    crealityMachine: 'SPARKX i7 0.4 nozzle', // 创想三维转换目标机型
+    openWithVisible: {          // 打开菜单各切片软件显隐开关
+      bambu: true,
+      'orca-official-direct': true,
+      'creality-clean': true,
+      snapmaker: true,
+      'orca-official': true,
+    },
     filamentPreset: '',         // 快造耗材预设名，如「拓竹petg」，留空 = 不合并预设参数
     processPreset: '',          // 快造进程预设名，留空 = 用 U1 样板自带的 0.20mm Standard
     cacheKeepDays: 30,          // 转换缓存保留天数
@@ -164,6 +174,7 @@ const DEFAULT_SETTINGS = {
     excludeDirs: [], maxDepth: 12, autoWatch: true,
     hashEnabled: true, parseMeta: true, concurrency: 4,
     includeStl: true,      // 原生识别 .stl 模型文件并自动渲染缩略图
+    includeGlb: true,      // 原生识别 .glb 模型文件并自动渲染缩略图
     shapePrint: true,      // A · 几何指纹：后台计算「同款变体」
     // 文件在监控目录里被删除后：true = 直接移出模型库（不显示也不计数）；
     // false = 保留为「失效文件」，可重新定位（备注/分类/打印记录不丢）

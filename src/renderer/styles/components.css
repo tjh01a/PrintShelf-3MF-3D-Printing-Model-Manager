@@ -784,7 +784,7 @@
 .card-info .card-colors {
   position: static;
   flex: 0 1 auto;
-  z-index: 2;
+  z-index: auto;
   max-width: 52%;
   padding: 3px 6px;
   margin-top: 1px;
@@ -2631,6 +2631,95 @@ html[data-theme="dark"] .dev-cam-note { background: #3a2a14; color: #fbbf24; }
   pointer-events: none;
 }
 .color-tip.is-on { opacity: 1; visibility: visible; transform: none; }
+
+/* ---------- 多盘 3MF 缩略图悬停：以缩略图为中心的卡牌分裂弹出 / 磁吸合拢 ---------- */
+.plate-tip {
+  position: fixed;
+  z-index: 92;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.plate-tip.is-on,
+.plate-tip.is-closing {
+  opacity: 1;
+  visibility: visible;
+}
+.plate-tip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(var(--plate-cols, 3) * 84px + (var(--plate-cols, 3) - 1) * 10px);
+}
+.plate-tip-item {
+  width: 84px;
+  padding: 5px 5px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-bg, var(--bg-elev));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .65),
+    0 14px 30px color-mix(in srgb, var(--accent) 12%, rgba(15, 23, 42, .16)),
+    0 2px 8px rgba(15, 23, 42, .08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  will-change: transform, opacity;
+}
+html[data-theme="dark"] .plate-tip-item {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .12),
+    0 16px 34px rgba(0, 0, 0, .52),
+    0 2px 10px rgba(0, 0, 0, .3);
+}
+.plate-tip-img-wrap {
+  width: 74px;
+  height: 74px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--media-1), var(--media-2));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.plate-tip-img-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.plate-tip-label {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  line-height: 1;
+}
+.plate-tip-more {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+.plate-tip-more span {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .12);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .color-tip-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   margin-bottom: 6px; font-weight: 600;
@@ -2846,6 +2935,68 @@ html[data-theme="dark"] .color-tip-dot { border-color: rgba(255, 255, 255, .24);
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.rc-filter-sep {
+  width: 1px;
+  height: 18px;
+  align-self: center;
+  margin: 0 2px;
+  background: var(--border);
+}
+.rc-filter-cat {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.rc-result.is-err[data-err-tip] {
+  cursor: help;
+}
+.rc-err-popover {
+  position: fixed;
+  z-index: 12000;
+  max-width: 300px;
+  padding: 10px 12px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.rc-err-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.rc-err-pop-cat {
+  font-weight: 600;
+  color: #dc2626;
+}
+.rc-err-pop-code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-soft, rgba(148, 163, 184, 0.15));
+  color: var(--text-dim);
+}
+.rc-err-pop-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.rc-err-pop-detail {
+  color: var(--text);
+  word-break: break-word;
+  margin-bottom: 6px;
+}
+.rc-err-pop-tip {
+  font-size: 11px;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
 
 /* ==========================================================================
    42 · 卡片大小拼贴（Beta）
@@ -2939,3 +3090,4 @@ html[data-theme="dark"] .badge-stl {
 /* 42 · 飞入动画期间：卡片从容器外飞入，transform 撑出来的溢出区不能变成可滚动区域。
    scrollTop 会保留；宽度变化由 motion.js 用 padding-right 补回来。 */
 #content[data-flying="1"] { overflow: hidden; }
+#content[data-flying="1"] .card { pointer-events: none; }

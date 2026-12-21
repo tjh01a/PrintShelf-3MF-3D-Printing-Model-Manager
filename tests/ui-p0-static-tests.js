@@ -142,7 +142,7 @@ test('摘要 sticky 且有主操作', () => {
 });
 test('更多菜单接管定位 / 复制 / 收藏 / 预览', () => {
   const more = files.detail.slice(files.detail.indexOf('function openMoreMenu'));
-  for (const label of ['大图预览', '在资源管理器中显示', '复制路径', '体检 / 优化…']) {
+  for (const label of ['大图预览', '在资源管理器中显示', '复制路径', '重命名']) {
     includes(more, label, label);
   }
 });

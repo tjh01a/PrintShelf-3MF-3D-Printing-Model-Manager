@@ -27,6 +27,9 @@ function viewName() {
   if (state.contentMode === 'normal' && state.query && state.query.smart === 'all' && state.query.format === 'stl') {
     return tr('STL 模型');
   }
+  if (state.contentMode === 'normal' && state.query && state.query.smart === 'all' && state.query.format === 'glb') {
+    return tr('GLB 模型');
+  }
   return SMART_LABELS[state.query.smart] || tr('全部模型');
 }
 function hasFilters() {
@@ -116,6 +119,7 @@ function filterPanelHtml() {
         '<option value=""' + (!q.format ? ' selected' : '') + '>' + tr('全部格式') + '</option>' +
         '<option value="3mf"' + (q.format === '3mf' ? ' selected' : '') + '>3MF</option>' +
         '<option value="stl"' + (q.format === 'stl' ? ' selected' : '') + '>STL</option>' +
+        '<option value="glb"' + (q.format === 'glb' ? ' selected' : '') + '>GLB</option>' +
       '</select>' +
     '</div>' +
     '<div class="filter-row">' +
@@ -213,6 +217,7 @@ export function syncToolbar() {
   }
 
   const isSlicedMode = state.contentMode === 'sliced';
+  const isReceiptsMode = state.contentMode === 'receipts';
   const quickLabel = qs('#btn-quick-add span');
   if (quickLabel) quickLabel.textContent = isSlicedMode ? tr('添加切片目录') : tr('添加目录');
   const scanBtn = qs('#btn-scan');
@@ -223,15 +228,25 @@ export function syncToolbar() {
       ? tr('搜索切片名称、打印机、耗材…')
       : tr('搜索名称、备注、标签、作者…');
   }
+  const filterWrap = qs('.filter-wrap');
+  if (filterWrap) filterWrap.hidden = isReceiptsMode;
+  const sortSelect = qs('#sort-select');
+  if (sortSelect && sortSelect.parentElement) sortSelect.parentElement.hidden = isReceiptsMode;
+  const sortDirBtn = qs('#btn-sort-dir');
+  if (sortDirBtn) sortDirBtn.hidden = isReceiptsMode;
+  const viewSwitch = qs('#view-switch');
+  if (viewSwitch) viewSwitch.hidden = isReceiptsMode;
+  const sizeWrap = qs('.size-slider-wrap');
+  if (sizeWrap) sizeWrap.hidden = isReceiptsMode;
   qsa('#sort-select [data-sliced-sort]').forEach((o) => { o.hidden = !isSlicedMode; });
   qsa('#sort-select [data-model-sort]').forEach((o) => { o.hidden = isSlicedMode; });
   const selAllBtn = qs('#btn-select-all');
-  if (selAllBtn) selAllBtn.hidden = isSlicedMode;
+  if (selAllBtn) selAllBtn.hidden = isSlicedMode || isReceiptsMode;
 
   const chips = qs('#filter-chips');
-  if (chips) chips.innerHTML = filterChipsHtml();
+  if (chips) chips.innerHTML = isReceiptsMode ? '' : filterChipsHtml();
   const clearBtn = qs('#btn-clear-filters');
-  if (clearBtn) clearBtn.hidden = !hasFilters();
+  if (clearBtn) clearBtn.hidden = isReceiptsMode || !hasFilters();
 
   // 高级筛选：徽标数字 = 除关键词外的生效条件数。面板开着时若条件被别处改动
   //（侧栏分类、chip 删除），且用户焦点不在面板里，就重渲染面板让控件跟上。

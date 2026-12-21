@@ -24,7 +24,7 @@ function buildWeekly({ models, receipts, categories, now, weekOffset } = {}) {
   const list = Array.isArray(models) ? models : [];
   const weekReceipts = recs.filter((r) => inRange(r.endedAt || r.createdAt, range.from, range.to));
   const finished = weekReceipts.filter((r) => r.result === 'finished');
-  const failed = weekReceipts.filter((r) => r.result === 'failed');
+  const failed = weekReceipts.filter((r) => r.result === 'error' || r.result === 'failed');
 
   const newModels = list.filter((m) => inRange(m.createdAt, range.from, range.to));
   const printedModels = new Set(finished.map((r) => r.modelId).filter(Boolean));

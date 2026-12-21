@@ -457,6 +457,23 @@ class PrinterService extends EventEmitter {
       ? ledObj.color_data[0].some((v) => Number(v) > 0)
       : null;
 
+    // 实际挤出耗材长度（mm）→ 按 1.75mm 线径和材质密度估算克数
+    const filamentUsedMm = ps.filament_used != null && Number.isFinite(Number(ps.filament_used))
+      ? Math.max(0, round1(ps.filament_used))
+      : 0;
+    const activeMatType = String((materials[activeIdx] && materials[activeIdx].type) || types[0] || '').toUpperCase();
+    const densityMap = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, PA: 1.14, PC: 1.20, PVA: 1.23, HIPS: 1.04 };
+    let matDensity = 1.24;
+    for (const [k, d] of Object.entries(densityMap)) {
+      if (activeMatType.includes(k)) { matDensity = d; break; }
+    }
+    const weightG = filamentUsedMm > 0
+      ? Math.round((filamentUsedMm * Math.PI * 0.875 * 0.875 / 1000) * matDensity * 100) / 100
+      : null;
+    const errorDetail = String(
+      ps.message || (st.webhooks && st.webhooks.state_message) || ''
+    ).trim().slice(0, 500);
+
     return {
       id: p.id, kind: 'snapmaker', name: p.name,
       brand: 'snapmaker', brandLabel: this._brandLabelOf(p),
@@ -468,6 +485,8 @@ class PrinterService extends EventEmitter {
         name: ps.filename, percent: clamp(percent, 0, 100),
         layer: num(info.current_layer), layers: num(info.total_layer),
         elapsedMin, remainingMin,
+        filamentUsedMm: filamentUsedMm > 0 ? filamentUsedMm : null,
+        weightG,
       } : null,
       temps: {
         // nozzle 始终反映当前正在使用的活跃喷头；多头的完整列表在 heads
@@ -479,6 +498,7 @@ class PrinterService extends EventEmitter {
         heads: heads.length > 1 ? heads : null,
       },
       materials, fan: null, speed: null, speedPct: null, light,
+      errorDetail,
       updatedAt: Date.now(), error: '',
     };
   }
@@ -600,6 +620,22 @@ class PrinterService extends EventEmitter {
     });
     client.on('report', ({ data }) => {
       ent.state = mergeDeep(ent.state, data);
+      // MQTT 为增量合并：进入新一轮打印/准备/空闲且本帧未携带新错误码时，清掉上一任务残留的错误字段
+      const dp = data && data.print;
+      if (dp && typeof dp === 'object' && ent.state && ent.state.print) {
+        const gState = String(ent.state.print.gcode_state || '');
+        const hasNewErr = (dp.print_error && String(dp.print_error) !== '0')
+          || (dp.mc_print_error_code && String(dp.mc_print_error_code) !== '0')
+          || !!(dp.fail_reason || dp.print_error_msg)
+          || (Array.isArray(dp.hms) && dp.hms.length > 0);
+        if ((gState === 'RUNNING' || gState === 'PREPARE' || gState === 'IDLE') && !hasNewErr) {
+          ent.state.print.print_error = 0;
+          ent.state.print.mc_print_error_code = 0;
+          ent.state.print.fail_reason = '';
+          ent.state.print.print_error_msg = '';
+          ent.state.print.hms = [];
+        }
+      }
       const norm = this._normalizeBambu(p, ent.state);
       norm.via = via;
       this._cache.set(p.id, norm);
@@ -710,6 +746,13 @@ class PrinterService extends EventEmitter {
       speedPct = BAMBU_SPEED_PCT[lvl];
     }
 
+    const rawErrCode = pr.print_error || pr.mc_print_error_code || 0;
+    const hmsList = Array.isArray(pr.hms)
+      ? pr.hms.slice(0, 5).filter((h) => h && typeof h === 'object').map((h) => ({ attr: h.attr, code: h.code }))
+      : [];
+    const errorCode = (rawErrCode && String(rawErrCode) !== '0') ? String(rawErrCode) : '';
+    const errorDetail = String(pr.fail_reason || pr.print_error_msg || '').trim().slice(0, 500);
+
     return {
       id: p.id, kind: 'bambu', name: p.name,
       brand: 'bambu', brandLabel: this._brandLabelOf(p),
@@ -731,6 +774,9 @@ class PrinterService extends EventEmitter {
       fan,
       speed: pr.spd_lvl != null ? num(pr.spd_lvl) : null,
       speedPct,
+      errorCode,
+      errorDetail,
+      hms: hmsList,
       camera: { kind: 'frame' },
       updatedAt: Date.now(), error: '',
     };

@@ -66,14 +66,21 @@ function isModel3mf(p) {
 function isModelStl(p) {
   return /\.stl$/i.test(String(p || ''));
 }
-/** 统一判定是否为模型库可收纳的模型文件（3MF / STL）。 */
-function isModelFile(p, { includeStl = true } = {}) {
+/** 原生 .glb 模型文件（glTF 2.0 binary）。 */
+function isModelGlb(p) {
+  return /\.glb$/i.test(String(p || ''));
+}
+/** 统一判定是否为模型库可收纳的模型文件（3MF / STL / GLB）。 */
+function isModelFile(p, { includeStl = true, includeGlb = true } = {}) {
   if (isModel3mf(p)) return true;
   if (includeStl !== false && isModelStl(p)) return true;
+  if (includeGlb !== false && isModelGlb(p)) return true;
   return false;
 }
 function modelFormatOf(p) {
-  return isModelStl(p) ? 'stl' : '3mf';
+  if (isModelStl(p)) return 'stl';
+  if (isModelGlb(p)) return 'glb';
+  return '3mf';
 }
 
 
@@ -81,7 +88,7 @@ function modelFormatOf(p) {
 function similarNameKey(name) {
   return String(name || '')
     .toLowerCase()
-    .replace(/\.(3mf|stl|obj)$/i, '')
+    .replace(/\.(3mf|stl|glb|obj)$/i, '')
     .replace(/[\s_\-.]+/g, '')
     .replace(/[（(【\[]?\s*(副本|copy|复制|\d+)\s*[)）】\]]?$/gi, '')
     .replace(/[_-]?v?\d{1,3}$/i, '')
@@ -158,6 +165,6 @@ async function mapLimit(items, limit, worker) {
 module.exports = {
   sha1, sha1Buffer, hashFile, now, uid, normalizePath, pathKey,
   safeFileName, baseName, extName, similarNameKey, escapeRegExp, clamp,
-  isSlicedFile, isModel3mf, isModelStl, isModelFile, modelFormatOf,
+  isSlicedFile, isModel3mf, isModelStl, isModelGlb, isModelFile, modelFormatOf,
   formatBytes, formatDate, formatRelative, debounce, withTimeout, mapLimit,
 };

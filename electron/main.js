@@ -41,8 +41,8 @@ const numArg = (name, fallback, lo, hi) => {
   const n = a ? Number(a.slice(name.length + 3)) : NaN;
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fallback;
 };
-const winWidth = numArg('width', 1480, 480, 3840);
-const winHeight = numArg('height', 940, 360, 2160);
+const winWidth = numArg('width', 1760, 480, 3840);
+const winHeight = numArg('height', 1040, 360, 2160);
 
 // 部分宿主程序会注入 ELECTRON_RUN_AS_NODE（值可能是 1 / true / 任意非空串），
 // 使 Electron 退化成纯 Node、窗口不出现。与 launch.js 的「无条件 delete」语义保持一致：
@@ -808,12 +808,21 @@ function registerProtocols() {
 // ---------------- 窗口 ----------------
 
 function createWindow({ show = true } = {}) {
+  let initW = winWidth;
+  let initH = winHeight;
+  try {
+    const wa = require('electron').screen.getPrimaryDisplay().workAreaSize;
+    if (wa && wa.width && wa.height) {
+      initW = Math.min(initW, wa.width);
+      initH = Math.min(initH, wa.height);
+    }
+  } catch (_) { /* 兜底沿用默认尺寸 */ }
   const win = new BrowserWindow({
-    width: winWidth,
-    height: winHeight,
+    width: initW,
+    height: initH,
     // 正常启动保持原来的最小尺寸；只有走查截图才允许缩到断点以下
-    minWidth: capturePath ? Math.min(1000, winWidth) : 1000,
-    minHeight: capturePath ? Math.min(640, winHeight) : 640,
+    minWidth: capturePath ? Math.min(1000, initW) : 1000,
+    minHeight: capturePath ? Math.min(640, initH) : 640,
     frame: false,
     show,
     backgroundColor: '#f7f8fc',

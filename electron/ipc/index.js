@@ -486,6 +486,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       return dir;
     },
     modelCost: (id) => services.modelCost(id),
+    modelPlateThumbs: (id) => services.modelPlateThumbs(id),
     modelsCosts: () => services.modelsCosts(),
     modelSetFilaments: (id, links, weightG) => services.modelSetFilaments(id, links, weightG),
     receiptsList: (limit) => services.receiptsList(limit),
@@ -581,14 +582,6 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       });
       return (r && !r.canceled && r.filePath) || null;
     },
-
-    // ---------------- 模型体检 / 优化（源文件只读，输出新 3MF） ----------------
-    meshInspect: (id) => services.meshInspect(id),
-    meshBlender: () => services.meshBlender(),
-    meshBlenderSet: (p) => services.meshBlenderSet(p),
-    meshOptimize: (o) => services.meshOptimize(o || {}),
-    meshCancel: () => services.meshCancel(),
-    meshAddToLibrary: (p) => services.meshAddToLibrary(p),
 
     // ---------------- 数据管理 ----------------
     backups: () => store().listBackups(),

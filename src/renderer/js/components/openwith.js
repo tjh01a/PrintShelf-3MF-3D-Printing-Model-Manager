@@ -24,7 +24,7 @@ let opening = false;
 /**
  * @returns {Promise<{choice:'bambu'|'snapmaker'|'orca-official', remember:boolean}|null>} 取消返回 null
  */
-export function chooseOpenWith({ count = 1, current = 'ask', fileName = '' } = {}) {
+export function chooseOpenWith({ count = 1, current = 'ask', fileName = '', visible = {} } = {}) {
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root') || (() => {
       const r = document.createElement('div');
@@ -56,6 +56,11 @@ export function chooseOpenWith({ count = 1, current = 'ask', fileName = '' } = {
             tr('<span class="ow-body"><span class="ow-name">用官方 Orca 打开</span>') +
             tr('<span class="ow-desc">原文件直接打开，不做转换 —— Orca 会沿用文件里的机器配置</span></span>') +
           '</button>' +
+          '<button type="button" class="ow-opt" data-pick="creality-clean">' +
+            '<span class="ow-ic has-app"><img class="ow-app" alt="" src="./assets/slicers/creality-print.svg"></span>' +
+            tr('<span class="ow-body"><span class="ow-name">转换后用创想三维打开</span>') +
+            tr('<span class="ow-desc">自动转为创想三维机型，保留模型、分盘与多色涂色</span></span>') +
+          '</button>' +
           '<button type="button" class="ow-opt" data-pick="snapmaker">' +
             '<span class="ow-ic has-app"><img class="ow-app" alt="" src="./assets/slicers/snapmaker-orca.svg"></span>' +
             tr('<span class="ow-body"><span class="ow-name">用 Orca 打开（快造 U1）</span>') +
@@ -72,6 +77,14 @@ export function chooseOpenWith({ count = 1, current = 'ask', fileName = '' } = {
           tr('<span>记住我的选择，以后不再询问</span></label>') +
         tr('<div class="ow-foot"><button type="button" class="btn btn-ghost" data-pick="cancel">取消</button></div>') +
       '</div>';
+    const optBtns = Array.from(back.querySelectorAll('.ow-opt[data-pick]'));
+    let optShown = 0;
+    for (const b of optBtns) {
+      const show = !visible || visible[b.dataset.pick] !== false;
+      b.hidden = !show;
+      if (show) optShown++;
+    }
+    if (!optShown && optBtns[0]) optBtns[0].hidden = false;
     root.appendChild(back);
     back.classList.add('ow-in');
 
@@ -165,7 +178,7 @@ function progressDialog({ title, stages }) {
 
 function readOpenWith(settings) {
   const v = settings && settings.u1 && settings.u1.openWith;
-  return v === 'bambu' || v === 'snapmaker' || v === 'orca-official' || v === 'orca-official-direct'
+  return v === 'bambu' || v === 'snapmaker' || v === 'orca-official' || v === 'orca-official-direct' || v === 'creality-clean'
     ? v : 'ask';
 }
 
@@ -205,6 +218,7 @@ async function runOpen(list, opts) {
         count: list.length,
         current: saved,
         fileName: opts.name || '',
+        visible: (settings.u1 && settings.u1.openWithVisible) || {},
       });
       if (!picked) return;
       which = picked.choice;
@@ -218,7 +232,7 @@ async function runOpen(list, opts) {
     }
   }
 
-  if (which === 'bambu' || which === 'orca-official-direct') {
+  if (which === 'bambu' || which === 'orca-official-direct' || which === 'creality-clean') {
     try {
       const r = await api.openWith(list, which);
       await Promise.all(list.map((id) => api.markOpened(id).catch(() => {})));

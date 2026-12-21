@@ -44,11 +44,17 @@ function normalizeReceipt(rec) {
     // Number(null) 会变成 0；缺失重量必须保持 null，不能伪装成 0g。
     weightG: (r.weightG == null || r.weightG === '') ? null
       : (Number.isFinite(Number(r.weightG)) ? Number(r.weightG) : null),
+    weightSource: typeof r.weightSource === 'string' ? r.weightSource : '',
     cost: Number.isFinite(Number(r.cost)) ? Number(r.cost) : 0,
     filamentNames: Array.isArray(r.filamentNames) ? r.filamentNames.slice(0, 12) : [],
     note: typeof r.note === 'string' ? r.note : '',
-    durationMin: Number.isFinite(Number(r.durationMin))
-      ? Number(r.durationMin) : Math.max(0, Math.round((endAt - started) / 60000)),
+    errorCategory: typeof r.errorCategory === 'string' ? r.errorCategory : '',
+    errorCode: typeof r.errorCode === 'string' ? r.errorCode : '',
+    errorDetail: typeof r.errorDetail === 'string' ? r.errorDetail : '',
+    errorTip: typeof r.errorTip === 'string' ? r.errorTip : '',
+    durationMin: (r.durationMin == null || r.durationMin === '' || !Number.isFinite(Number(r.durationMin)))
+      ? Math.max(0, Math.round((endAt - started) / 60000))
+      : Number(r.durationMin),
   };
 }
 
@@ -335,13 +341,18 @@ class ReceiptService {
       startedAt: Number(d.startedAt) || now,
       endedAt: Number(d.endedAt) || now,
       modelId: d.modelId || null,
-      modelTitle: null,
-      linkedAt: null,
-      linkedManually: false,
+      modelTitle: (d.modelId && d.modelTitle) ? String(d.modelTitle).slice(0, 300) : null,
+      linkedAt: d.modelId ? (Number(d.linkedAt) || now) : null,
+      linkedManually: !!(d.modelId && d.linkedManually),
       weightG: Number.isFinite(Number(d.weightG)) && Number(d.weightG) > 0 ? Number(d.weightG) : null,
+      weightSource: typeof d.weightSource === 'string' ? d.weightSource.slice(0, 32) : '',
       cost: Number.isFinite(Number(d.cost)) ? Math.round(Number(d.cost) * 100) / 100 : 0,
       filamentNames: Array.isArray(d.filamentNames) ? d.filamentNames.slice(0, 12) : [],
       note: String(d.note || '').slice(0, 300),
+      errorCategory: typeof d.errorCategory === 'string' ? d.errorCategory.slice(0, 32) : '',
+      errorCode: typeof d.errorCode === 'string' ? d.errorCode.slice(0, 120) : '',
+      errorDetail: typeof d.errorDetail === 'string' ? d.errorDetail.slice(0, 500) : '',
+      errorTip: typeof d.errorTip === 'string' ? d.errorTip.slice(0, 300) : '',
     };
     rec.durationMin = Math.max(0, Math.round((rec.endedAt - rec.startedAt) / 60000));
     await this._mutate((data) => {
@@ -472,15 +483,22 @@ class ReceiptService {
     return null;
   }
 
-  /** 汇总：只统计成功回执，成本/用料都是历史快照之和 */
+  /** 汇总：只统计成功回执，成本/用料都是历史快照之和；失败回执按异常分类计数 */
   summary() {
     const items = this.list();
     const done = items.filter((r) => r.result === 'finished');
+    const errs = items.filter((r) => r.result === 'error');
+    const errorByCategory = {};
+    for (const r of errs) {
+      const cat = r.errorCategory || 'other';
+      errorByCategory[cat] = (errorByCategory[cat] || 0) + 1;
+    }
     return {
       prints: done.length,
-      failures: items.length - done.length,
+      failures: errs.length,
       totalGrams: done.reduce((s, r) => s + (Number(r.weightG) || 0), 0),
       totalCost: Math.round(done.reduce((s, r) => s + (Number(r.cost) || 0), 0) * 100) / 100,
+      errorByCategory,
     };
   }
 

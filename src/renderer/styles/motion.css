@@ -71,7 +71,6 @@ html[data-iconset="lucide"] .card.selected { border-color: var(--accent); }
 html[data-iconset="lucide"] .card-check,
 html[data-iconset="lucide"] .card-fav,
 html[data-iconset="lucide"] .card-badges,
-html[data-iconset="lucide"] .content-grid .card-colors,
 html[data-iconset="lucide"] .card-quick {
   transition-duration: var(--t-fast);
   transition-timing-function: var(--ease-ui);
@@ -440,12 +439,10 @@ html[data-theme="dark"][data-motion-effective="full"] .content-grid .card::befor
 html[data-motion-effective="full"] .content-grid .card:hover::before {
   opacity: 1;
 }
-html[data-motion-effective="full"] .content-grid .card .card-img {
-  transition: transform var(--dur-spring) var(--ease-out-expo);
-  will-change: auto;
-}
+/* 悬停不再缩放 .card-img：缩放动画会导致 Chromium 合成层重栅格化，图片先糊再清晰。
+   仅保留卡片容器的轻微抬起与阴影加深，缩略图始终 1:1 锐利。 */
 html[data-motion-effective="full"] .content-grid .card:hover .card-img {
-  transform: scale(1.032);
+  transform: none;
 }
 
 /* 7.2 收藏星标与快捷按钮灵动反馈 */
@@ -952,7 +949,7 @@ html[data-motion-effective="full"] .content-grid .card.is-drawn:hover {
   transform: translateY(-9px) rotate(-1.6deg);
 }
 html[data-motion-effective="full"] .content-grid .card.is-drawn .card-img {
-  transform: scale(1.04);
+  transform: none;
 }
 html[data-motion-effective="reduced"] .content-grid .card.is-drawn {
   border-color: var(--accent) !important;

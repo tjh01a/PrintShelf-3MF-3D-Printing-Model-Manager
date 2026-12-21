@@ -34,7 +34,7 @@ const METHODS = [
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
-  'modelCost', 'modelsCosts', 'modelSetFilaments',
+  'modelCost', 'modelPlateThumbs', 'modelsCosts', 'modelSetFilaments',
   'receiptsList', 'receiptsWithModels', 'receiptsClear', 'receiptsDelete', 'receiptsUpdate', 'receiptsLinkModel',
   'receiptsAutoLink',
   'bambuCloudStatus', 'bambuCloudLogin', 'bambuCloudLoginCode', 'bambuCloudLogout', 'bambuCloudSync',
@@ -48,7 +48,6 @@ const METHODS = [
   'createDesktopShortcut',
   'pickFolder', 'pickExe', 'pickJson', 'saveJson',
   'backups', 'backup', 'restore', 'exportData', 'importData',
-  'meshInspect', 'meshBlender', 'meshBlenderSet', 'meshOptimize', 'meshCancel', 'meshAddToLibrary',
   'win',
 ];
 
@@ -268,15 +267,6 @@ on('watcher:changed', (p) => {
   window.dispatchEvent(new CustomEvent('watcher:changed', { detail: d }));
   if (d.type === 'changed') emitRefresh('watcher');
 });
-
-// 模型优化：主进程事件 → 渲染层 window 自定义事件（components/meshopt.js 监听）
-for (const ch of ['mesh:progress', 'mesh:log', 'mesh:done', 'mesh:error']) {
-  on(ch, (p) => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(ch, { detail: p || {} }));
-    }
-  });
-}
 
 // 打印机状态推送（设备页靠它实时刷新，不再只依赖手动刷新）
 for (const ch of ['printers:update', 'printers:changed']) {

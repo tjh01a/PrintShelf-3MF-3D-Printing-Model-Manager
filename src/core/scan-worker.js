@@ -6,6 +6,7 @@
 const { parentPort } = require('worker_threads');
 const model3mf = require('./model3mf');
 const modelstl = require('./modelstl');
+const modelglb = require('./modelglb');
 const utils = require('./utils');
 
 parentPort.on('message', async (msg) => {
@@ -19,7 +20,9 @@ parentPort.on('message', async (msg) => {
     };
     const parseResult = utils.isModelStl(filePath)
       ? await modelstl.parseStl(filePath, parseOpts)
-      : await model3mf.parse3mf(filePath, parseOpts);
+      : (utils.isModelGlb(filePath)
+        ? await modelglb.parseGlb(filePath, parseOpts)
+        : await model3mf.parse3mf(filePath, parseOpts));
     let hash = null;
     if (msg.hashEnabled !== false) {
       try { hash = await utils.hashFile(filePath); } catch (_) { hash = null; }

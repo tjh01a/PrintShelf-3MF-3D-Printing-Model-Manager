@@ -11,7 +11,6 @@ import { escapeHtml, icon, fmtBytes, fmtDate, fmtRelative, debounce } from '../u
 import { confirmDialog, promptDialog, selectDialog } from '../components/modal.js';
 import { openMenu } from '../components/menu.js';
 import { chooseCategory } from '../components/assign.js';
-import { openMeshOpt } from '../components/meshopt.js';
 import { openModelsWithChoice } from '../components/openwith.js';
 import { enterView, motionEnabled, attachSmoothScroll, detachSmoothScroll } from '../components/motion.js';
 import { openLightbox } from './lightbox.js';
@@ -164,7 +163,6 @@ function render(m) {
       '</div>' +
       '<div class="detail-actions detail-summary-actions">' +
         textBtn('open', 'i-printer', tr('用切片软件打开'), 'btn btn-primary btn-sm', tr('使用默认切片软件打开')) +
-        textBtn('meshopt', 'i-sparkle', tr('体检 / 优化'), 'btn btn-ghost btn-sm', tr('分析网格并优化表面质量（生成新的 3MF，原文件不动）')) +
         iconBtn('open-menu', 'i-chevron-down', tr('选择切片软件')) +
         iconBtn('more', 'i-more', tr('更多操作')) +
       '</div>' +
@@ -633,15 +631,22 @@ async function toggleFav(id, m) {
   try { await api.update(id, { favorite: !(m && m.favorite) }); await afterEdit((m && m.favorite) ? tr('已取消收藏') : tr('已收藏')); } catch (e) { toastErr(e); }
 }
 
+function isGlbModel(m) {
+  return !!(m && (m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''))));
+}
+
 async function doOpen(id) {
-  // 走「用拓竹 / 用快造」选择器；具体提示由 openwith 组件统一给出
-  await openModelsWithChoice([id]);
+  const m = state.activeModel && state.activeModel.id === id ? state.activeModel : (state.items || []).find((x) => x && x.id === id);
+  // GLB 文件仅支持拓竹打开
+  await openModelsWithChoice([id], isGlbModel(m) ? { which: 'bambu' } : {});
   await afterEdit(null);
 }
 
 function openSlicerMenu(id, node) {
-  const slicers = (state.slicers || []).filter((s) => s && s.enabled !== false);
-  if (!slicers.length) { emitToast('warn', tr('请先在「设置 → 切片软件」中配置')); return; }
+  const m = state.activeModel && state.activeModel.id === id ? state.activeModel : (state.items || []).find((x) => x && x.id === id);
+  const onlyBambu = isGlbModel(m);
+  const slicers = (state.slicers || []).filter((s) => s && s.enabled !== false && (!onlyBambu || /bambu|拓竹/i.test(`${s.name || ''} ${s.exePath || ''}`)));
+  if (!slicers.length) { emitToast('warn', onlyBambu ? tr('请先在「设置 → 切片软件」中配置 Bambu Studio') : tr('请先在「设置 → 切片软件」中配置')); return; }
   const items = slicers.map((s) => ({
     label: s.name, icon: 'i-printer',
     action: async () => {
@@ -672,7 +677,6 @@ function openMoreMenu(id, m, node) {
     { label: tr('在资源管理器中显示'), icon: 'i-folder-open', action: () => doReveal(id) },
     { label: tr('复制路径'), icon: 'i-copy', action: () => doCopyPath(id) },
     { label: m && m.favorite ? tr('取消收藏') : tr('收藏'), icon: 'i-star', action: () => toggleFav(id, m) },
-    { label: tr('体检 / 优化…'), icon: 'i-sparkle', action: () => openMeshOpt(id) },
     { divider: true },
     { label: tr('重命名'), icon: 'i-edit', action: () => editTitle(id, m) },
     { label: tr('修改磁盘文件名'), icon: 'i-edit', action: () => renameFile(id, m) },
@@ -889,7 +893,6 @@ async function dispatch(act, node, id, m) {
     case 'title': return editTitle(id, m);
     case 'renameFile': return renameFile(id, m);
     case 'open': return doOpen(id);
-    case 'meshopt': return openMeshOpt(id);
     case 'open-menu': return openSlicerMenu(id, node);
     case 'reveal': return doReveal(id);
     case 'copyPath': return doCopyPath(id);

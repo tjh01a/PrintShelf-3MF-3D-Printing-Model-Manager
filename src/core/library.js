@@ -89,7 +89,7 @@ function projectRecord(rec, mode) {
 }
 
 function formatOf(rec) {
-  return String((rec && (rec.format || rec.ext)) || (U.isModelStl(rec && (rec.path || rec.fileName)) ? 'stl' : '3mf')).toLowerCase();
+  return String((rec && (rec.format || rec.ext)) || U.modelFormatOf(rec && (rec.path || rec.fileName))).toLowerCase();
 }
 
 /** C：这条记录是不是某个主记录的别名（别名默认不出现在任何普通视图里）。 */
@@ -285,8 +285,9 @@ class LibraryService {
         const wantFmt = String(Q.format).toLowerCase();
         if (formatOf(rec) !== wantFmt) continue;
       } else if (!Q.includeStl && !['broken', 'missing', 'variants'].includes(Q.smart)) {
-        // STL 文件默认不混入「全部模型」等常规视图；点击「STL 模型」或显式筛选时才展示
-        if (formatOf(rec) === 'stl') continue;
+        // STL / GLB 文件默认不混入「全部模型」等常规视图；点击对应统计按钮或显式筛选时才展示
+        const fmt = formatOf(rec);
+        if (fmt === 'stl' || fmt === 'glb') continue;
       }
       if (Q.author) {
         const a = String(rec.author || (rec.meta && rec.meta.designer) || '').toLowerCase();
@@ -474,8 +475,8 @@ class LibraryService {
     const rec = models[id];
     if (!rec) throw new Error('模型记录不存在：' + id);
 
-    const origExt = U.isModelStl(rec.path || rec.fileName) ? 'stl' : '3mf';
-    let base = U.safeFileName(String(newBaseName)).replace(/\.(3mf|stl)$/i, '');
+    const origExt = U.modelFormatOf(rec.path || rec.fileName);
+    let base = U.safeFileName(String(newBaseName)).replace(/\.(3mf|stl|glb)$/i, '');
     base = U.safeFileName(base);
     const finalName = base + '.' + origExt;
     const oldPath = rec.path;
@@ -564,7 +565,7 @@ class LibraryService {
   async relink(id, newPath) {
     const target = U.normalizePath(newPath);
     if (!U.isModelFile(target)) {
-      throw new Error('重新定位失败：目标文件不是 .3mf 或 .stl 模型：' + target);
+      throw new Error('重新定位失败：目标文件不是 .3mf、.stl 或 .glb 模型：' + target);
     }
     let st;
     try { st = fs.statSync(target); }
@@ -866,7 +867,7 @@ class LibraryService {
   stats() {
     const now = U.now();
     const s = {
-      total: 0, totalSize: 0, stlCount: 0, stlSize: 0,
+      total: 0, totalSize: 0, stlCount: 0, stlSize: 0, glbCount: 0, glbSize: 0,
       byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {},
       favorites: 0, printed: 0, unprinted: 0, missing: 0, duplicates: 0,
       recentAdded: 0, recentOpened: 0, thumbnails: 0,
@@ -892,10 +893,16 @@ class LibraryService {
       // C：别名挂在主记录下面，不单独计数
       if (isAlias(r)) { s.aliases++; continue; }
       if (r.parseErrorKind) s.broken++;
-      // STL 文件单独计数，默认不计入「全部模型」总数
-      if (formatOf(r) === 'stl') {
+      // STL / GLB 文件单独计数，默认不计入「全部模型」总数
+      const fmt = formatOf(r);
+      if (fmt === 'stl') {
         s.stlCount++;
         s.stlSize += Number(r.size) || 0;
+        continue;
+      }
+      if (fmt === 'glb') {
+        s.glbCount++;
+        s.glbSize += Number(r.size) || 0;
         continue;
       }
       s.total++;
@@ -927,18 +934,19 @@ class LibraryService {
       // 别名（C）在任何视图里都不计数
       const isMissing = r.status === 'missing';
       const isQuarantined = r.status === 'quarantined';
-      const isStl = formatOf(r) === 'stl';
+      const fmt = formatOf(r);
+      const isSideFmt = fmt === 'stl' || fmt === 'glb';
       const hidden = isMissing || isQuarantined || isAlias(r);
       for (const k of SMART_KEYS) {
         if (k === 'duplicates') continue;   // 单独算：要按「组内 ≥2」判定
         if (isMissing && k !== 'missing') continue;
         if (isQuarantined && k !== 'broken') continue;
         if (isAlias(r)) continue;
-        if (isStl && !['broken', 'missing', 'variants'].includes(k)) continue;
+        if (isSideFmt && !['broken', 'missing', 'variants'].includes(k)) continue;
         if (matchSmart(r, k, now)) out[k]++;
       }
       // 一键清除后留下的那份仍带旧分组标记；只按标记计数会让徽标一直是 N 而列表是空的。
-      if (!hidden && !isStl && (r.duplicateOf || (r.duplicateGroup && dupSizes.get(r.duplicateGroup) > 1)
+      if (!hidden && !isSideFmt && (r.duplicateOf || (r.duplicateGroup && dupSizes.get(r.duplicateGroup) > 1)
         || (r.similarGroup && simSizes.get(r.similarGroup) > 1))) {
         out.duplicates++;
       }

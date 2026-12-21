@@ -1,5 +1,6 @@
 'use strict';
 import { t as tr } from '../i18n.js';
+import { state } from '../state.js';
 
 /**
  * 卡片上「用切片软件打开」按钮的悬停选择层。
@@ -31,6 +32,11 @@ function build() {
       '<span class="qpop-ic has-app"><img class="qpop-app" alt="" src="./assets/slicers/orcaslicer.png"></span>' +
       tr('<span class="qpop-body"><strong>用官方 Orca 打开 3mf</strong>') +
       tr('<small>原文件直接打开，不做转换</small></span>') +
+    '</button>' +
+    '<button type="button" class="qpop-item" role="menuitem" data-pick="creality-clean">' +
+      '<span class="qpop-ic has-app"><img class="qpop-app" alt="" src="./assets/slicers/creality-print.svg"></span>' +
+      tr('<span class="qpop-body"><strong>转换后用创想三维打开</strong>') +
+      tr('<small>自动转为创想机型，保留多色与分盘</small></span>') +
     '</button>' +
     '<button type="button" class="qpop-item" role="menuitem" data-pick="snapmaker">' +
       '<span class="qpop-ic has-app"><img class="qpop-app" alt="" src="./assets/slicers/snapmaker-orca.svg"></span>' +
@@ -80,7 +86,7 @@ function place() {
 }
 
 /** 显示选择层。ids 为本次要打开（可能是多选）的模型，onPick 收到 'bambu' | 'snapmaker' */
-export function showQuickOpen(anchor, ids, onPick) {
+export function showQuickOpen(anchor, ids, onPick, opts = {}) {
   cancelHide();
   anchorEl = anchor;
   currentIds = Array.isArray(ids) ? ids.slice() : [];
@@ -88,6 +94,21 @@ export function showQuickOpen(anchor, ids, onPick) {
   if (!pop || !pop.isConnected) pop = build();
   // 同一个按钮上鼠标划过内部子元素会反复触发 mouseover，这里只重算位置，不重放动画
   if (pop.classList.contains('qpop-in') && anchorEl === anchor) { place(); return; }
+  // 按设置页的「打开方式显隐开关」过滤菜单项（至少保留 1 项防止空菜单）
+  const vis = (state.settings && state.settings.u1 && state.settings.u1.openWithVisible) || {};
+  const btns = Array.from(pop.querySelectorAll('[data-pick]'));
+  let shown = 0;
+  const bambuOnly = !!(opts && opts.bambuOnly);
+  for (const b of btns) {
+    const show = bambuOnly ? b.dataset.pick === 'bambu' : (vis[b.dataset.pick] !== false);
+    b.hidden = !show;
+    if (show) shown++;
+  }
+  const bambuTitle = pop.querySelector('[data-pick="bambu"] strong');
+  if (bambuTitle) {
+    bambuTitle.textContent = bambuOnly ? tr('用拓竹打开 GLB') : tr('用拓竹打开 3mf');
+  }
+  if (!shown && btns[0]) btns[0].hidden = false;
   // 多选时把数量标出来，避免用户以为只打开一张
   const sub = pop.querySelector('[data-pick="bambu"] small');
   if (sub) {

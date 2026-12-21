@@ -849,8 +849,65 @@ async function readThumbnail(filePath) {
   return r.ok && r.thumbnail ? r.thumbnail.data : null;
 }
 
+/**
+ * 按需读取 3MF 各盘缩略图（鼠标悬停多盘卡片时调用，不影响扫描速度）。
+ * 每盘优先级：plate_N_small > plate_N > plate_no_light_N；绝不向外抛异常。
+ */
+async function readPlateThumbnails(filePath, opts = {}) {
+  const maxPlates = Math.max(1, Math.min(24, Number(opts.maxPlates) || 12));
+  const maxBytesPerPlate = Number(opts.maxBytesPerPlate) > 0
+    ? Number(opts.maxBytesPerPlate) : (8 * 1024 * 1024);
+  try {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return { ok: false, total: 0, plates: [], error: '文件不存在' };
+    }
+    const zip = new AdmZip(filePath);
+    const entries = zip.getEntries();
+    // rank: 0 = _small, 1 = normal, 2 = _no_light
+    const byIndex = new Map();
+    const re = /(?:^|\/)plate_(?:(no_light)_)?(\d+)(?:_(small))?\.(png|jpe?g)$/i;
+    for (const e of entries) {
+      if (!e || e.isDirectory) continue;
+      const name = String(e.entryName || '').replace(/\\/g, '/');
+      if (!/^Metadata\//i.test(name) && !/^plate_/i.test(name)) continue;
+      const m = re.exec(name);
+      if (!m) continue;
+      const isNoLight = !!m[1];
+      const index = Math.round(Number(m[2]));
+      const isSmall = !!m[3];
+      if (!Number.isFinite(index) || index <= 0 || index > 999) continue;
+      const rank = isSmall ? 0 : (isNoLight ? 2 : 1);
+      const prev = byIndex.get(index);
+      if (!prev || rank < prev.rank) {
+        byIndex.set(index, { index, rank, entry: e, entryName: name });
+      }
+    }
+    const sorted = Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+    const total = sorted.length;
+    const plates = [];
+    for (const item of sorted.slice(0, maxPlates)) {
+      try {
+        const buf = readEntryBuffer(item.entry, maxBytesPerPlate);
+        if (!buf || !buf.length) continue;
+        const mime = mimeOf(item.entryName);
+        plates.push({
+          index: item.index,
+          entry: item.entryName,
+          dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+        });
+      } catch (_) { /* 单盘读图失败只跳过该盘 */ }
+    }
+    return { ok: true, total, plates };
+  } catch (e) {
+    return {
+      ok: false, total: 0, plates: [],
+      error: (e && e.message) || String(e),
+    };
+  }
+}
+
 module.exports = {
-  parse3mf, pickThumbnailEntry, parseRels, readThumbnail, normalizeColor,
+  parse3mf, pickThumbnailEntry, parseRels, readThumbnail, readPlateThumbnails, normalizeColor,
   MAX_TEXT_BYTES, MAX_IMAGE_BYTES,
   extractSourceUrl, deriveMakerWorldUrl, decodeEntities, isModelPage, looksBrokenUrl,
 };

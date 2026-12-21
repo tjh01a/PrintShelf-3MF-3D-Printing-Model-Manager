@@ -131,25 +131,42 @@ class PrinterMonitor extends EventEmitter {
     const id = p.id;
     const st = this.runtime.get(id) || {};
     const job = p.job || null;
+    const at = this.now();
+    const curState = p.online ? p.state : (st.state || '');
+    const curJobName = job && job.name ? String(job.name) : '';
+    const isActive = ACTIVE_STATES.has(curState);
+    const prevActive = ACTIVE_STATES.has(st.state);
+    // 任务名变化或从非活动态重新进入打印时，必须重置 startedAt 与耗材累计，
+    // 否则新任务会继承几天前旧任务的开始时间/挤出克数（实测出现 586h 耗时）。
+    // 注意：瞬态 idle 闪断（printing → idle → finished）不能立刻清空 lastActiveAt/jobName，
+    // 只有真正进入终态（finished/error）或新任务开始时才清零，保留 10 分钟闪断兜底。
+    const jobChanged = !!(curJobName && st.jobName && curJobName !== st.jobName);
+    const startingNew = isActive && (!prevActive || jobChanged);
+    const isTerminal = p.online && (curState === 'finished' || curState === 'error');
+
     const next = {
-      state: p.online ? p.state : (st.state || ''),
-      jobName: job && job.name ? String(job.name) : (st.jobName || ''),
-      startedAt: Number(st.startedAt) || 0,
-      percent: job && Number.isFinite(Number(job.percent)) ? Number(job.percent) : Number(st.percent) || 0,
-      at: this.now(),
-      // 最后一次确认「在打印」的时刻。用来兜住「打印中闪一下 idle 再 finished」——
-      // 那一闪会把 state 冲成 idle，光看上一次状态就判不出刚才是真在打。
-      lastActiveAt: Number(st.lastActiveAt) || 0,
+      state: curState,
+      jobName: curJobName || (isTerminal ? '' : (st.jobName || '')),
+      startedAt: startingNew ? at : (isTerminal ? 0 : (Number(st.startedAt) || 0)),
+      percent: job && Number.isFinite(Number(job.percent))
+        ? Number(job.percent)
+        : ((startingNew || isTerminal) ? 0 : (Number(st.percent) || 0)),
+      at,
+      lastActiveAt: isActive ? at : (isTerminal ? 0 : (Number(st.lastActiveAt) || 0)),
+      filamentUsedMm: (job && Number(job.filamentUsedMm) > 0)
+        ? Number(job.filamentUsedMm)
+        : ((startingNew || isTerminal) ? 0 : (Number(st.filamentUsedMm) || 0)),
+      weightG: (job && Number(job.weightG) > 0)
+        ? Number(job.weightG)
+        : ((startingNew || isTerminal) ? 0 : (Number(st.weightG) || 0)),
     };
-    if (ACTIVE_STATES.has(next.state)) {
-      next.lastActiveAt = next.at;
-      if (!next.startedAt) next.startedAt = next.at;
-    }
+    if (isActive && !next.startedAt) next.startedAt = at;
     // 只有状态/任务名真的变了才标脏：空闲时每 3 秒推一次同样的状态，
     // 每次都写盘既浪费也没意义。
     if (st.state !== next.state || st.jobName !== next.jobName) this._dirty = true;
     this.runtime.set(id, next);
-    if (job && job.name) this.lastJob.set(id, String(job.name));
+    if (curJobName) this.lastJob.set(id, curJobName);
+    else if (isTerminal) this.lastJob.delete(id);
   }
 
   // ------------------------------------------------------------------ 通知判定
@@ -207,7 +224,18 @@ class PrinterMonitor extends EventEmitter {
 
     // 打印回执（13）：独立事件，不受通知分项开关影响——即使关掉了所有通知，
     // 完成/失败也要照常记账。暂停不落回执（不是一次打印的终态）。
-    if (kind === 'finished' || kind === 'error') {
+    // 跳过拓竹内置自动校准任务（auto_cali_for_user_param.gcode 等）。
+    const isCaliJob = /(?:^|[\\/])auto_cali_|cali_for_user_param/i.test(jobName);
+    if ((kind === 'finished' || kind === 'error') && !isCaliJob) {
+      const filamentUsedMm = (p.job && Number(p.job.filamentUsedMm) > 0)
+        ? Number(p.job.filamentUsedMm)
+        : (Number(rt.filamentUsedMm) > 0 ? Number(rt.filamentUsedMm) : null);
+      const weightG = (p.job && Number(p.job.weightG) > 0)
+        ? Number(p.job.weightG)
+        : (Number(rt.weightG) > 0 ? Number(rt.weightG) : null);
+      // 防止重启/抖动后遗留的 startedAt 产生 >7 天的假耗时
+      let startedAt = (ses && ses.startedAt) || Number(rt.startedAt) || at;
+      if (startedAt > at || (at - startedAt) > 7 * 24 * 3600 * 1000) startedAt = at;
       this.emit('job', {
         printerId: id,
         printerName: safeText(p.name, '打印机'),
@@ -215,7 +243,12 @@ class PrinterMonitor extends EventEmitter {
         jobName,
         at,
         inferred,
-        startedAt: (ses && ses.startedAt) || Number(rt.startedAt) || at,
+        startedAt,
+        filamentUsedMm,
+        weightG,
+        errorCode: p.errorCode || '',
+        errorDetail: p.errorDetail || '',
+        hms: Array.isArray(p.hms) ? p.hms : [],
       });
     }
 
@@ -374,6 +407,9 @@ class PrinterMonitor extends EventEmitter {
           startedAt: num(v.startedAt),
           percent: clamp(num(v.percent), 0, 100),
           at,
+          lastActiveAt: num(v.lastActiveAt),
+          filamentUsedMm: num(v.filamentUsedMm),
+          weightG: num(v.weightG),
         });
         if (v.jobName) this.lastJob.set(id, safeText(v.jobName, ''));
       }

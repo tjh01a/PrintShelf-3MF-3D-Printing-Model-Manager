@@ -37,7 +37,7 @@ const METHODS = [
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
-  'modelCost', 'modelsCosts', 'modelSetFilaments',
+  'modelCost', 'modelPlateThumbs', 'modelsCosts', 'modelSetFilaments',
   'receiptsList', 'receiptsWithModels', 'receiptsClear', 'receiptsDelete', 'receiptsUpdate', 'receiptsLinkModel',
   'receiptsAutoLink',
   'bambuCloudStatus', 'bambuCloudLogin', 'bambuCloudLoginCode', 'bambuCloudLogout', 'bambuCloudSync',
@@ -51,7 +51,6 @@ const METHODS = [
   'createDesktopShortcut',
   'pickFolder', 'pickExe', 'pickJson', 'saveJson',
   'backups', 'backup', 'restore', 'exportData', 'importData',
-  'meshInspect', 'meshBlender', 'meshBlenderSet', 'meshOptimize', 'meshCancel', 'meshAddToLibrary',
   'win',
 ];
 
@@ -59,7 +58,6 @@ const EVENTS = [
   'scan:progress', 'scan:done', 'lib:changed', 'watcher:changed',
   'app:toast', 'app:error', 'app:ready', 'boot:stage',
   'sliced:progress', 'sliced:changed', 'farm:event',
-  'mesh:progress', 'mesh:log', 'mesh:done', 'mesh:error',
   'u1:progress', 'u1:log', 'u1:cancelled',
   'printers:update', 'printers:changed', 'printers:notify',
   'receipts:changed', 'filaments:changed', 'stock:changed', 'img:progress', 'img:changed',

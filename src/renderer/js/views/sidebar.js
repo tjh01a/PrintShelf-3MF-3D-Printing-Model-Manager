@@ -84,7 +84,11 @@ function renderLibrary() {
       const active = q.smart === v.key && !hasNavFilter ? ' active' : '';
       const n = v.key === 'all'
         ? (counts.all != null ? counts.all : (state.stats && state.stats.total))
-        : (v.key === 'sliced' ? (state.slicedStats && state.slicedStats.total) : counts[v.key]);
+        : (v.key === 'sliced'
+          ? (state.slicedStats && state.slicedStats.total)
+          : (v.key === 'printed'
+            ? (state.receiptsCount != null ? state.receiptsCount : counts.printed)
+            : counts[v.key]));
       const badge = (n != null && Number(n) > 0) ? '<span class="nav-count">' + Number(n) + '</span>' : '';
       html += '<button class="nav-item' + active + '" data-smart="' + escapeHtml(v.key) + '" title="' + escapeHtml(v.label) + '">' +
         icon(v.icon) + '<span class="nav-label">' + escapeHtml(v.label) + '</span>' + badge + '</button>';

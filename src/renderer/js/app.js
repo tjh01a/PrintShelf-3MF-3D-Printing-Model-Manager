@@ -33,7 +33,6 @@ import { mountSiteLinks, applyMakerWorldLinks } from './components/site-links.js
 import { getLanguage, setLanguage, applyStaticI18n, makerWorldRegionOf } from './i18n.js';
 import { openModelsWithChoice } from './components/openwith.js';
 import { pickModelsForCategory } from './components/assign.js';
-import { mountMeshOpt } from './components/meshopt.js';
 import { mountEditMode, exitEditMode, isEditMode } from './components/editmode.js';
 import { mountQuickOpen, close as closeQuickOpen } from './components/quickopen.js';
 import { mountQuickPrint, closeQuickPrint } from './components/quickprint.js';
@@ -105,7 +104,6 @@ export function init() {
     mountReceipts();
     mountMenu();
     mountBulkbar();
-    mountMeshOpt();        // 尽早注册优化进度/完成事件，避免运行期间漏事件
     mountEditMode();       // 长按进入的编辑模式（操作条由它懒创建）
     mountQuickOpen();      // 「用切片软件打开」的悬停二层菜单
     mountQuickPrint();     // 切片卡片「发送到打印机」的悬停二层菜单
@@ -225,6 +223,7 @@ async function bootstrap() {
     libraryVersion: Number(s.libraryVersion) || 0,
     stats: s.stats || {},
     smartCounts: s.smartCounts || {},
+    receiptsCount: s.receiptsCount != null ? Number(s.receiptsCount) || 0 : null,
     slicedStats: (s.sliced && s.sliced.stats) || {},
     slicedFolders: (s.sliced && s.sliced.folders) || [],
     folders: s.folders || (s.settings && s.settings.folders) || [],
@@ -451,8 +450,15 @@ function bindRefresh() {
     if (v > 0) state.libraryVersion = v;
     dropViewSnapshots();
   });
-  // 回执是异步拉的：渲染完成后补刷底栏「共 N 条回执」，不能停在模型总数
-  window.addEventListener('shelf:receipts-rendered', () => {
+  // 回执是异步拉的：渲染完成后补刷底栏「共 N 条回执」与侧栏角标，避免停在模型数或已打印模型数
+  window.addEventListener('shelf:receipts-rendered', (e) => {
+    if (e && e.detail && e.detail.fresh) {
+      const nextRc = receiptsCount();
+      if (state.receiptsCount !== nextRc) {
+        state.receiptsCount = nextRc;
+        renderSidebar();
+      }
+    }
     if (state.contentMode === 'receipts') updateStatusBar();
   });
   // docs/14：耗材改价 / 增删会推 filaments:changed，卡片价格来自派生成本缓存，
@@ -832,6 +838,7 @@ function statFilterActive(key) {
     && !q.format;
   const noPrint = noFacet && !(q.printStatuses && q.printStatuses.length);
   if (key === 'stl') return q.smart === 'all' && q.format === 'stl' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length);
+  if (key === 'glb') return q.smart === 'all' && q.format === 'glb' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length);
   if (key === 'total') return q.smart === 'all' && noPrint;
   if (key === 'duplicates') return q.smart === 'duplicates' && !q.format;
   if (key === 'favorites') return !q.format && !(q.printStatuses && q.printStatuses.length) && !!q.favoritesOnly
@@ -844,6 +851,7 @@ function statFilterActive(key) {
 function applyStatFilter(key) {
   if (!key || key === 'size') return;
   const isStlToggleOff = key === 'stl' && state.query && state.query.smart === 'all' && state.query.format === 'stl';
+  const isGlbToggleOff = key === 'glb' && state.query && state.query.smart === 'all' && state.query.format === 'glb';
   const next = {
     ...state.query,
     keyword: '',
@@ -859,6 +867,8 @@ function applyStatFilter(key) {
   };
   if (key === 'stl') {
     if (!isStlToggleOff) next.format = 'stl';
+  } else if (key === 'glb') {
+    if (!isGlbToggleOff) next.format = 'glb';
   } else if (key === 'duplicates') {
     next.smart = 'duplicates';
   } else if (key === 'favorites') {
@@ -960,14 +970,14 @@ function renderStats() {
 
   const s = state.stats || {};
   // 统计条每次刷新都重建 7~9 个节点；数据没变就直接跳过（勾选态由 syncBulkbar 负责）
-  const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize, s.stlCount,
+  const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize, s.stlCount, s.glbCount,
     s.byPrintStatus, s.favorites, s.duplicates, s.missing,
     state.query.smart, state.query.keyword, state.query.categoryId,
     state.query.tagIds, state.query.folderId, state.query.favoritesOnly,
     state.query.ratingMin, state.query.printStatuses, state.query.statuses, state.query.format]);
   if (sig === lastStatsSig) { syncBulkbar(); return; }
   lastStatsSig = sig;
-  if (ui.showStats === false || !(s.total || s.stlCount)) {
+  if (ui.showStats === false || !(s.total || s.stlCount || s.glbCount)) {
     cells.innerHTML = '';
     cells.hidden = true;
     bar.hidden = true;
@@ -986,6 +996,7 @@ function renderStats() {
   ];
   if (s.duplicates) list.push({ key: 'duplicates', value: s.duplicates, label: tr('重复文件') });
   list.push({ key: 'stl', value: s.stlCount || 0, label: tr('STL 模型') });
+  list.push({ key: 'glb', value: s.glbCount || 0, label: tr('GLB 模型') });
   // 失效记录不再出现在主页面（含这个计数）：文件被删掉后列表里直接消失即可。
   // 需要清理 / 重新定位时走侧栏「失效文件」维护视图。
   // 数字变了就轻弹一下：扫描/分类/删除之后，用户能立刻看到「哪一项动了」。
@@ -998,14 +1009,16 @@ function renderStats() {
     const active = c.key !== 'size' && statFilterActive(c.key);
     const cls = 'stat' + (c.accent ? ' accent' : '') + (changed ? ' bump' : '')
       + (active ? ' is-active' : '') + (c.key === 'size' ? ' is-static' : '')
-      + (c.key === 'stl' ? ' stat-stl' : '');
+      + (c.key === 'stl' ? ' stat-stl' : (c.key === 'glb' ? ' stat-glb' : ''));
     if (c.key === 'size') {
       return '<div class="' + cls + '"><span class="stat-value">' + escapeHtml(String(c.value)) +
         '</span><span class="stat-label">' + escapeHtml(c.label) + '</span></div>';
     }
     const tip = c.key === 'stl'
       ? (active ? tr('再次点击恢复全部模型') : tr('只显示 STL 模型'))
-      : (tr('按「') + c.label + tr('」筛选'));
+      : (c.key === 'glb'
+        ? (active ? tr('再次点击恢复全部模型') : tr('只显示 GLB 模型'))
+        : (tr('按「') + c.label + tr('」筛选')));
     return '<button type="button" class="' + cls + '" data-stat-filter="' + escapeHtml(c.key) +
       '" aria-pressed="' + (active ? 'true' : 'false') + '" title="' +
       escapeHtml(tip) + '">' +
@@ -1128,8 +1141,9 @@ function updateEmptyState() {
   if (addBtn) setAddLabel(tr('添加模型文件夹'));
   if (demoBtn) demoBtn.textContent = tr('扫描工作区示例');
   const everAdded = (state.folders && state.folders.length > 0) ||
-    (state.stats && ((state.stats.total || 0) > 0 || (state.stats.stlCount || 0) > 0));
-  const stlHint = !!(state.stats && state.stats.stlCount > 0 && state.query.smart === 'all' && state.query.format !== 'stl');
+    (state.stats && ((state.stats.total || 0) > 0 || (state.stats.stlCount || 0) > 0 || (state.stats.glbCount || 0) > 0));
+  const stlHint = !!(state.stats && state.stats.stlCount > 0 && state.query.smart === 'all' && !state.query.format);
+  const glbHint = !!(state.stats && state.stats.glbCount > 0 && state.query.smart === 'all' && !state.query.format);
   const never = !everAdded;
   // 停在某个空分类上：这里正是「手动添加」该出现的地方
   const catId = state.query.categoryId;
@@ -1148,7 +1162,9 @@ function updateEmptyState() {
         ? tr('点下面的按钮，在完整列表里勾选要加入的模型；也可以在「全部模型」里把卡片直接拖到这个分类上。')
         : (stlHint
           ? tr('STL 文件默认不混在「全部模型」里，点击上方统计栏中的「STL 模型」按钮即可查看。')
-          : tr('试试清除筛选条件，或更换搜索关键词。')));
+          : (glbHint
+            ? tr('GLB 文件默认不混在「全部模型」里，点击上方统计栏中的「GLB 模型」按钮即可查看。')
+            : tr('试试清除筛选条件，或更换搜索关键词。'))));
   }
   if (addBtn) addBtn.hidden = !never;
   if (demoBtn) demoBtn.hidden = !never;

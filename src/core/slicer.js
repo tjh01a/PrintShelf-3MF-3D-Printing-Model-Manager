@@ -184,6 +184,22 @@ class SlicerService extends EventEmitter {
       push('Bambu Studio', path.join(lad, 'Programs', 'Bambu Studio', 'BambuStudio.exe'));
     }
     push('Bambu Studio', 'C:\\Program Files\\Bambu Studio\\bambu-studio.exe');
+    // 动态扫描 Creality 目录下所有 Creality Print* 版本（优先新版 7.x/6.x/5.x）
+    const crealityParents = roots.map((r) => path.join(r, 'Creality'));
+    if (lad) crealityParents.push(path.join(lad, 'Programs', 'Creality'));
+    for (const parent of crealityParents) {
+      let subs = [];
+      try {
+        subs = fs.readdirSync(parent, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && /^creality\s*print/i.test(e.name))
+          .map((e) => e.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }));
+      } catch (_) { subs = []; }
+      for (const sub of subs) {
+        push('Creality Print', path.join(parent, sub, 'CrealityPrint.exe'));
+        push('Creality Print', path.join(parent, sub, 'Creality Print.exe'));
+      }
+    }
     push('Creality Print', 'C:\\Program Files\\Creality\\Creality Print 7.3\\CrealityPrint.exe');
 
     // 去重（exePath 小写）+ 存在性检查

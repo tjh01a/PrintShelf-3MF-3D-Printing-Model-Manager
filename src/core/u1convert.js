@@ -56,6 +56,14 @@ class U1Converter extends EventEmitter {
     const u1 = (s && s.u1) || {};
     return {
       openWith: u1.openWith || 'ask',
+      crealityMachine: u1.crealityMachine || 'SPARKX i7 0.4 nozzle',
+      openWithVisible: Object.assign({
+        bambu: true,
+        'orca-official-direct': true,
+        'creality-clean': true,
+        snapmaker: true,
+        'orca-official': true,
+      }, u1.openWithVisible || {}),
       filamentPreset: u1.filamentPreset || '',
       processPreset: u1.processPreset || '',
       cacheKeepDays: Number.isFinite(u1.cacheKeepDays) ? u1.cacheKeepDays : 30,

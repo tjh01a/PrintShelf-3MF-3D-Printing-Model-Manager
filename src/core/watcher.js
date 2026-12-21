@@ -135,11 +135,12 @@ class FolderWatcher {
     this._running = true;
   }
 
-  /** 事件入队 + 800ms 防抖；收纳普通 .3mf 与 .stl，切片容器 .gcode.3mf 不进模型扫描 */
+  /** 事件入队 + 800ms 防抖；收纳普通 .3mf / .stl / .glb，切片容器 .gcode.3mf 不进模型扫描 */
   _queue(type, filePath) {
     const settings = (typeof this.store.getSettings === 'function' && this.store.getSettings()) || {};
     const includeStl = !(settings.scan && settings.scan.includeStl === false);
-    if (!utils.isModelFile(filePath || '', { includeStl })) return;
+    const includeGlb = !(settings.scan && settings.scan.includeGlb === false);
+    if (!utils.isModelFile(filePath || '', { includeStl, includeGlb })) return;
     const key = utils.normalizePath(filePath);
     this._pending.set(key, type);   // 同路径以最后一次事件为准
     clearTimeout(this._timer);

@@ -22,16 +22,16 @@ const SlicerService = require('../src/core/slicer');
 const FolderWatcher = require('../src/core/watcher');
 const cpaths = require('../src/core/paths');
 const U = require('../src/core/utils');
-const { MeshOptimizer } = require('../src/core/meshopt');
-const mesh3mf = require('../src/core/mesh3mf');
 const OrcaPresets = require('../src/core/orcapresets');
 const { BambuCloud } = require('../src/core/bambucloud');
 const PresetGuard = require('../src/core/presetguard');
 const PrinterService = require('../src/core/printers');
 const { PrinterMonitor, buildChartModel } = require('../src/core/monitor');
 const U1Converter = require('../src/core/u1convert');
+const CrealityConverter = require('../src/core/creality-convert');
 const { FilamentService, sniffImageExt } = require('../src/core/filaments');
 const { ReceiptService, matchModel, matchModelFuzzy } = require('../src/core/receipts');
+const { classifyError } = require('../src/core/error-catalog');
 const cost = require('../src/core/cost');
 const quarantine = require('../src/core/quarantine');
 const merge = require('../src/core/merge');
@@ -43,7 +43,7 @@ const { ImageHashIndex, dhashFromGray, grayFromBitmap } = require('../src/core/i
 const { buildWeekly } = require('../src/core/report');
 const { Achievements } = require('../src/core/achievements');
 const passport = require('../src/core/passport');
-const { parse3mf } = require('../src/core/model3mf');
+const { parse3mf, readPlateThumbnails } = require('../src/core/model3mf');
 const duplicates = require('../src/core/duplicates');
 const { Updater } = require('../src/core/updater');
 const pkg = require('../package.json');
@@ -55,7 +55,6 @@ class Services extends EventEmitter {
     this._undoStack = [];
     this._scanning = false;
     // 模型优化引擎：纯 Node，可独立于窗口生命周期使用
-    this.meshopt = new MeshOptimizer();
     this._autoWatch = true;
     this._bgStarted = false;
     // 软件内更新：只查固定 GitHub 仓库；下载/校验/覆盖安装的细节都在 core/updater.js
@@ -145,6 +144,7 @@ class Services extends EventEmitter {
     this.orcapresets = new OrcaPresets({ store: this.store });
     this.presetguard = new PresetGuard({ store: this.store, presets: this.orcapresets });
     this.u1 = new U1Converter({ store: this.store, presets: this.orcapresets });
+    this.creality = new CrealityConverter({ store: this.store });
     // 拓竹云：账号登录（换 token）+ 绑定设备列表。token 存 settings.bambuCloud，密码不落盘。
     this.bambuCloud = new BambuCloud({ store: this.store });
     // 打印机管理：快造走 Moonraker 轮询、拓竹走 MQTT 长连接（局域网优先，云端兜底），统一成一套状态
@@ -200,11 +200,6 @@ class Services extends EventEmitter {
     }));
 
     // 模型优化：主进程 → 渲染层的进度/日志/完成/失败事件
-    this.meshopt.on('progress', (p) => this.emitToRenderer('mesh:progress', p));
-    this.meshopt.on('log', (p) => this.emitToRenderer('mesh:log', p));
-    this.meshopt.on('done', (p) => this.emitToRenderer('mesh:done', p));
-    this.meshopt.on('error', (p) => this.emitToRenderer('mesh:error', p));
-
     // 快造 U1 转换：进度 / 日志
     this.u1.on('progress', (p) => this.emitToRenderer('u1:progress', p));
     this.u1.on('log', (p) => this.emitToRenderer('u1:log', p));
@@ -463,6 +458,7 @@ class Services extends EventEmitter {
       libraryVersion: this.store.getVersion(),
       stats: this.library.stats(),
       smartCounts: this.library.smartCounts(),
+      receiptsCount: this.receipts.list().length,
       folders: this.folders(),
       slicers: this.slicer.list(),
       backups: this.store.listBackups(),
@@ -485,54 +481,6 @@ class Services extends EventEmitter {
     return this.thumbs.regenerate(list, { force: !!force });
   }
 
-  // ---------------- 模型体检 / 优化 ----------------
-
-  blenderPath() {
-    return (this.store.getSettings().blenderPath || '').trim();
-  }
-
-  /** 只读体检：把模型库 id 解析成本地路径，附带 Blender 检测结果 */
-  async meshInspect(id) {
-    const rec = this.library.get(id);
-    if (!rec) throw new Error('找不到该模型');
-    const p = String(rec.path || '');
-    if (!/\.3mf$/i.test(p)) throw new Error('模型优化目前只支持 .3mf 文件');
-    if (!fs.existsSync(p)) throw new Error('源文件已失效：' + p);
-    const info = await mesh3mf.inspect3mf(p);
-    const blender = await this.meshopt.detectBlender(this.blenderPath());
-    return Object.assign({}, info, { blender, filePath: p });
-  }
-
-  async meshBlender() {
-    return this.meshopt.detectBlender(this.blenderPath());
-  }
-
-  async meshBlenderSet(p) {
-    const v = String(p || '').trim();
-    if (v && !fs.existsSync(v)) throw new Error('路径不存在：' + v);
-    await this.store.updateSettings({ blenderPath: v });
-    this.meshopt.cachedBlender = null;      // 强制下次重新探测
-    return this.meshopt.detectBlender(v);
-  }
-
-  /** 执行优化：源文件只读，输出同目录新 3MF */
-  async meshOptimize(opts = {}) {
-    const rec = this.library.get(opts.id);
-    if (!rec) throw new Error('找不到该模型');
-    const p = String(rec.path || '');
-    if (!fs.existsSync(p)) throw new Error('源文件已失效：' + p);
-    return this.meshopt.run({
-      srcPath: p,
-      preset: opts.preset,
-      clampMm: opts.clampMm,
-      voxelMm: opts.voxelMm,
-      includeAngular: !!opts.includeAngular,
-      blenderPath: this.blenderPath(),
-    });
-  }
-
-  meshCancel() { return this.meshopt.cancel(); }
-
   // ---------------------------------------------------------------- 快造 U1 转换
 
   /**
@@ -548,8 +496,10 @@ class Services extends EventEmitter {
     // 却因为名字里有 orca 被误判成快造 —— 用它打开 U1 工程是错的。
     const isSnap = hint === 'snapmaker';
     const isOfficialOrca = hint === 'orca-official';
+    const isCreality = hint === 'creality';
     const re = isSnap ? /snapmaker|快造/i
       : isOfficialOrca ? /orca[-_ ]?slicer|orcaslicer/i
+      : isCreality ? /creality|创想/i
       : /bambu|拓竹/i;
     const label = (s) => String(s.name || '') + ' ' + String(s.exePath || '');
     const isSnapName = (s) => /snapmaker|快造/i.test(label(s));
@@ -583,6 +533,9 @@ class Services extends EventEmitter {
           + '官方版请指向 C:\\Program Files\\OrcaSlicer\\orca-slicer.exe');
       }
       throw new Error('没有找到官方 OrcaSlicer。请先在设置 → 切片软件里添加 orca-slicer.exe');
+    }
+    if (isCreality) {
+      throw new Error('没有找到创想三维切片软件（Creality Print）。请先在设置 → 切片软件里添加 CrealityPrint.exe');
     }
     throw new Error('没有找到 Bambu Studio。请先在设置 → 切片软件里添加 bambu-studio.exe');
   }
@@ -659,11 +612,13 @@ class Services extends EventEmitter {
     } catch (e) {
       error = e.message;
     }
+    const crealityItem = this.slicer.list().find((s) => s.enabled !== false && /creality|创想/i.test(`${s.name || ''} ${s.exePath || ''}`));
     return {
       orcaDir,
       error,
       filaments,
       processes,
+      crealityMachines: this.creality.listMachines(crealityItem ? crealityItem.exePath : ''),
       settings: this.u1.settings(),
       cache: this.u1.cacheStats(),
       filamentSummary: this.u1.settings().filamentPreset
@@ -756,43 +711,124 @@ class Services extends EventEmitter {
 
   // ---- 13 · 打印回执 / 耗材库 / 成本账本 ----
 
+  /** 统一计算回执克数 / 来源 / 成本 / 扣库存明细（实时与监控补录共用） */
+  _resolveReceiptMetrics(jobName, model, printerWeightG) {
+    const filamentList = this.filaments.list();
+    const defaultFilament = this.filaments.getDefault();
+    let weightG = null;
+    let weightSource = '';
+    let costTotal = 0;
+    let filamentNames = [];
+    let costParts = [];
+    if (model) {
+      try {
+        const c = cost.costOf(model, filamentList, { defaultFilament });
+        weightG = c.weightG;
+        if (weightG > 0) weightSource = 'meta';
+        costTotal = c.total;
+        filamentNames = c.parts.map((p) => p.name).filter(Boolean);
+        costParts = c.parts;
+      } catch (_) { /* 成本算不出来也要落回执 */ }
+    }
+    // 兜底克数 1：本地切片库（.gcode / .gcode.3mf）匹配同名任务的预估克数（仅调用一次）
+    if (!(weightG > 0) && this.sliced && typeof this.sliced.list === 'function') {
+      try {
+        const slicedRes = this.sliced.list();
+        const slicedItems = Array.isArray(slicedRes) ? slicedRes : ((slicedRes && slicedRes.items) || []);
+        if (Array.isArray(slicedItems) && slicedItems.length) {
+          const hit = matchModel(jobName, slicedItems) || (matchModelFuzzy(jobName, slicedItems) || {}).model;
+          if (hit && Number(hit.weightG) > 0) {
+            weightG = Math.round(Number(hit.weightG) * 100) / 100;
+            weightSource = 'gcode';
+          }
+        }
+      } catch (_) { /* 忽略切片库匹配失败 */ }
+    }
+    // 兜底克数 2：打印机上报的挤出长度换算克数（Moonraker print_stats.filament_used）
+    if (!(weightG > 0) && Number(printerWeightG) > 0) {
+      weightG = Math.round(Number(printerWeightG) * 100) / 100;
+      weightSource = 'printer';
+    }
+    // 若克数来自 gcode/printer 且之前未算出成本，优先使用用户设置的默认耗材估算并同步生成扣库存明细
+    if (weightG > 0 && costTotal <= 0) {
+      try {
+        const arr = Array.isArray(filamentList) ? filamentList : ((filamentList && filamentList.items) || []);
+        const defFil = (defaultFilament && Number(defaultFilament.pricePerKg) > 0 ? defaultFilament : null)
+          || arr.find((f) => f && f.id === (filamentList && filamentList.defaultId) && Number(f.pricePerKg) > 0)
+          || arr.find((f) => f && Number(f.pricePerKg) > 0)
+          || null;
+        if (defFil) {
+          const cVal = Math.round((weightG * Number(defFil.pricePerKg) / 1000) * 100) / 100;
+          costTotal = cVal;
+          if (!filamentNames.length && defFil.name) filamentNames = [defFil.name];
+          if (!costParts.length) {
+            costParts = [{
+              filamentId: defFil.id,
+              name: defFil.name || '',
+              color: defFil.color || null,
+              grams: weightG,
+              pricePerKg: Number(defFil.pricePerKg) || 0,
+              cost: cVal,
+            }];
+          }
+        }
+      } catch (_) { /* 忽略成本估算失败 */ }
+    }
+    return { weightG, weightSource, costTotal, filamentNames, costParts };
+  }
+
+  /** 将回执克数回填到高置信度匹配的模型（不覆盖 3MF 内置或手动克数） */
+  async _backfillModelWeight(model, weightG) {
+    if (!model || !(weightG > 0)) return;
+    if (model.meta && Number(model.meta.weightG) > 0 && model.meta.weightSource !== 'receipt') return;
+    try {
+      await this.store.updateLibrary((lib) => {
+        const rec = lib.models && lib.models[model.id];
+        if (!rec) return;
+        rec.meta = rec.meta || {};
+        rec.meta.weightG = weightG;
+        rec.meta.weightSource = 'receipt';
+        rec.updatedAt = Date.now();
+      }, 'receipt-weight');
+      this.emitToRenderer('lib:changed', { reason: 'receipt-weight', ids: [model.id] });
+    } catch (_) { /* 回填失败不影响回执 */ }
+  }
+
   /** monitor 'job' 终态 → 落回执；成功且匹配到模型时自动回写状态（用户 2026-11-16 确认） */
   async _onPrintJob(j) {
     if (!j) return null;
-    const models = this._liveModels();
+    // 防御性跳过拓竹内置自动校准任务
+    const rawName = String(j.jobName || '').trim();
+    if (/(?:^|[\\/])auto_cali_|cali_for_user_param/i.test(rawName)) return null;
 
-    // 精确匹配优先；精确不中再走「名字大致匹配」——分多次打印会让同一模型出现
-    // _plate_2 / (3) / 尾部编号等变体，只用精确匹配会全落空（用户 2026-11-24 反馈）。
-    let model = matchModel(j.jobName, models);
-    let score = model ? 1 : 0;
-    if (!model) {
-      const fuzzy = matchModelFuzzy(j.jobName, models);
-      if (fuzzy.model) { model = fuzzy.model; score = fuzzy.score; }
-    } else if (!j.jobName || /^(当前任务|未命名任务)$/.test(String(j.jobName).trim())) {
-      // 名字是兜底文案时不能拿去匹配，否则会随机关联到某个模型
-      model = null;
-      score = 0;
+    const models = this._liveModels();
+    const isPlaceholderName = !rawName || /^(当前任务|未命名任务)$/.test(rawName);
+
+    // 兜底文案（当前任务/未命名任务）必须在精确与模糊匹配之前拦截
+    let model = null;
+    let score = 0;
+    if (!isPlaceholderName) {
+      model = matchModel(j.jobName, models);
+      score = model ? 1 : 0;
+      if (!model) {
+        const fuzzy = matchModelFuzzy(j.jobName, models);
+        if (fuzzy.model) { model = fuzzy.model; score = fuzzy.score; }
+      }
     }
 
     // 去重：掉线重连、重启补判都可能对同一次打印再发一次终态事件
     const dup = this.receipts.findRecentJob(j.printerId, j.jobName, j.at, 6 * 3600 * 1000, j.startedAt);
     if (dup) return dup;
 
-    // 成本核算：先算一次快照，之后用户改耗材价格不影响历史回执
-    let weightG = null;
-    let costTotal = 0;
-    let filamentNames = [];
-    let costParts = [];
-    if (model) {
-      try {
-        const c = cost.costOf(model, this.filaments.list());
-        weightG = c.weightG;
-        costTotal = c.total;
-        filamentNames = c.parts.map((p) => p.name).filter(Boolean);
-        costParts = c.parts;
-      } catch (_) { /* 成本算不出来也要落回执 */ }
-    }
+    const { weightG, weightSource, costTotal, filamentNames, costParts } =
+      this._resolveReceiptMetrics(j.jobName, model, j.weightG);
 
+    // 异常分类：仅在打印失败时计算类别与排查建议
+    const errInfo = j.result === 'error'
+      ? classifyError({ errorCode: j.errorCode, errorDetail: j.errorDetail, hms: j.hms })
+      : null;
+
+    // 一次原子写盘完成回执与自动关联
     const receipt = await this.receipts.add({
       jobName: j.jobName,
       printerId: j.printerId,
@@ -801,24 +837,23 @@ class Services extends EventEmitter {
       startedAt: j.startedAt,
       endedAt: j.at,
       modelId: model ? model.id : null,
+      modelTitle: model ? (model.title || model.fileName || '') : null,
+      linkedManually: false,
       weightG,
+      weightSource,
       cost: costTotal,
       filamentNames,
+      errorCategory: errInfo ? errInfo.category : '',
+      errorCode: errInfo ? errInfo.code : '',
+      errorDetail: errInfo ? errInfo.detail : '',
+      errorTip: errInfo ? errInfo.tip : '',
     });
-    // 自动关联也要把模型名快照写进去，否则卡片只剩 id，用户看不出连的是谁
-    if (model) {
-      try {
-        await this.receipts.linkModel(receipt.id,
-          model.id, model.title || model.fileName || '', { manual: false });
-        receipt.modelId = model.id;
-        receipt.modelTitle = model.title || model.fileName || '';
-      } catch (_) { /* 关联失败不影响回执本身 */ }
-    }
 
     // 只有匹配很确定时才回写打印状态：模糊匹配只用来记账，不该动「已打印」标记
     if (j.result === 'finished' && model && score >= 0.9) {
       try { await this.library.setPrintStatus([model.id], 'printed'); }
       catch (_) { /* 状态回写失败不影响回执本身 */ }
+      await this._backfillModelWeight(model, weightG);
     }
     // D · 库存扣减：只在成功打印时扣；同一回执同一耗材幂等
     if (receipt && j.result === 'finished' && costParts.length) {
@@ -837,7 +872,7 @@ class Services extends EventEmitter {
 
   /**
    * 补录历史漏记的回执：从监控采样里找「最后一个点 ≥95% 但没对应回执」的 session。
-   * 只补最近 7 天，且同一任务 30 分钟内已有回执就跳过——宁可少补，不能补出重复账。
+   * 只补最近 7 天，且同一任务 6 小时内已有回执就跳过——宁可少补，不能补出重复账。
    * 补出来的回执 note 标明来源，方便用户判断要不要改。
    */
   async receiptsBackfillFromMonitor() {
@@ -848,27 +883,23 @@ class Services extends EventEmitter {
     let created = 0;
     for (const s of list) {
       if (!s || !s.endedAt || s.endedAt < cutoff) continue;
+      if (/(?:^|[\\/])auto_cali_|cali_for_user_param/i.test(String(s.jobName || ''))) continue;
       // 6 小时窗口和实时去重保持一致：同一个任务被切成多段 session 时，
       // 阈值太小会给同一次打印补出两三条账。
       if (this.receipts.findRecentJob(s.printerId, s.jobName, s.endedAt, 6 * 3600 * 1000, s.startedAt)) continue;
-      let model = matchModel(s.jobName, models);
-      if (!model) {
-        const f = matchModelFuzzy(s.jobName, models);
-        if (f.model) model = f.model;
+      let model = null;
+      let score = 0;
+      const rawName = String(s.jobName || '').trim();
+      if (rawName && !/^(当前任务|未命名任务)$/.test(rawName)) {
+        model = matchModel(s.jobName, models);
+        score = model ? 1 : 0;
+        if (!model) {
+          const f = matchModelFuzzy(s.jobName, models);
+          if (f.model) { model = f.model; score = f.score; }
+        }
       }
-      let weightG = null;
-      let costTotal = 0;
-      let filamentNames = [];
-      let costParts = [];
-      if (model) {
-        try {
-          const c = cost.costOf(model, this.filaments.list());
-          weightG = c.weightG;
-          costTotal = c.total;
-          filamentNames = c.parts.map((p) => p.name).filter(Boolean);
-          costParts = c.parts;
-        } catch (_) { /* 成本算不出来也照补 */ }
-      }
+      const { weightG, weightSource, costTotal, filamentNames, costParts } =
+        this._resolveReceiptMetrics(s.jobName, model, s.weightG);
       const rec = await this.receipts.add({
         jobName: s.jobName,
         printerId: s.printerId,
@@ -877,16 +908,16 @@ class Services extends EventEmitter {
         startedAt: s.startedAt,
         endedAt: s.endedAt,
         modelId: model ? model.id : null,
+        modelTitle: model ? (model.title || model.fileName || '') : null,
+        linkedManually: false,
         weightG,
+        weightSource,
         cost: costTotal,
         filamentNames,
         note: '由打印监控补录（完成时未记录回执）',
       });
-      if (model) {
-        try {
-          await this.receipts.linkModel(rec.id, model.id,
-            model.title || model.fileName || '', { manual: false });
-        } catch (_) { /* 忽略 */ }
+      if (model && score >= 0.9) {
+        await this._backfillModelWeight(model, weightG);
       }
       if (costParts.length) {
         try { await this.stock.deductReceipt(rec, costParts); } catch (_) { /* 忽略 */ }
@@ -1190,6 +1221,31 @@ class Services extends EventEmitter {
     const rec = this.library.get(id);
     if (!rec) return { total: 0, parts: [], weightG: null, source: 'none', complete: false };
     return cost.costOf(rec, this.filaments.list(), { defaultFilament: this.filaments.getDefault() });
+  }
+  /** 按需读取并缓存多盘 3MF 的各盘缩略图（仅悬停触发，带轻量内存缓存） */
+  async modelPlateThumbs(id) {
+    const rec = this.library.get(id);
+    if (!rec || !rec.path || /\.(stl|glb)$/i.test(String(rec.fileName || rec.path))) {
+      return { ok: false, total: 0, plates: [] };
+    }
+    if (!this._plateThumbCache) this._plateThumbCache = new Map();
+    const key = String(rec.id) + '|' + String(rec.mtimeMs || 0);
+    if (this._plateThumbCache.has(key)) {
+      const hit = this._plateThumbCache.get(key);
+      // 简单 LRU：命中后移到末尾
+      this._plateThumbCache.delete(key);
+      this._plateThumbCache.set(key, hit);
+      return hit;
+    }
+    const res = await readPlateThumbnails(rec.path, { maxPlates: 12 });
+    if (res && res.ok) {
+      this._plateThumbCache.set(key, res);
+      if (this._plateThumbCache.size > 40) {
+        const oldest = this._plateThumbCache.keys().next().value;
+        this._plateThumbCache.delete(oldest);
+      }
+    }
+    return res;
   }
   /**
    * 卡片价格用的批量成本：一次 IPC 拿全部模型的 { id -> {total, complete} }。
@@ -1634,6 +1690,7 @@ class Services extends EventEmitter {
    * 打开模型：
    *   bambu                —— 原文件直接交给 Bambu Studio，不做转换
    *   orca-official-direct —— 原文件直接交给官方 OrcaSlicer，不做转换
+   *   creality-clean       —— 剥离拓竹机型配置头并转为目标创想机型后交给 Creality Print
    *   snapmaker            —— 先转成 U1 工程，再交给快造 Orca（自带完整 U1 预设）
    *   orca-official        —— 先转成 U1 工程，再交给官方 OrcaSlicer，并附预设体检结果
    */
@@ -1642,16 +1699,68 @@ class Services extends EventEmitter {
     if (!list.length) throw new Error('没有选中模型');
     const mode = which === 'snapmaker' ? 'snapmaker'
       : (which === 'orca-official' ? 'orca-official'
-      : (which === 'orca-official-direct' ? 'orca-official-direct' : 'bambu'));
+      : (which === 'orca-official-direct' ? 'orca-official-direct'
+      : (which === 'creality-clean' ? 'creality-clean' : 'bambu')));
+
+    // GLB 文件仅支持用拓竹（Bambu Studio）打开
+    const hasGlb = list.some((id) => {
+      const rec = this.library.get(id);
+      return rec && /\.glb$/i.test(String(rec.path || rec.fileName || ''));
+    });
+    if (hasGlb && mode !== 'bambu') {
+      throw new Error('GLB 文件仅支持使用拓竹（Bambu Studio）打开');
+    }
 
     // 两条「原文件直接打开」：拓竹 / 官方 Orca，都不转换
     if (mode === 'bambu' || mode === 'orca-official-direct') {
-      const sl = await this._slicerByHint(mode === 'bambu' ? 'bambu' : 'orca-official');
+      const hint = mode === 'bambu' ? 'bambu' : 'orca-official';
+      const sl = await this._slicerByHint(hint);
       const r = await this.slicer.open(list, { slicer: sl });
       await this._persistSlicer(sl, r.launched.length > 0);
       return {
         mode, launched: r.launched, failed: r.failed,
         converted: [], slicerName: sl.name, presetWarning: '',
+      };
+    }
+
+    // 创想三维自动转目标机型（默认 SPARKX i7 0.4 nozzle）：保留几何、分盘与多色涂色
+    if (mode === 'creality-clean') {
+      const sl = await this._slicerByHint('creality');
+      const converted = [];
+      const failedConv = [];
+      for (const id of list) {
+        const rec = this.library.get(id);
+        if (!rec) { failedConv.push({ id, error: '找不到该模型' }); continue; }
+        const p = String(rec.path || '');
+        if (/\.stl$/i.test(p)) {
+          converted.push({ id, srcPath: p, outPath: p, native: true, cached: true });
+          continue;
+        }
+        if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf 或 .stl 文件' }); continue; }
+        try {
+          const r = this.creality.convert(p, { crealityExePath: sl.exePath });
+          converted.push({ id, srcPath: p, outPath: r.outPath, cached: !!r.cached, native: !!r.native });
+        } catch (e) {
+          failedConv.push({ id, error: e.message });
+        }
+      }
+      if (!converted.length) {
+        throw new Error(failedConv[0] ? failedConv[0].error : '处理失败');
+      }
+      const r = await this.slicer.openPaths(converted.map((c) => c.outPath), { slicer: sl });
+      await this._persistSlicer(sl, r.launched.length > 0);
+      for (const c of converted) {
+        if (r.launched.includes(c.outPath)) {
+          try { await this.library.markOpened(c.id); } catch (_) { /* 单条失败不影响 */ }
+        }
+      }
+      return {
+        mode,
+        launched: converted.filter((c) => r.launched.includes(c.outPath)).map((c) => c.id),
+        failed: failedConv.concat(r.failed.map((f) => ({ error: f.error, path: f.path }))),
+        converted,
+        slicerName: sl.name,
+        presetWarning: '',
       };
     }
 
@@ -2185,25 +2294,6 @@ class Services extends EventEmitter {
     const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', opts);
     if (!ok) throw new Error('创建桌面快捷方式失败，请检查桌面目录的写入权限');
     return { ok: true, path: lnk, dir: desktop };
-  }
-
-  /** 把优化结果纳入模型库：必要时登记它所在的目录并重扫一次 */
-  async meshAddToLibrary(outPath) {
-    const p = path.resolve(String(outPath || ''));
-    if (!fs.existsSync(p)) throw new Error('优化结果文件不存在：' + outPath);
-    const dir = path.dirname(p);
-    const before = this.folders().length;
-    await this.folderAdd(dir);
-    if (!this._scanning && !this.scanner.getStatus().running) {
-      this._scanning = true;
-      try {
-        await this.scanner.scanAll({ force: false });
-      } finally {
-        this._scanning = false;
-      }
-    }
-    this.emitToRenderer('lib:changed', { reason: 'meshopt' });
-    return { ok: true, dir, folderAdded: this.folders().length > before, outPath: p };
   }
 }
 

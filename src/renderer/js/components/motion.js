@@ -40,13 +40,16 @@ const diag = (typeof window !== 'undefined')
   ? (window.__printshelfMotion = {
     level: 'full', effective: 'full', vt: 0, vtFallback: 0,
     enter: 0, pulse: 0, fly: 0, flyCards: 0, flyScroll: 0, flyScrollCards: 0,
-    spring: 0, glide: 0, lastReason: '',
+    spring: 0, glide: 0, platePop: 0, lastReason: '',
   })
   : {
     level: 'full', effective: 'full', vt: 0, vtFallback: 0,
     enter: 0, pulse: 0, fly: 0, flyCards: 0, flyScroll: 0, flyScrollCards: 0,
-    spring: 0, glide: 0, lastReason: '',
+    spring: 0, glide: 0, platePop: 0, lastReason: '',
   };
+
+/** 记录一次多盘缩略图卡牌分裂弹入（供 probe-motion.js 诊断） */
+export function recordPlatePop() { diag.platePop++; }
 
 /** 用户设置的档位；未设置 / 非法值一律按 full */
 export function motionLevel() {

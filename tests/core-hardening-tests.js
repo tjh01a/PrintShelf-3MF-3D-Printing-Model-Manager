@@ -521,7 +521,7 @@ async function testU1Cancel() {
 
 // ============================================================ 12. 原子写
 async function testAtomicWrites() {
-  section('12. slicer / mesh3mf 写盘原子性');
+  section('12. slicer 写盘原子性');
   const Slicer = require('../src/core/slicer');
   const settings = { slicers: [{ id: 'a', name: 'A' }] };
   const failStore = {
@@ -534,31 +534,6 @@ async function testAtomicWrites() {
   ok('写盘失败向上抛', !!err && /模拟写盘失败/.test(err.message));
   ok('写盘失败不修改内存数组',
     settings.slicers.length === 1 && settings.slicers[0].id === 'a', JSON.stringify(settings.slicers));
-
-  const { buildOptimized3mf } = require('../src/core/mesh3mf');
-  const dir = path.join(tmp, 'mesh');
-  mkdirp(dir);
-  const src = make3mf(path.join(dir, 'src.3mf'), 'x');
-  const out = path.join(dir, 'out.3mf');
-  const r = await buildOptimized3mf({ srcPath: src, outPath: out, parts: [], plyDir: dir });
-  ok('正常产物写出成功', r.ok === true && fs.existsSync(out), r && r.error);
-  ok('没有残留 .tmp 文件',
-    fs.readdirSync(dir).filter((n) => /\.tmp-/.test(n)).length === 0);
-
-  // 同源（硬链接/软链接）必须拒绝
-  const alias = path.join(dir, 'alias.3mf');
-  let linked = false;
-  try { fs.linkSync(src, alias); linked = true; } catch (_) {
-    try { fs.symlinkSync(src, alias, 'file'); linked = true; } catch (_) { /* 平台不支持则跳过 */ }
-  }
-  if (linked) {
-    let e2 = null;
-    try { await buildOptimized3mf({ srcPath: src, outPath: alias, parts: [], plyDir: dir }); }
-    catch (e) { e2 = e; }
-    ok('硬链接/软链接同源被拒绝', !!e2 && /不能与源文件相同/.test(e2.message), e2 && e2.message);
-  } else {
-    console.log('  (跳过：当前平台无法创建同 innode 链接)');
-  }
 }
 
 // ============================================================ 主流程

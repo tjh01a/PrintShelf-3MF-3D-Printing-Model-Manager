@@ -237,6 +237,7 @@
 }
 .settings-content > h2, .settings-content > h3 { margin-bottom: 6px; }
 .settings-content .settings-section:first-child { padding-top: 0; }
+.ow-vis-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; padding: 6px 0 2px; }
 
 /* 设置内的小工具行（目录 / 切片软件条目） */
 .settings-content .list-row {

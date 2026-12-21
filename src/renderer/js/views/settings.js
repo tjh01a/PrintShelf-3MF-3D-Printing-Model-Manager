@@ -150,6 +150,9 @@ function renderFolders() {
         sw(tr('同时扫描 STL 模型文件（自动渲染 3D 预览图）'), scan.includeStl !== false, 'data-bind="scan.includeStl" data-kind="bool"')
       ) +
       row(
+        sw(tr('同时扫描 GLB 模型文件（自动渲染 3D 预览图，仅限拓竹打开）'), scan.includeGlb !== false, 'data-bind="scan.includeGlb" data-kind="bool"')
+      ) +
+      row(
         sw(tr('后台比对同款缩略图（识别同款变体）'), scan.shapePrint !== false, 'data-bind="scan.shapePrint" data-kind="bool"')
       ) +
       row(
@@ -238,7 +241,7 @@ function renderU1() {
       '<div class="btn-row">' + actionBtn('u1-refresh', 'i-refresh', tr('重新读取')) + '</div>');
   }
 
-  const cur = (u1Info.settings || {});
+  const cur = Object.assign({}, u1Info.settings || {}, (state.settings && state.settings.u1) || {});
   const filaments = u1Info.filaments || [];
   const processes = u1Info.processes || [];
   const sum = u1Info.filamentSummary;
@@ -251,10 +254,33 @@ function renderU1() {
 
   const openWith = cur.openWith || 'ask';
   const keepAll = cur.keepAllColours !== false;
+  const crealityMachine = cur.crealityMachine || 'SPARKX i7 0.4 nozzle';
+  const crealityMachines = Array.isArray(u1Info.crealityMachines) && u1Info.crealityMachines.length
+    ? u1Info.crealityMachines
+    : [{ name: 'SPARKX i7 0.4 nozzle', model: 'SPARKX i7' }];
+  if (!crealityMachines.some((m) => m.name === crealityMachine)) {
+    crealityMachines.unshift({ name: crealityMachine, model: crealityMachine });
+  }
+  const crealityOpts = crealityMachines.map((m) =>
+    '<option value="' + esc(m.name) + '"' + (m.name === crealityMachine ? ' selected' : '') + '>' + esc(m.name) + '</option>'
+  ).join('');
+  const vis = cur.openWithVisible || {};
+  const visList = [
+    ['bambu', tr('用拓竹打开 3mf')],
+    ['orca-official-direct', tr('用官方 Orca 打开 3mf')],
+    ['creality-clean', tr('转换后用创想三维打开')],
+    ['snapmaker', tr('用 Orca 打开 3mf（快造 U1）')],
+    ['orca-official', tr('转换后用官方 Orca 打开')],
+  ];
+  const visHtml = '<div class="ow-vis-grid">' + visList.map(([k, lbl]) => {
+    const on = vis[k] !== false;
+    return sw(lbl, on, 'data-u1-vis="' + esc(k) + '"');
+  }).join('') + '</div>';
   const owOpts = [
     ['ask', tr('每次询问（推荐）')],
     ['bambu', tr('总是用拓竹打开')],
     ['orca-official-direct', tr('总是用官方 Orca 打开（原文件）')],
+    ['creality-clean', tr('总是转换后用创想三维打开')],
     ['snapmaker', tr('总是用 Orca 打开（快造 U1）')],
     ['orca-official', tr('总是转换后用官方 Orca 打开')],
   ].map(([v, l]) => '<option value="' + v + '"' + (v === openWith ? ' selected' : '') + '>' + l + '</option>').join('');
@@ -272,6 +298,10 @@ function renderU1() {
     ) +
     row(field(tr('打开模型时'), '<select class="input" data-u1="openWith">' + owOpts + '</select>',
       tr('「每次询问」会在打开时弹一句，可勾选记住；官方 Orca 需先装 Snapmaker U1 共享配置'))) +
+    row(field(tr('创想三维目标机型'), '<select class="input" data-u1="crealityMachine">' + crealityOpts + '</select>',
+      tr('用创想三维打开拓竹 3MF 时，会自动把机型与热床参数转为该机（默认 SPARKX i7），保留多色与分盘'))) +
+    row(field(tr('打开菜单显示开关'), visHtml,
+      tr('关掉不需要的切片软件后，卡片悬停菜单、打开弹窗与右键菜单都不再显示它'))) +
     row(field(tr('颜色超过 4 色时'),
       '<select class="input" data-u1="keepAllColours">' +
         '<option value="1"' + (keepAll ? ' selected' : '') + tr('>保留全部颜色（推荐）</option>') +
@@ -1781,6 +1811,7 @@ function onChange(e) {
   if (d.slicerToggle) return updateSlicer(d.id, { enabled: t.checked });
   if (t.hasAttribute && t.hasAttribute('data-slicer-args')) return updateSlicer(d.id, { args: t.value });
   if (d.act === 'slicer-default' && t.checked) return setDefault(d.id);
+  if (d.u1Vis) return updateU1Vis(d.u1Vis, t.checked);
   if (d.u1) return updateU1(d.u1, t.value);
 }
 
@@ -1821,13 +1852,35 @@ async function refreshU1(force) {
   }
 }
 
+async function updateU1Vis(key, checked) {
+  const cur = (state.settings && state.settings.u1) || {};
+  const prevVis = Object.assign({
+    bambu: true,
+    'orca-official-direct': true,
+    'creality-clean': true,
+    snapmaker: true,
+    'orca-official': true,
+  }, cur.openWithVisible || {});
+  const nextVis = Object.assign({}, prevVis, { [key]: !!checked });
+  // 至少保留 1 项显示，避免打开菜单彻底变空
+  if (!Object.values(nextVis).some(Boolean)) {
+    emitToast('warn', tr('至少保留一个打开方式'));
+    if (currentTab === 'slicers') renderContent();
+    return;
+  }
+  await updateU1('openWithVisible', nextVis);
+}
+
 async function updateU1(key, value) {
   if (key === 'keepAllColours') value = value === '1' || value === 'true';
   const cur = (state.settings && state.settings.u1) || {};
   const patch = Object.assign({}, cur, { [key]: value });
   try {
     const s = await api.settingsUpdate({ u1: patch });
-    if (s) state.settings = s;
+    if (s) {
+      state.settings = s;
+      if (u1Info && s.u1) u1Info.settings = Object.assign({}, u1Info.settings || {}, s.u1);
+    }
     // 换预设后摘要要重算
     if (key === 'filamentPreset' || key === 'processPreset') await refreshU1(true);
     else if (currentTab === 'slicers') renderContent();

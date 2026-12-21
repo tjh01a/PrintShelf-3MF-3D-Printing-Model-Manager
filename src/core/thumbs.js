@@ -48,10 +48,17 @@ function modelstl() {
   return _modelstl;
 }
 
+let _modelglb = null;
+function modelglb() {
+  if (!_modelglb) _modelglb = require('./modelglb');
+  return _modelglb;
+}
+
 /** 取模型显示名首字；取不到回退格式名 */
 function formatTag(record) {
   const fmt = (record && (record.format || record.ext)) || '';
   if (String(fmt).toLowerCase() === 'stl' || /\.stl$/i.test(String((record && record.path) || ''))) return 'STL';
+  if (String(fmt).toLowerCase() === 'glb' || /\.glb$/i.test(String((record && record.path) || ''))) return 'GLB';
   return '3MF';
 }
 function firstGlyph(record) {
@@ -201,7 +208,9 @@ class ThumbnailService {
         try {
           pr = utils.isModelStl(record.path)
             ? await modelstl().parseStl(record.path, { withThumbnail: true, withMeta: false })
-            : await model3mf().parse3mf(record.path, { withThumbnail: true, withMeta: false });
+            : (utils.isModelGlb(record.path)
+              ? await modelglb().parseGlb(record.path, { withThumbnail: true, withMeta: false })
+              : await model3mf().parse3mf(record.path, { withThumbnail: true, withMeta: false }));
         } catch (e) {
           // 解析失败（含解析模块暂不可用）降级为占位图，而非中断调用方
           console.warn('解析模型失败，改用占位图：' + record.path + ' · ' + (e && e.message ? e.message : String(e)));
