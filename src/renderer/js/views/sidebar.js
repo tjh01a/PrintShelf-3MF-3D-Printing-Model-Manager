@@ -50,7 +50,7 @@ const DEFAULT_TAG_COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899
 // 否则会出现「全部模型显示 0 个」「全部模型和分类同时高亮」这种状态串味。
 const BROWSE_FILTER_KEYS = [
   'keyword', 'categoryId', 'tagIds', 'tagMode', 'printStatuses', 'favoritesOnly', 'ratingMin',
-  'folderId', 'statuses', 'printedFrom', 'printedTo', 'createdFrom', 'createdTo',
+  'folderId', 'drive', 'statuses', 'printedFrom', 'printedTo', 'createdFrom', 'createdTo',
   'colorHues', 'filamentTypes', 'minColors', 'colorsCount', 'sizeMin', 'sizeMax', 'author', 'format',
 ];
 function withoutBrowseFilters(q, keep = []) {
@@ -67,18 +67,25 @@ function withoutBrowseFilters(q, keep = []) {
 let mounted = false;
 let mountAbort = null;
 
+function sidebarHiddenMap() {
+  const ui = (state.settings && state.settings.ui) || {};
+  return (ui.sidebarHidden && typeof ui.sidebarHidden === 'object') ? ui.sidebarHidden : {};
+}
+
 function renderLibrary() {
   const nav = qs('#nav-library');
   if (!nav) return;
   const counts = state.smartCounts || {};
   const q = state.query || {};
-  // 分类 / 标签是侧栏的另一种主选择，选中时不再把「全部模型」也点亮。
-  const hasNavFilter = !!(q.categoryId || (q.tagIds && q.tagIds.length));
+  const hiddenMap = sidebarHiddenMap();
+  // 分类 / 标签 / 目录 / 盘符是侧栏的另一种主选择，选中时不再把「全部模型」也点亮。
+  const hasNavFilter = !!(q.categoryId || (q.tagIds && q.tagIds.length) || q.folderId || q.drive);
   let html = '';
   for (const g of GROUPS) {
-    const smarts = SMART_VIEWS.filter((x) => x.group === g.key);
+    if (hiddenMap[g.key]) continue;
+    const smarts = SMART_VIEWS.filter((x) => x.group === g.key && (x.key === 'all' || !hiddenMap[x.key]));
     const actions = ACTION_VIEWS.filter((x) => x.group === g.key);
-    if (!smarts.length && !actions.length) continue;   // 空组不渲染（smart 组移除后）
+    if (!smarts.length && !actions.length) continue;   // 空组不渲染（自动补位）
     html += '<div class="nav-sub" data-group="' + g.key + '"><div class="nav-sub-label">' + g.label + '</div>';
     for (const v of smarts) {
       const active = q.smart === v.key && !hasNavFilter ? ' active' : '';
@@ -137,29 +144,76 @@ function renderTags() {
   }
   nav.innerHTML = html || tr('<div class="nav-empty">暂无标签</div>');
 }
-function renderViews() {
-  const nav = qs('#nav-views');
+function driveOfPath(p) {
+  const m = /^([A-Za-z]:)/.exec(String(p || '').trim());
+  return m ? m[1].toUpperCase() : '';
+}
+
+function shortFolderLabel(p) {
+  const clean = String(p || '').replace(/[\\/]+$/, '');
+  if (!clean) return '—';
+  if (/^[A-Za-z]:$/.test(clean)) return clean.toUpperCase() + '\\';
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : clean;
+}
+
+function renderFolders() {
+  const nav = qs('#nav-folders');
   if (!nav) return;
-  let html = '';
-  for (const v of (state.views || [])) {
-    html += '<button class="nav-item" data-view="' + escapeHtml(v.id) +
-      tr('" data-context="view" title="应用视图：') + escapeHtml(v.name) + '">' +
-      icon('i-save') + '<span class="nav-label">' + escapeHtml(v.name) + '</span></button>';
+  const folders = Array.isArray(state.folders) ? state.folders.filter((f) => f && f.path) : [];
+  if (!folders.length) {
+    nav.innerHTML = '<div class="nav-empty">' + escapeHtml(tr('暂无目录，点 + 添加')) + '</div>';
+    return;
   }
-  nav.innerHTML = html || tr('<div class="nav-empty">未保存视图</div>');
+  const byFolder = (state.stats && state.stats.byFolder) || {};
+  const q = state.query || {};
+  const groups = new Map();
+  for (const f of folders) {
+    const drv = driveOfPath(f.path) || tr('其他');
+    if (!groups.has(drv)) groups.set(drv, []);
+    groups.get(drv).push(f);
+  }
+  const multiDrive = groups.size > 1;
+  let html = '';
+  for (const [drv, list] of groups.entries()) {
+    const drvCount = list.reduce((sum, f) => sum + (byFolder[f.id] || 0), 0);
+    if (multiDrive && /^[A-Z]:$/.test(drv)) {
+      const drvOn = q.drive && String(q.drive).toUpperCase() === drv ? ' active' : '';
+      html += '<button class="nav-item nav-drive-head' + drvOn + '" data-drive="' + escapeHtml(drv) +
+        '" title="' + escapeHtml(tr('查看 {d} 盘下全部模型', { d: drv })) + '">' +
+        icon('i-folder') +
+        '<span class="nav-label">' + escapeHtml(tr('{d} 盘', { d: drv })) + '</span>' +
+        '<span class="nav-count">' + drvCount + '</span></button>';
+    }
+    for (const f of list) {
+      const on = q.folderId === f.id ? ' active' : '';
+      const label = shortFolderLabel(f.path);
+      const count = byFolder[f.id] || 0;
+      html += '<button class="nav-item' + (multiDrive ? ' nav-folder-sub' : '') + on +
+        '" data-folder="' + escapeHtml(f.id) + '" data-context="folder" title="' + escapeHtml(f.path) + '">' +
+        icon('i-folder-open') +
+        '<span class="nav-label">' + escapeHtml(label) + '</span>' +
+        '<span class="nav-count">' + count + '</span></button>';
+    }
+  }
+  nav.innerHTML = html;
 }
 let lastNavSig = '';
 /** 侧栏每次刷新都会重建 4 段导航 HTML；数据没变就跳过，纯 UI 刷新尤其受益 */
 export function renderSidebar() {
   const q = state.query || {};
   const s = state.stats || {};
+  const hiddenMap = sidebarHiddenMap();
   const sig = JSON.stringify([
     state.total, state.smartCounts, state.slicedStats && state.slicedStats.total,
+    state.receiptsCount,
+    hiddenMap,
     (state.categories || []).map((c) => [c.id, c.name, c.color]),
     (state.tags || []).map((t) => [t.id, t.name, t.color]),
-    (state.views || []).map((v) => [v.id, v.name]),
+    (state.folders || []).map((f) => [f.id, f.path, f.enabled]),
     s.byCategory || {},
-    q.smart, q.categoryId, q.tagIds, !!state.deviceHubOpen,
+    s.byFolder || {},
+    q.smart, q.categoryId, q.tagIds, q.folderId, q.drive, !!state.deviceHubOpen,
   ]);
   const lib = qs('#nav-library');
   // flashCategory 是一次性动效标记：它强制重渲染，但不写进签名，避免下次平白多刷一轮
@@ -171,7 +225,14 @@ export function renderSidebar() {
   renderLibrary();
   renderCategories();
   renderTags();
-  renderViews();
+  renderFolders();
+  // 按设置隐藏侧栏独立区块（分类 / 标签 / 目录），文档流自动补位无留白
+  if (sidebarEl) {
+    for (const secEl of sidebarEl.querySelectorAll('[data-sidebar-sec]')) {
+      const k = secEl.getAttribute('data-sidebar-sec');
+      secEl.hidden = !!(k && hiddenMap[k]);
+    }
+  }
   if (sidebarEl && prevRect) {
     const nextActive = sidebarEl.querySelector('.nav-item.active');
     if (nextActive) glideNavIndicator(sidebarEl, prevRect, nextActive);
@@ -220,21 +281,29 @@ function onClick(e) {
     emitRefresh('tag');
     return;
   }
-  const view = t.closest('[data-view]');
-  if (view) {
-    const v = (state.views || []).find((x) => x.id === view.dataset.view);
-    if (v) {
-      const base = withoutBrowseFilters({ ...state.query, smart: 'all' });
-      const next = Object.assign(base, v.query || {});
-      next.keyword = String(next.keyword || '');
-      setState({ query: next }, 'query');
-      emitRefresh('view');
-    }
+  const drvEl = t.closest('[data-drive]');
+  if (drvEl) {
+    const drv = drvEl.dataset.drive;
+    const next = withoutBrowseFilters({ ...state.query, smart: 'all' }, ['keyword', 'drive']);
+    next.drive = (state.query.drive && String(state.query.drive).toUpperCase() === drv.toUpperCase()) ? null : drv;
+    setState({ query: next }, 'query');
+    renderSidebar();
+    emitRefresh('folder');
+    return;
+  }
+  const fld = t.closest('[data-folder]');
+  if (fld) {
+    const id = fld.dataset.folder;
+    const next = withoutBrowseFilters({ ...state.query, smart: 'all' }, ['keyword', 'folderId']);
+    next.folderId = state.query.folderId === id ? null : id;
+    setState({ query: next }, 'query');
+    renderSidebar();
+    emitRefresh('folder');
     return;
   }
   if (t.closest('#btn-category-add') || t.closest('[data-act="category-new"]')) { addCategory(); return; }
   if (t.closest('#btn-tag-add')) { addTag(); return; }
-  if (t.closest('#btn-view-save')) { saveView(); return; }
+  if (t.closest('#btn-folder-add')) { addFolderFromSidebar(); return; }
 }
 
 function onContextMenu(e) {
@@ -267,14 +336,18 @@ function onContextMenu(e) {
     ]);
     return;
   }
-  const view = t.closest('[data-view][data-context="view"]');
-  if (view) {
+  const fld = t.closest('[data-folder][data-context="folder"]');
+  if (fld) {
     e.preventDefault();
-    const id = view.dataset.view;
-    const v = (state.views || []).find((x) => x.id === id) || { name: '' };
+    const id = fld.dataset.folder;
+    const f = (state.folders || []).find((x) => x.id === id);
+    if (!f) return;
     openMenu(e.clientX, e.clientY, [
-      { label: tr('删除视图'), icon: 'i-trash', danger: true, action: () => deleteView(id, v.name) },
+      { label: tr('重新扫描此目录'), icon: 'i-refresh', action: () => rescanFolder(id) },
+      { divider: true },
+      { label: tr('移除目录'), icon: 'i-trash', danger: true, action: () => removeFolderFromSidebar(id, f.path) },
     ]);
+    return;
   }
 }
 
@@ -500,6 +573,55 @@ async function deleteTag(id, name) {
   if (!ok) return;
   api.tagDelete(id).then(() => { emitToast('success', tr('已删除标签')); reloadNav('tags'); }).catch(() => {});
 }
+async function addFolderFromSidebar() {
+  try {
+    const dir = await api.pickFolder();
+    if (!dir) return;
+    await api.folderAdd(dir);
+    emitToast('success', tr('已添加目录：') + dir);
+    const list = await api.folders().catch(() => state.folders);
+    setState({ folders: Array.isArray(list) ? list : [] }, 'folders');
+    renderSidebar();
+    emitRefresh('folders');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('添加目录失败'));
+  }
+}
+
+async function rescanFolder(id) {
+  try {
+    await api.scanStart({ folderIds: [id], force: false });
+    emitToast('info', tr('已开始扫描该目录'));
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('扫描失败'));
+  }
+}
+
+async function removeFolderFromSidebar(id, p) {
+  const yes = await confirmDialog({
+    title: tr('移除监控目录'),
+    message: tr('确定移除目录「') + shortFolderLabel(p) + tr('」吗？'),
+    detail: tr('不会删除磁盘上的任何模型文件，仅停止索引和监控该目录。'),
+    danger: true,
+    confirmText: tr('移除'),
+  });
+  if (!yes) return;
+  try {
+    await api.folderRemove(id);
+    const list = await api.folders().catch(() => []);
+    const patch = { folders: Array.isArray(list) ? list : [] };
+    if (state.query && state.query.folderId === id) {
+      patch.query = { ...state.query, folderId: null };
+    }
+    setState(patch, 'folders');
+    renderSidebar();
+    emitToast('success', tr('已移除目录'));
+    emitRefresh('folders');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('移除失败'));
+  }
+}
+
 async function deleteView(id, name) {
   let ok = false;
   try {

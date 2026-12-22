@@ -457,6 +457,20 @@ function renderAppearance() {
   const mosaic = ui.sizeMosaic === true;
   const mosaicFly = ui.sizeMosaicFly !== false;
   const mosaicMetric = ui.sizeMosaicMetric === 'plates' ? 'plates' : 'size';
+  const sbHidden = (ui.sidebarHidden && typeof ui.sidebarHidden === 'object') ? ui.sidebarHidden : {};
+  const sbGroupToggles = [
+    ['devices', tr('设备')],
+    ['quality', tr('质量检查')],
+    ['cost', tr('耗材与成本')],
+    ['categories', tr('分类')],
+    ['tags', tr('标签')],
+    ['folders', tr('目录')],
+  ].map(([k, lbl]) => sw(lbl, !sbHidden[k], 'data-sb-vis="' + esc(k) + '"')).join('');
+  const sbItemToggles = [
+    ['favorites', tr('收藏')],
+    ['recentOpened', tr('最近打开')],
+    ['sliced', tr('切片模型')],
+  ].map(([k, lbl]) => sw(lbl, !sbHidden[k], 'data-sb-vis="' + esc(k) + '"')).join('');
   return sec(tr('外观'),
     row(
       field(tr('主题'), '<select class="select" data-bind="ui.theme" data-kind="string">' +
@@ -536,6 +550,11 @@ function renderAppearance() {
       tr('只作用于模型库的网格视图；列表视图、切片模型、重复 / 变体 / 回执等视图不受影响。') +
       tr('排序仍按你选的排序方式；Shift 多选按数据顺序选，屏幕上可能不相邻。') +
       tr('这是 Beta 功能，随时可以关掉回到等大网格。</p>')
+  ) +
+  sec(tr('侧栏显示'),
+    row(field(tr('分组显示'), '<div class="ow-vis-grid">' + sbGroupToggles + '</div>')) +
+    row(field(tr('模型库子项'), '<div class="ow-vis-grid">' + sbItemToggles + '</div>',
+      tr('关闭不需要的侧栏分组或入口后会自动隐藏，下方内容自动上移补位；「全部模型」始终保留。')))
   ) +
   sec(tr('搜索'),
     row(sw(tr('启用自然语言搜索'), ((state.settings && state.settings.search) || {}).naturalLanguage !== false,
@@ -880,7 +899,7 @@ function renderAbout() {
         kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir, true) +
       '</div>' +
       '<p class="about-intro">' +
-        tr('PrintShelf 是一个只跑在本机的 3MF / STL 模型管家：把散落在硬盘、移动硬盘里的模型扫成缩略图图库，分类、去重、预览、一键送切片软件，还能把切好的 G-code 直接发到局域网里的打印机。不上传模型、不需要注册，全部功能离线可用。') +
+        tr('PrintShelf 是一个只跑在本机的 3MF / STL / GLB 模型管家：把散落在硬盘、移动硬盘里的模型扫成缩略图图库，分类、去重、预览、一键送切片软件，还能把切好的 G-code 直接发到局域网里的打印机。不上传模型、不需要注册，全部功能离线可用。') +
       '</p>' +
       '<div class="about-credit">' +
         '<div class="about-credit-row">' +
@@ -1092,7 +1111,14 @@ async function saveRuleKeywords(id, text) {
 function renderNav() {
   const nav = el('settings-nav');
   if (!nav) return;
-  // 搜索框放在分组导航顶部：切 tab 时保留关键词（settingsSearchKw 是模块级状态）。
+  // 若搜索框已存在，仅增量更新 active 态与底部更新按钮，避免切换 tab 时重建 DOM 丢失焦点
+  if (el('settings-search')) {
+    nav.querySelectorAll('.settings-nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === currentTab);
+    });
+    renderUpdateButton();
+    return;
+  }
   nav.innerHTML = '<div class="settings-search-wrap">' +
       '<input id="settings-search" type="search" class="input settings-search" ' +
         'placeholder="' + esc(tr('搜索设置项')) + '" aria-label="' + esc(tr('搜索设置项')) + '" ' +
@@ -1125,7 +1151,7 @@ function applySettingsFilter() {
     const titleHit = !!kw && !!title && title.textContent.toLowerCase().includes(kw);
     for (const child of Array.from(sec.children)) {
       if (child === title) continue;
-      if (!kw) { child.hidden = false; continue; }
+      if (!kw || titleHit) { child.hidden = false; if (titleHit) shown++; continue; }
       const hit = child.textContent.toLowerCase().includes(kw);
       child.hidden = !hit;
       if (hit) { hitInSection = true; shown++; }
@@ -1175,7 +1201,7 @@ function renderContent() {
 async function updateSettings(patch) {
   try {
     const s = await api.settingsUpdate(patch);
-    if (s) state.settings = s;
+    if (s) setState({ settings: s }, 'settings');
     return true;
   } catch (e) { toastErr(e); return false; }
 }
@@ -1255,7 +1281,17 @@ async function saveBind(t) {
   const kind = t.dataset.kind || 'string';
   let value;
   if (kind === 'bool') value = t.checked;
-  else if (kind === 'number') value = Number(t.value);
+  else if (kind === 'number') {
+    const raw = String(t.value == null ? '' : t.value).trim();
+    const min = t.min !== '' && Number.isFinite(Number(t.min)) ? Number(t.min) : -Infinity;
+    const max = t.max !== '' && Number.isFinite(Number(t.max)) ? Number(t.max) : Infinity;
+    const curVal = ((state.settings && state.settings[scope]) || {})[key];
+    let n = raw === '' ? Number(curVal) : Number(raw);
+    if (!Number.isFinite(n)) n = Number.isFinite(min) ? min : 0;
+    n = Math.max(min, Math.min(max, n));
+    value = n;
+    t.value = String(n);
+  }
   else if (kind === 'csv') value = String(t.value || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
   else value = t.value;
   const patch = {};
@@ -1403,8 +1439,13 @@ async function slicerRemove(id) {
 }
 
 async function setDefault(id) {
-  try { await api.slicerSetDefault(id); emitToast('success', tr('已设为默认')); await reloadSlicers(); }
-  catch (e) { toastErr(e); }
+  try {
+    await api.slicerSetDefault(id);
+    emitToast('success', tr('已设为默认'));
+    await reloadSlicers();
+    emitRefresh('slicers');
+  } catch (e) { toastErr(e); }
+  if (currentTab === 'slicers') renderContent();
 }
 
 async function slicerValidate(id) {
@@ -1426,8 +1467,12 @@ async function slicerValidate(id) {
 }
 
 async function updateSlicer(id, patch) {
-  try { await api.slicerUpdate(id, patch); await reloadSlicers(); }
-  catch (e) { toastErr(e); }
+  try {
+    await api.slicerUpdate(id, patch);
+    await reloadSlicers();
+    emitRefresh('slicers');
+  } catch (e) { toastErr(e); }
+  if (currentTab === 'slicers') renderContent();
 }
 
 // ---------- 数据管理 ----------
@@ -1813,6 +1858,7 @@ function onChange(e) {
   if (d.act === 'slicer-default' && t.checked) return setDefault(d.id);
   if (d.u1Vis) return updateU1Vis(d.u1Vis, t.checked);
   if (d.u1) return updateU1(d.u1, t.value);
+  if (d.sbVis) return updateSidebarVis(d.sbVis, t.checked);
 }
 
 function onInput(e) {
@@ -1852,6 +1898,16 @@ async function refreshU1(force) {
   }
 }
 
+async function updateSidebarVis(key, visible) {
+  const ui = (state.settings && state.settings.ui) || {};
+  const next = Object.assign({}, (ui.sidebarHidden && typeof ui.sidebarHidden === 'object') ? ui.sidebarHidden : {});
+  if (visible) delete next[key];
+  else next[key] = true;
+  const ok = await updateSettings({ ui: { sidebarHidden: next } });
+  if (ok) emitRefresh('settings');
+  else if (currentTab === 'appearance') renderContent();
+}
+
 async function updateU1Vis(key, checked) {
   const cur = (state.settings && state.settings.u1) || {};
   const prevVis = Object.assign({
@@ -1868,17 +1924,20 @@ async function updateU1Vis(key, checked) {
     if (currentTab === 'slicers') renderContent();
     return;
   }
-  await updateU1('openWithVisible', nextVis);
+  const extra = {};
+  if (cur.openWith && cur.openWith !== 'ask' && nextVis[cur.openWith] === false) {
+    extra.openWith = 'ask';
+  }
+  await updateU1('openWithVisible', nextVis, extra);
 }
 
-async function updateU1(key, value) {
+async function updateU1(key, value, extraPatch = {}) {
   if (key === 'keepAllColours') value = value === '1' || value === 'true';
-  const cur = (state.settings && state.settings.u1) || {};
-  const patch = Object.assign({}, cur, { [key]: value });
+  const patch = Object.assign({}, extraPatch, { [key]: value });
   try {
     const s = await api.settingsUpdate({ u1: patch });
     if (s) {
-      state.settings = s;
+      setState({ settings: s }, 'settings');
       if (u1Info && s.u1) u1Info.settings = Object.assign({}, u1Info.settings || {}, s.u1);
     }
     // 换预设后摘要要重算

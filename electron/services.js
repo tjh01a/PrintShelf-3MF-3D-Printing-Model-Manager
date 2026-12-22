@@ -272,7 +272,15 @@ class Services extends EventEmitter {
 
   folders() {
     const s = this.store.getSettings();
-    return (s.folders || []).slice();
+    const lib = (this.store.getLibrary && this.store.getLibrary()) || {};
+    const meta = (lib && lib.scanMeta) || {};
+    return (s.folders || []).map((f) => {
+      const m = f && f.id ? meta[f.id] : null;
+      const last = (m && Number(m.lastScanAt)) || (f && Number(f.lastScanAt)) || null;
+      return last && (!f.lastScanAt || last > Number(f.lastScanAt))
+        ? { ...f, lastScanAt: last }
+        : { ...f };
+    });
   }
 
   /**

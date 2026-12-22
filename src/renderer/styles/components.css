@@ -539,9 +539,12 @@
   contain: layout style;
   align-self: stretch;           /* 覆盖 .card 的 align-self:start，网格里要等高 */
 }
-/* 等高之后信息区吃掉多余高度，把「大小 · 时间 · 价格」压到卡片底部对齐 */
-.content-grid .card-info { flex: 1 1 auto; }
-.content-grid .card-meta { margin-top: auto; }
+/* 等高之后信息区吃掉多余高度，把「大小 · 时间 · 价格」压到卡片底部对齐；
+   同步作用于 .scan-vortex-stage.is-grid 替身舞台，避免扫描漩涡结束切回真实卡片时 xx MB 行跳变。 */
+.content-grid .card-info,
+.scan-vortex-stage.is-grid .scan-vortex-ghost .card-info { flex: 1 1 auto; }
+.content-grid .card-meta,
+.scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta { margin-top: auto; }
 #content.content-list {
   display: flex;
   flex-direction: column;
@@ -808,9 +811,11 @@
 .card-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 盘数不进省略号：空间不够时先让「大小 · 时间」收缩，「N 盘」始终看得见 */
 .card-meta-plates { flex: 0 0 auto; white-space: nowrap; }
-/* 网格卡片允许信息行换行：文件大小 / 对象数 / 尺寸等信息不再被省略号吃掉 */
-.content-grid .card-meta { align-items: flex-start; overflow: visible; }
-.content-grid .card-meta-text {
+/* 网格卡片允许信息行换行：文件大小 / 对象数 / 尺寸等信息不再被省略号吃掉（同步替身舞台） */
+.content-grid .card-meta,
+.scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta { align-items: flex-start; overflow: visible; }
+.content-grid .card-meta-text,
+.scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta-text {
   flex: 1 1 auto;
   overflow: visible;
   text-overflow: clip;
@@ -1008,6 +1013,8 @@ html[data-theme="dark"] .nav-item.active { color: #a5b4fc; }
   border-radius: var(--radius-pill);
 }
 .nav-item.active .nav-count { color: var(--accent); background: var(--bg-elev); }
+.nav-drive-head { font-weight: 600; color: var(--text); }
+.nav-folder-sub { padding-left: 22px; }
 
 /* 拖拽归类的投放目标：高亮 + 虚线描边 + 「放开加入」提示 + 轻微放大（Steam 手感） */
 .nav-item,

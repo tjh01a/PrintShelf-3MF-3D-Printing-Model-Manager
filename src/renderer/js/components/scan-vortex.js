@@ -126,6 +126,8 @@ export function startScanVortex(container, opts = {}) {
 
   const stage = document.createElement('div');
   stage.className = 'scan-vortex-stage';
+  // 网格模式下打标，确保替身卡片复用 .content-grid .card-info / .card-meta 等布局规则，结束瞬间零跳位
+  if (container.classList.contains('content-grid')) stage.classList.add('is-grid');
   stage.setAttribute('aria-hidden', 'true');
   stage.style.left = stageLeft + 'px';
   stage.style.top = stageTop + 'px';

@@ -226,6 +226,10 @@ class LibraryService {
       if (Q.smart && !matchSmart(rec, Q.smart, now)) continue;
       if (statuses.length && !statuses.includes(rec.status)) continue;
       if (Q.folderId && rec.folderId !== Q.folderId) continue;
+      if (Q.drive) {
+        const dm = /^([A-Za-z]:)/.exec(String(rec.path || ''));
+        if (!dm || dm[1].toUpperCase() !== String(Q.drive).toUpperCase()) continue;
+      }
       if (Q.categoryId) {
         if (Q.categoryId === '__uncategorized__') {
           if (rec.categoryId) continue;
@@ -868,7 +872,7 @@ class LibraryService {
     const now = U.now();
     const s = {
       total: 0, totalSize: 0, stlCount: 0, stlSize: 0, glbCount: 0, glbSize: 0,
-      byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {},
+      byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {}, byFolder: {},
       favorites: 0, printed: 0, unprinted: 0, missing: 0, duplicates: 0,
       recentAdded: 0, recentOpened: 0, thumbnails: 0,
       quarantined: 0, broken: 0, aliases: 0,
@@ -909,6 +913,7 @@ class LibraryService {
       s.totalSize += Number(r.size) || 0;
       bump(s.byPrintStatus, r.printStatus || 'unprinted');
       bump(s.byCategory, r.categoryId || '__uncategorized__');
+      if (r.folderId) bump(s.byFolder, r.folderId);
       bump(s.byStatus, r.status || 'ok');
       if (Array.isArray(r.tagIds)) for (const t of r.tagIds) bump(s.byTag, t);
       if (r.favorite) s.favorites++;

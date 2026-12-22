@@ -594,8 +594,7 @@ function schedulePlateTip(media) {
   if (plateTipOwner === media && plateTipEl && plateTipEl.classList.contains('is-on')) return;
   const m = findItem(card.dataset.id);
   if (!m || /\.(stl|glb)$/i.test(String(m.fileName || m.path || ''))) { hidePlateTip(); return; }
-  const pCount = plateCountOf(m.meta);
-  if (!(pCount > 1)) { hidePlateTip(); return; }
+  // 单盘与多盘 3MF 均允许悬停预览分盘图；若文件无内置 plate_*.png 则静默不弹
 
   // 若正在收起同一张卡片，采样当前真实中间态并无缝弹回
   const sameClosing = !!(plateTipEl && plateTipEl.classList.contains('is-closing') && plateTipEl.dataset.modelId === String(m.id));

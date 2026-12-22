@@ -176,8 +176,8 @@
 关键 id 清单：
   #titlebar #global-search #search-input #search-clear #btn-quick-add #btn-scan
   #btn-roulette #btn-theme #btn-settings #btn-win-min #btn-win-max #btn-win-close
-  #sidebar #nav-library #nav-categories #nav-tags #nav-views #btn-category-add
-  #btn-tag-add #btn-view-save #sidebar-toggle
+  #sidebar #nav-library #nav-categories #nav-tags #nav-folders #btn-category-add
+  #btn-tag-add #btn-folder-add #sidebar-toggle
   侧栏底部统计（#storage-meter）与「打开数据目录」（#btn-data-dir）已于 2026-11-16 按用户要求移除，不要再引用
   侧栏分组（views/sidebar.js 的 GROUPS，docs/14）：模型库 / 质量检查 / 耗材与成本。
   「智能视图」组已移除；原「已完成打印」迁入耗材与成本组并改名「打印回执 · 成本账本」，
@@ -348,17 +348,17 @@
       <button id="sidebar-toggle" class="sidebar-toggle" data-i18n-title="收起侧栏" title="收起侧栏"><svg class="ico"><use href="#i-chevron-left"/></svg></button>
       <div class="sidebar-scroll">
         <nav id="nav-library" class="nav-group" data-i18n-aria="模型库" aria-label="模型库"></nav>
-        <section class="sidebar-section">
+        <section class="sidebar-section" data-sidebar-sec="categories">
           <div class="section-head" data-drop="category" data-i18n-title="新建分类；也可以把模型直接拖到这一行" title="新建分类；也可以把模型直接拖到这一行"><span data-i18n="分类">分类</span><button id="btn-category-add" class="mini-btn" data-i18n-title="新建分类" title="新建分类"><svg class="ico"><use href="#i-plus"/></svg></button></div>
           <div id="nav-categories" class="nav-group"></div>
         </section>
-        <section class="sidebar-section">
+        <section class="sidebar-section" data-sidebar-sec="tags">
           <div class="section-head" data-drop="tag" data-i18n-title="新建标签；也可以把模型直接拖到这一行" title="新建标签；也可以把模型直接拖到这一行"><span data-i18n="标签">标签</span><button id="btn-tag-add" class="mini-btn" data-i18n-title="新建标签" title="新建标签"><svg class="ico"><use href="#i-plus"/></svg></button></div>
           <div id="nav-tags" class="nav-group tag-cloud"></div>
         </section>
-        <section class="sidebar-section">
-          <div class="section-head"><span data-i18n="我的视图">我的视图</span><button id="btn-view-save" class="mini-btn" data-i18n-title="保存当前筛选为视图" title="保存当前筛选为视图"><svg class="ico"><use href="#i-plus"/></svg></button></div>
-          <div id="nav-views" class="nav-group"></div>
+        <section class="sidebar-section" data-sidebar-sec="folders">
+          <div class="section-head"><span data-i18n="目录">目录</span><button id="btn-folder-add" class="mini-btn" data-i18n-title="添加目录或盘符" title="添加目录或盘符"><svg class="ico"><use href="#i-plus"/></svg></button></div>
+          <div id="nav-folders" class="nav-group"></div>
         </section>
       </div>
     </aside>

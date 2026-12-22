@@ -36,7 +36,7 @@ function hasFilters() {
   const q = state.query;
   return !!(q.keyword || q.categoryId || (q.tagIds && q.tagIds.length) ||
     (q.printStatuses && q.printStatuses.length) || q.favoritesOnly || q.ratingMin > 0 ||
-    q.folderId || (q.statuses && q.statuses.length) ||
+    q.folderId || q.drive || (q.statuses && q.statuses.length) ||
     q.printedFrom || q.createdFrom || (q.colorHues && q.colorHues.length) ||
     (q.filamentTypes && q.filamentTypes.length) || q.minColors > 0 || q.colorsCount > 0 ||
     q.sizeMin || q.sizeMax || q.author || q.format);
@@ -56,6 +56,7 @@ function activeConditionCount() {
   if (q.favoritesOnly) n++;
   if (q.ratingMin > 0) n++;
   if (q.folderId) n++;
+  if (q.drive) n++;
   if (q.statuses && q.statuses.length) n += q.statuses.length;
   if (q.sizeMin) n++;
   if (q.sizeMax) n++;
@@ -177,7 +178,14 @@ function filterChipsHtml() {
   }
   if (q.favoritesOnly) add('favoritesOnly', tr('仅收藏'));
   if (q.ratingMin > 0) add('ratingMin', tr('评分 ≥ ') + q.ratingMin);
-  if (q.folderId) add('folderId', tr('指定目录'));
+  if (q.folderId) {
+    const f = (state.folders || []).find((x) => x && x.id === q.folderId);
+    const p = f && f.path ? String(f.path).replace(/[\\/]+$/, '') : '';
+    const parts = p ? p.split(/[\\/]/).filter(Boolean) : [];
+    const label = parts.length ? parts[parts.length - 1] : (p || tr('指定目录'));
+    add('folderId', tr('目录：') + label);
+  }
+  if (q.drive) add('drive', tr('盘符：') + String(q.drive).toUpperCase());
   if (q.statuses && q.statuses.length) {
     for (const s of q.statuses) add('fileStatus:' + s, tr('文件：') + s);
   }
@@ -336,7 +344,7 @@ function clearFilters() {
   setState({
     query: {
       ...state.query, keyword: '', categoryId: null, tagIds: [], printStatuses: [],
-      favoritesOnly: false, ratingMin: 0, folderId: null, statuses: [], smart: 'all',
+      favoritesOnly: false, ratingMin: 0, folderId: null, drive: null, statuses: [], smart: 'all',
       printedFrom: undefined, printedTo: undefined, createdFrom: undefined, createdTo: undefined,
       colorHues: [], filamentTypes: [], minColors: 0, colorsCount: 0,
       sizeMin: undefined, sizeMax: undefined, author: undefined, format: undefined,
@@ -465,6 +473,7 @@ export function mountToolbar() {
     else if (key === 'favoritesOnly') q.favoritesOnly = false;
     else if (key === 'ratingMin') q.ratingMin = 0;
     else if (key === 'folderId') q.folderId = null;
+    else if (key === 'drive') q.drive = null;
     else if (key.indexOf('fileStatus:') === 0) q.statuses = (q.statuses || []).filter((x) => x !== key.slice(11));
     else if (key === 'printedFrom') { q.printedFrom = undefined; q.printedTo = undefined; }
     else if (key === 'createdFrom') { q.createdFrom = undefined; q.createdTo = undefined; }
