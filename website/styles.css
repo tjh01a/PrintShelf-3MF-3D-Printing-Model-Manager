@@ -407,13 +407,14 @@ button, input, select { font-family: inherit; }
 .wcard-media {
   position: relative;
   aspect-ratio: 16 / 10.5;
-  background: var(--bg-soft);
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
   overflow: hidden;
 }
 .wcard-media img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   transition: transform 300ms ease;
 }
@@ -729,10 +730,10 @@ button, input, select { font-family: inherit; }
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border);
-  background: var(--bg-soft);
+  background: #ffffff;
   aspect-ratio: 4 / 3;
 }
-.detail-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.detail-cover img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .detail-kv {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

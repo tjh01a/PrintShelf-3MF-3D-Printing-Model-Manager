@@ -127,20 +127,51 @@ class Services extends EventEmitter {
       const { net } = require('electron');
       if (net && typeof net.fetch === 'function') workshopFetch = (url, opts) => net.fetch(url, opts);
     } catch (_) { /* 单测用全局 fetch */ }
+    const flattenWhiteForJpeg = (img) => {
+      try {
+        const sz = img.getSize();
+        const raw = img.toBitmap(); // BGRA (Electron Windows/macOS/Linux nativeImage bitmap)
+        if (!raw || raw.length !== sz.width * sz.height * 4) return img;
+        const out = Buffer.from(raw);
+        for (let i = 0; i < out.length; i += 4) {
+          const a = out[i + 3];
+          if (a < 255) {
+            // nativeImage bitmap 是预乘 alpha（BGRA），与纯白 (255,255,255) 合成：c_out = c_premul + (255 - a)
+            const inv = 255 - a;
+            out[i] = Math.min(255, out[i] + inv);
+            out[i + 1] = Math.min(255, out[i + 1] + inv);
+            out[i + 2] = Math.min(255, out[i + 2] + inv);
+            out[i + 3] = 255;
+          }
+        }
+        return nativeImage.createFromBitmap(out, { width: sz.width, height: sz.height });
+      } catch (_) {
+        return img;
+      }
+    };
     const compressImage = (buf) => {
       if (!nativeImage || !buf || !buf.length) return null;
       try {
+        const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
         let img = nativeImage.createFromBuffer(buf);
         if (!img || img.isEmpty()) return null;
         const sz = img.getSize();
         const maxSide = 1280;
-        if (sz.width > maxSide || sz.height > maxSide) {
+        const resized = sz.width > maxSide || sz.height > maxSide;
+        if (resized) {
           const scale = maxSide / Math.max(sz.width, sz.height);
           img = img.resize({
             width: Math.max(1, Math.round(sz.width * scale)),
             height: Math.max(1, Math.round(sz.height * scale)),
             quality: 'good',
           });
+        }
+        // 3MF 缩略图通常是透明底 PNG：只要 ≤ 900KB 就保留透明 PNG，绝不转黑底 JPEG
+        if (isPng) {
+          if (!resized && buf.length <= 900 * 1024) return null;
+          const png = img.toPNG();
+          if (png.length <= 900 * 1024) return { buf: png, ext: '.png', mime: 'image/png' };
+          img = flattenWhiteForJpeg(img);
         }
         let jpg = img.toJPEG(82);
         if (jpg.length > 700 * 1024) {
@@ -155,8 +186,7 @@ class Services extends EventEmitter {
           }
           jpg = img.toJPEG(68);
         }
-        // 原图已经足够小且比压缩后更小则直接保留原图
-        if (buf.length <= 350 * 1024 && buf.length <= jpg.length) return null;
+        if (!isPng && buf.length <= 350 * 1024 && buf.length <= jpg.length) return null;
         return { buf: jpg, ext: '.jpg', mime: 'image/jpeg' };
       } catch (_) {
         return null;
