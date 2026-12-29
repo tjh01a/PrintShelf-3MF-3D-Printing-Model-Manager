@@ -7,11 +7,13 @@
 **Turn the 3MF / STL / GLB files scattered on your PC into a searchable, grouped, glowing visual library — share filament & process presets in the Print Workshop, hand off straight to your slicer, and run a small print farm.**
 
 [![Release](https://img.shields.io/github/v/release/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager?color=4f46e5&label=Release)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/total?color=0ea5e9&label=Downloads)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases)
+[![Stars](https://img.shields.io/github/stars/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager?color=f59e0b&label=Stars)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/stargazers)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6)](#download)
 [![Local-First](https://img.shields.io/badge/Data-Local--First-10b981)](#where-your-data-lives)
 [![License](https://img.shields.io/badge/License-MIT-64748b)](LICENSE)
 
-[📥 Download v1.7.0](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) · [🌐 Print Workshop Web](https://printshelf-dn4.pages.dev) · [✨ Highlights](#highlights) · [📸 Screenshots](#screenshots-v170)
+[📥 Download v1.7.0](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) · [🌐 Print Workshop Web](https://printshelf-dn4.pages.dev) · [✨ Highlights](#highlights) · [📸 Screenshots](#screenshots-v170) · [❓ FAQ](#faq)
 
 </div>
 
@@ -125,6 +127,26 @@ npm start
 npm run selftest && npm run test:ui
 npm run setup:rebuild
 ```
+
+## Why PrintShelf vs File Explorer?
+
+| Pain point | File Explorer | PrintShelf |
+| --- | --- | --- |
+| Thumbnails | `.3mf`/`.stl`/`.glb` often blank | Offline 3D rendering + multi-plate hover split preview |
+| Multi-version exports | `v1`, `v2_thick`, `no_support` clutter | Auto-grouped into stacked cards with instant version switcher |
+| Reusing presets | Copying temps/infill from old projects | Right-click to extract Preset / Filament cards & share in 3D |
+| Cost & print logs | No idea what each print cost | Filament inventory, measured grams, failure tags & weekly report |
+| Multi-printer workflow | Juggling slicers and browser tabs | Unified LAN control panel, live camera & batch-slice farm |
+
+## FAQ
+
+- **Are my local model files ever uploaded?** No. Everything lives in local `data/` and original files are never modified. Only cards you actively publish to the optional Print Workshop plaza go online (with 3MF allowlist checks and image size limits).
+- **Which slicers and printers are supported?** **Bambu Studio, OrcaSlicer, Snapmaker Orca, Creality Print** (incl. Bambu-to-Creality/U1 conversion). Printers: **Bambu Lab, Snapmaker, Creality, Anycubic, FlashForge**, plus **Klipper / Moonraker / OctoPrint**.
+- **Which formats are supported?** Native `.3mf` (multi-plate & `.gcode.3mf`), `.stl`, `.glb` and `.gcode`.
+
+## Feedback & Support
+
+Found a bug or have an idea? Open a [GitHub Issue](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/issues). If PrintShelf helps your prints, a **Star** goes a long way!
 
 ## License
 

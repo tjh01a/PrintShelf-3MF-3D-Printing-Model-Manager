@@ -7,11 +7,13 @@
 **把电脑里散落的 3MF / STL / GLB 模型，变成一个能搜索、能预览、能归组、能直接送进切片软件，还能逛「打印工坊」分享参数与耗材预设的本地工作台。**
 
 [![Release](https://img.shields.io/github/v/release/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager?color=4f46e5&label=Release)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/total?color=0ea5e9&label=Downloads)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases)
+[![Stars](https://img.shields.io/github/stars/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager?color=f59e0b&label=Stars)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/stargazers)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6)](#下载安装)
 [![Local-First](https://img.shields.io/badge/Data-Local--First-10b981)](#数据放在哪)
 [![License](https://img.shields.io/badge/License-MIT-64748b)](LICENSE)
 
-[📥 下载最新版 v1.7.0](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) · [🌐 打印工坊官网](https://printshelf-dn4.pages.dev) · [✨ 核心亮点](#核心亮点) · [📸 实机截图](#实机截图v170)
+[📥 下载最新版 v1.7.0](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) · [🌐 打印工坊官网](https://printshelf-dn4.pages.dev) · [✨ 核心亮点](#核心亮点) · [📸 实机截图](#实机截图v170) · [❓ 常见问题](#常见问题)
 
 </div>
 
@@ -142,6 +144,25 @@ npm run selftest && npm run test:ui
 npm run setup:rebuild
 ```
 
+## 和直接用 Windows 文件夹比，差在哪？
+
+| 常见痛点 | Windows 文件夹 | PrintShelf |
+| --- | --- | --- |
+| 缩略图与格式 | `.3mf`/`.stl`/`.glb` 经常无图或黑框 | 自动抽取/本地 3D 渲染预览 + 多盘悬停分裂预览 |
+| 多版本分件 | `v1`、`v2_加厚`、`无支撑` 堆满一屏 | 按模型自动归组叠放，详情一键切版本，支持拖拽合并 |
+| 参数与耗材复用 | 每次开旧工程手抄温度/填充 | 右键一键提取参数卡 / 耗材卡，3D 卡牌分享到打印工坊 |
+| 成本与回执 | 打印完不知花了多少克/多少钱 | 耗材库存、实测克数回填、异常 6 分类、每周周报 |
+| 多机管理 | 来回切多个切片软件和网页 | 局域网统一监控摄像头/控制面板 + 农场批量切片派单 |
+
+## 常见问题
+
+- **会上传我的本地模型文件吗？安全吗？**
+  不会。所有索引、缩略图、耗材库存、回执和打印机配置 100% 留在本机 `data/`，原始模型文件绝不被改写。仅当你主动把卡片拖到「打印工坊 · 云端广场」发布时，才会上传该卡片（并经过 3MF 白名单安全体检与图片大小限制）。
+- **支持哪些切片软件和打印机？**
+  切片软件支持 **Bambu Studio、OrcaSlicer、快造 Orca、Creality Print**（含拓竹 3MF 转创想三维与快造 U1 格式）。打印机支持 **拓竹 Bambu Lab、快造 Snapmaker、创想三维 Creality、纵维立方 Anycubic、闪铸 FlashForge** 以及通用 **Klipper / Moonraker / OctoPrint**。
+- **支持哪些模型格式？**
+  原生支持 `.3mf`（含多盘与 `.gcode.3mf`）、`.stl`、`.glb` 扫描、预览与分类筛选；`.gcode` 切片文件统一归入「切片模型」。
+
 ## 更多文档
 
 - 打印工坊云端部署脚本：[docs/workshop-supabase-schema.sql](docs/workshop-supabase-schema.sql)
@@ -149,6 +170,10 @@ npm run setup:rebuild
 - 农场工作台、STL 与动效增强：[docs/44-PrintShelf-打印农场工作台与STL及动效增强计划书.md](docs/44-PrintShelf-打印农场工作台与STL及动效增强计划书.md)
 - 使用与实现细节：[docs/09-实现说明书.md](docs/09-实现说明书.md)
 - 交接与架构约束：[HANDOFF.md](HANDOFF.md)
+
+## 反馈与支持
+
+遇到 bug 或想要新功能，欢迎提交 [GitHub Issue](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/issues)。觉得好用的话，点右上角 **Star** 就是最大的支持！
 
 ## License
 
