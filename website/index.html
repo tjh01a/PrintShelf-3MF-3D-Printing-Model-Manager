@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PrintShelf 创意工坊 · 3D 打印参数卡与耗材卡社区</title>
+  <meta name="description" content="PrintShelf 3D 打印创意工坊：浏览社区玩家分享的打印参数卡、耗材温度卡与标准测试件，一键唤起 PrintShelf 客户端导入到你的 3MF 模型。">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="site-shell" id="site-shell">
+    <!-- 左侧常驻侧边栏 -->
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
+      <div class="brand" id="brand-home" role="button" tabindex="0">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <rect width="28" height="28" rx="8" fill="url(#psGrad)"/>
+            <path d="M14 6.5L21 10.4V17.6L14 21.5L7 17.6V10.4L14 6.5Z" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/>
+            <path d="M7.3 10.6L14 14.3L20.7 10.6M14 14.3V21.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>
+            <defs>
+              <linearGradient id="psGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#4F46E5"/>
+                <stop offset="1" stop-color="#2563EB"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>PrintShelf</strong>
+          <span>3D 打印创意工坊</span>
+        </div>
+      </div>
+
+      <div class="nav-scroll">
+        <div class="nav-group">
+          <div class="nav-label">创意工坊</div>
+          <button type="button" class="nav-item active" data-nav-page="workshop" data-nav-kind="all">
+            <span class="nav-ico">✨</span><span>工坊首页</span><span class="nav-badge" id="nav-cnt-all">—</span>
+          </button>
+          <button type="button" class="nav-item" data-nav-page="workshop" data-nav-kind="preset">
+            <span class="nav-ico">🎛</span><span>参数卡</span><span class="nav-dot dot-blue"></span>
+          </button>
+          <button type="button" class="nav-item" data-nav-page="workshop" data-nav-kind="filament">
+            <span class="nav-ico">🧵</span><span>耗材卡</span><span class="nav-dot dot-rose"></span>
+          </button>
+          <button type="button" class="nav-item" data-nav-page="workshop" data-nav-kind="benchmark">
+            <span class="nav-ico">🚤</span><span>标准测试件</span><span class="nav-dot dot-green"></span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-label">客户端与开源</div>
+          <button type="button" class="nav-item" data-nav-page="about">
+            <span class="nav-ico">💻</span><span>介绍与下载客户端</span>
+          </button>
+          <a class="nav-item nav-ext" id="nav-github" href="https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager" target="_blank" rel="noopener noreferrer">
+            <span class="nav-ico">⭐</span><span>GitHub 开源仓库</span><span class="nav-arrow">↗</span>
+          </a>
+        </div>
+
+        <div class="nav-group" id="sidebar-hot-tags-wrap">
+          <div class="nav-label">热门标签</div>
+          <div class="side-tags" id="sidebar-hot-tags"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <button type="button" class="btn-upload-cta" id="btn-client-upload">
+          <span>📤 打开客户端上传卡片</span>
+        </button>
+        <div class="sidebar-mini-row">
+          <button type="button" class="mini-ghost" id="btn-theme" title="切换浅色/深色主题">🌙 深色</button>
+          <button type="button" class="mini-ghost" id="btn-admin" title="开发者管理员入口">🛡 管理</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <!-- 主内容区 -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="打开菜单">☰</button>
+          <div class="crumb" id="topbar-crumb">
+            <span>PrintShelf</span>
+            <span class="crumb-sep">/</span>
+            <strong id="topbar-title">创意工坊首页</strong>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="search-wrap" id="topbar-search-wrap">
+            <span class="search-ico" aria-hidden="true">🔍</span>
+            <input type="search" id="search-input" placeholder="搜索名称、参数、耗材、作者 ID…" autocomplete="off">
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="topbar-download-app">⬇ 下载客户端</button>
+        </div>
+      </header>
+
+      <main class="page-main" id="page-main">
+        <!-- 由 app.js 渲染：创意工坊首页 或 项目介绍下载页 -->
+      </main>
+    </div>
+  </div>
+
+  <!-- 弹窗宿主 + Toast -->
+  <div id="modal-host"></div>
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

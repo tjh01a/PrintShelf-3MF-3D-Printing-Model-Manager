@@ -15,6 +15,7 @@ import { openModelsWithChoice } from '../components/openwith.js';
 import { enterView, motionEnabled, attachSmoothScroll, detachSmoothScroll } from '../components/motion.js';
 import { openLightbox } from './lightbox.js';
 import { optimisticRemoveCards } from './grid.js';
+import { buildModelGroups, suggestVersionLabel } from '../components/model-groups.js';
 
 const esc = (v) => escapeHtml(v == null ? '' : String(v));
 // constants.js 为 CommonJS，按冻结值内联
@@ -169,13 +170,60 @@ function render(m) {
     '</div>'
   );
 
+  // 按模型归组时的版本切换器（非破坏性：所有版本都保留，点击切换/标短签/移出分组）
+  const verGroup = modelGroupFor(m.id);
+  let verSectionHtml = '';
+  if (verGroup && verGroup.count > 1) {
+    const verIndex = verGroup.members.findIndex((x) => x.id === m.id);
+    const vRows = verGroup.members.map((v, i) => {
+      const cur = v.id === m.id;
+      const src = v.thumbnail ? esc('shelf://thumbs/' + v.thumbnail) : 'assets/placeholder.svg';
+      const st = PRINT_STATUS[v.printStatus] || PRINT_STATUS.unprinted;
+      const vLabel = suggestVersionLabel(v, verGroup.name);
+      const bits = [
+        v.size != null ? fmtBytes(v.size) : null,
+        esc(st.label),
+        v.createdAt ? fmtRelative(v.createdAt) : null,
+      ].filter(Boolean).join(' · ');
+      const note = (v.note || '').trim().replace(/\s+/g, ' ');
+      return '<div class="detail-dup-row' + (cur ? ' is-current' : '') + '" data-ver-index="' + i + '">' +
+        '<button type="button" class="detail-dup-pick" data-act="ver-switch" data-id="' + esc(v.id) + '" data-group-key="' + esc(verGroup.key) +
+          '" title="' + esc(cur ? tr('当前正在查看') : tr('点此切换到此版本')) + '">' +
+          '<img class="detail-dup-thumb" src="' + src + '" alt="">' +
+          '<span class="detail-dup-meta">' +
+            '<span class="detail-dup-name">' + esc(vLabel) +
+              '<span class="badge status-' + esc(v.printStatus || 'unprinted') + '" style="--badge-color:' + esc(st.color) + '">' + esc(st.label) + '</span>' +
+              (cur ? '<span class="badge badge-stack-cur">' + tr('当前') + '</span>' : '') + '</span>' +
+            '<span class="detail-dup-sub">' + esc(bits) + (note ? tr(' · 备注：') + esc(note) : '') + '</span>' +
+          '</span>' +
+        '</button>' +
+        iconBtn('ver-tag', 'i-tag', tr('设置版本短签'), ' data-id="' + esc(v.id) + '"') +
+        iconBtn('ver-detach', 'i-minus', tr('移出此模型分组（保留文件）'), ' data-id="' + esc(v.id) + '"') +
+      '</div>';
+    }).join('');
+    verSectionHtml =
+      '<div class="detail-section detail-ver-section" data-collapsible="ver">' +
+        '<h4 class="section-title" role="button" tabindex="0" aria-expanded="true">' + tr('模型版本 · 共 ') + verGroup.count + tr(' 个 ') +
+          '<span class="detail-dup-pos">' + tr('第 ') + (verIndex + 1) + ' / ' + verGroup.count + tr(' 个') + '</span></h4>' +
+        '<div class="detail-dup-nav">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-act="ver-prev" title="' + esc(tr('上一个版本 (←)')) + '"' +
+            (verIndex <= 0 ? ' disabled' : '') + '>' + icon('i-chevron-left') + tr('上一个') + '</button>' +
+          '<span class="muted">' + tr('保留全部版本 · 点行随时切换') + '</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-act="ver-next" title="' + esc(tr('下一个版本 (→)')) + '"' +
+            (verIndex >= verGroup.count - 1 ? ' disabled' : '') + '>' + tr('下一个') + icon('i-chevron-right') + '</button>' +
+        '</div>' +
+        '<div class="detail-dup-list">' + vRows + '</div>' +
+      '</div>';
+  }
+
   // 大图（动作已上移到 sticky 摘要，不再从底部滑出工具条）
   parts.push(
     '<div class="detail-preview">' +
       '<img class="detail-hero" src="' + (m.thumbnail ? esc('shelf://thumbs/' + m.thumbnail) : 'assets/placeholder.svg') + '" alt="' + esc(title) + '">' +
     '</div>'
   );
-  if (dupSectionHtml) parts.push(dupSectionHtml);
+  if (verSectionHtml) parts.push(verSectionHtml);
+  if (dupSectionHtml && (!verGroup || verGroup.count !== dups.length)) parts.push(dupSectionHtml);
   // 副本（C · 智能合并）：合并后降级的记录不再出现在列表里，只在这里列出来。
   // 需要异步从 dupAliases 取（state.items 默认不含别名），先占位、拿到再填。
   parts.push('<div class="detail-section detail-alias-section" id="detail-aliases" hidden></div>');
@@ -820,6 +868,64 @@ function dupSiblings(id) {
   return list.length > 1 ? list : [];
 }
 
+/** 按模型归组时的同模型版本组（开启按模型归组，或该模型存在手动分组时显示） */
+function modelGroupFor(id) {
+  const m = itemById(id);
+  if (!m) return null;
+  const hasManual = !!(m.modelGroupId && m.modelGroupId !== '__solo__');
+  if (!state.groupByModel && !hasManual) return null;
+  const grouped = buildModelGroups(state.items || [], state.activeGroupMember || {});
+  const g = grouped.groupByItemId.get(id);
+  return (g && g.count > 1) ? g : null;
+}
+
+async function switchModelVersion(id, groupKey, direction = 'jump') {
+  if (!id || id === currentId) return;
+  if (groupKey) {
+    setState({
+      activeGroupMember: { ...(state.activeGroupMember || {}), [groupKey]: id },
+    }, 'groupmode');
+    emitRefresh('groupmode');
+  }
+  await switchDuplicate(id, direction);
+}
+
+function stepModelVersion(n) {
+  if (!currentId) return;
+  const g = modelGroupFor(currentId);
+  if (!g || g.count < 2) return;
+  const i = g.members.findIndex((x) => x.id === currentId);
+  const j = i + n;
+  if (j < 0 || j >= g.members.length) return;
+  Promise.resolve(switchModelVersion(g.members[j].id, g.key, n > 0 ? 'next' : 'prev')).catch(toastErr);
+}
+
+async function editVersionTagInDetail(id) {
+  const target = itemById(id);
+  if (!target) return;
+  let val;
+  try {
+    val = await promptDialog({
+      title: tr('设置版本短签'),
+      label: tr('例如：加销钉版 / 0.12 高精 / 无支撑'),
+      value: target.versionLabel || '',
+      confirmText: tr('保存'),
+    });
+  } catch (_) { return; }
+  if (val == null) return;
+  try {
+    await api.update(id, { versionLabel: val.trim() || null });
+    await afterEdit(tr('版本短签已更新'));
+  } catch (e) { toastErr(e); }
+}
+
+async function detachVersionInDetail(id) {
+  try {
+    await api.update(id, { modelGroupId: '__solo__', modelGroupName: null });
+    await afterEdit(tr('已移出当前模型分组'));
+  } catch (e) { toastErr(e); }
+}
+
 /** 切换到指定副本，带一个很轻的方向性淡入；direction: 'next' | 'prev' | 'jump' */
 async function switchDuplicate(id, direction = 'jump') {
   if (!id || id === currentId) return;
@@ -857,10 +963,18 @@ function onDetailKey(e) {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   const list = dupSiblings(currentId);
-  if (!list.length) return;
-  e.preventDefault();
-  e.stopPropagation();
-  stepDuplicate(e.key === 'ArrowRight' ? 1 : -1);
+  if (list.length) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepDuplicate(e.key === 'ArrowRight' ? 1 : -1);
+    return;
+  }
+  const vg = modelGroupFor(currentId);
+  if (vg && vg.count > 1) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepModelVersion(e.key === 'ArrowRight' ? 1 : -1);
+  }
 }
 
 /** 直接把这一个副本移入回收站（免确认弹窗）；其他副本及各自的备注/状态不受影响 */
@@ -911,6 +1025,11 @@ async function dispatch(act, node, id, m) {
     case 'dup-prev': return stepDuplicate(-1);
     case 'dup-next': return stepDuplicate(1);
     case 'dup-trash': return trashDuplicate(node.dataset.id || id);
+    case 'ver-switch': return switchModelVersion(node.dataset.id, node.dataset.groupKey, 'jump');
+    case 'ver-prev': return stepModelVersion(-1);
+    case 'ver-next': return stepModelVersion(1);
+    case 'ver-tag': return editVersionTagInDetail(node.dataset.id || id);
+    case 'ver-detach': return detachVersionInDetail(node.dataset.id || id);
     case 'alias-detach': return detachAlias(node.dataset.id || id);
     case 'cost-assign': return assignFilaments(id, m);
     case 'passport-edit': return editPassport(id);
@@ -1033,6 +1152,9 @@ export function closeDetail() {
   currentId = null;
   lastRenderId = null;
   setState({ activeId: null });
+  if (document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('card')) {
+    try { document.activeElement.blur(); } catch (_) {}
+  }
   if (!panel || panel.hidden) return;
   const eff = document.documentElement.getAttribute('data-motion-effective');
   if (eff === 'full') {

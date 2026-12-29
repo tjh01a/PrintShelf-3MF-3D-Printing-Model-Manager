@@ -131,6 +131,7 @@ function renderStlThumbnail(tris, triCount, bounds, opts = {}) {
   const l3x = 0.15, l3y = -0.58, l3z = 0.80; // 底部轻反光
 
   const step = triCount > MAX_RASTER_TRIS ? Math.ceil(triCount / MAX_RASTER_TRIS) : 1;
+  const triColors = opts.triColors && opts.triColors.length >= triCount * 3 ? opts.triColors : null;
   let keptTris = 0;
   let subPixelTris = 0;
 
@@ -174,9 +175,23 @@ function renderStlThumbnail(tris, triCount, bounds, opts = {}) {
     const rim = Math.pow(1 - Math.min(1, nz), 2.4) * 0.14;
 
     const amb = 0.24;
-    const sr = clampByte((amb * 0.94 + d1 * 0.62 + d2 * 0.22 + d3 * 0.08 + spec + rim * 0.9) * 198 + 26);
-    const sg = clampByte((amb * 0.97 + d1 * 0.63 + d2 * 0.25 + d3 * 0.09 + spec + rim * 0.95) * 208 + 28);
-    const sb = clampByte((amb * 1.04 + d1 * 0.65 + d2 * 0.30 + d3 * 0.10 + spec + rim) * 226 + 30);
+    let sr, sg, sb;
+    if (triColors) {
+      const co = f * 3;
+      const cr = triColors[co];
+      const cg = triColors[co + 1];
+      const cb = triColors[co + 2];
+      // 带原生配色的 3MF：保持色彩还原并叠加立体三点光照与柔和反光
+      const lit = amb + d1 * 0.64 + d2 * 0.22 + d3 * 0.08;
+      const hi = spec * 175 + rim * 40;
+      sr = clampByte(cr * lit + hi);
+      sg = clampByte(cg * lit + hi);
+      sb = clampByte(cb * lit + hi);
+    } else {
+      sr = clampByte((amb * 0.94 + d1 * 0.62 + d2 * 0.22 + d3 * 0.08 + spec + rim * 0.9) * 198 + 26);
+      sg = clampByte((amb * 0.97 + d1 * 0.63 + d2 * 0.25 + d3 * 0.09 + spec + rim * 0.95) * 208 + 28);
+      sb = clampByte((amb * 1.04 + d1 * 0.65 + d2 * 0.30 + d3 * 0.10 + spec + rim) * 226 + 30);
+    }
 
     // 投影到屏幕坐标
     const sx0 = vx0 * scale + offX, sy0 = offY - vy0 * scale;

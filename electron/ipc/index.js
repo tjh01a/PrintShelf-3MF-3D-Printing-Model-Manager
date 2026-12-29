@@ -598,6 +598,79 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       services.emitToRenderer('lib:changed', { reason: 'import' });
       return r;
     },
+
+    // ---------------- 创意工坊 ----------------
+    workshopList: (opts) => services.workshopList(opts || {}),
+    workshopCreate: (data) => services.workshopCreate(data || {}),
+    workshopUpdate: (id, patch) => services.workshopUpdate(id, patch || {}),
+    workshopRemove: (id) => services.workshopRemove(id),
+    workshopPickImage: async () => {
+      const r = await dialog.showOpenDialog(win(), {
+        title: '选择卡片封面图片',
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+        properties: ['openFile'],
+      });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return null;
+      return services.workshopSaveImageFromFile(r.filePaths[0]);
+    },
+    workshopSaveImageData: (dataUrl) => services.workshopSaveImageData(dataUrl),
+    workshopPick3mf: async () => {
+      const r = await dialog.showOpenDialog(win(), {
+        title: '选择 3MF 模型文件',
+        filters: [{ name: '3MF 模型', extensions: ['3mf'] }],
+        properties: ['openFile'],
+      });
+      return (r && !r.canceled && r.filePaths && r.filePaths[0]) || null;
+    },
+    workshopInspect3mf: (filePath) => services.workshopInspect3mf(filePath),
+    workshopImportBenchmark: (filePath) => services.workshopImportBenchmark(filePath),
+    workshopOpenBenchmark: (id) => services.workshopOpenBenchmark(id),
+    workshopImportToFilaments: (id) => services.workshopImportToFilaments(id),
+    workshopExportPresetJson: async (id) => {
+      const exp = services.workshopExportPresetJson(id);
+      const r = await dialog.showSaveDialog(win(), {
+        title: '导出切片软件工艺预设 JSON',
+        defaultPath: path.join(require('os').homedir(), 'Desktop', exp.fileName),
+        filters: [{ name: '切片预设 JSON', extensions: ['json'] }],
+      });
+      if (!r || r.canceled || !r.filePath) return { canceled: true };
+      fs.writeFileSync(r.filePath, exp.content, 'utf8');
+      return { ok: true, path: r.filePath };
+    },
+    workshopApplyPresetTo3mf: (id, src3mfPath, opts) => services.workshopApplyPresetTo3mf(id, src3mfPath, opts || {}),
+    workshopApplyFilamentTo3mf: (id, src3mfPath, opts) => services.workshopApplyFilamentTo3mf(id, src3mfPath, opts || {}),
+    workshopExportPackage: async (id) => {
+      const card = services.workshop.get(id);
+      const base = U.safeFileName((card && card.name) || 'workshop-card');
+      const r = await dialog.showSaveDialog(win(), {
+        title: '导出创意工坊分享包',
+        defaultPath: path.join(require('os').homedir(), 'Desktop', base + '.pscard.zip'),
+        filters: [{ name: 'PrintShelf 卡片分享包', extensions: ['zip'] }],
+      });
+      if (!r || r.canceled || !r.filePath) return { canceled: true };
+      return services.workshopExportPackage(id, r.filePath);
+    },
+    workshopImportPackage: async () => {
+      const r = await dialog.showOpenDialog(win(), {
+        title: '导入创意工坊分享包 (.pscard.zip)',
+        filters: [{ name: 'PrintShelf 卡片分享包', extensions: ['zip'] }],
+        properties: ['openFile'],
+      });
+      if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return null;
+      return services.workshopImportPackage(r.filePaths[0]);
+    },
+    workshopSetProfile: (nickname) => services.workshopSetProfile(nickname),
+    workshopCloudConfig: (patch) => services.workshopCloudConfig(patch),
+    workshopCloudTest: () => services.workshopCloudTest(),
+    workshopCloudList: (opts) => services.workshopCloudList(opts || {}),
+    workshopCloudPublish: (id) => services.workshopCloudPublish(id),
+    workshopCloudDownload: (cloudCard) => services.workshopCloudDownload(cloudCard),
+    workshopCloudImportById: (cloudId) => services.workshopCloudImportById(cloudId),
+    workshopCloudVote: (cloudId, vote) => services.workshopCloudVote(cloudId, vote),
+    workshopCloudLike: (cloudId) => services.workshopCloudLike(cloudId),
+    workshopCloudReport: (cloudId, reason) => services.workshopCloudReport(cloudId, reason),
+    workshopCloudAdminVerify: (secret) => services.workshopCloudAdminVerify(secret),
+    workshopCloudAdminManage: (cloudId, action, secret) => services.workshopCloudAdminManage(cloudId, action, secret),
   };
 
   for (const [name, fn] of Object.entries(handlers)) {

@@ -38,9 +38,17 @@ function getReceiptsPath() { return path.join(getDataDir(), 'receipts.json'); }
 // 27 · 切片模型：独立数据与缩略图，绝不混入 library.json / thumbs
 function getSlicedPath() { return path.join(getDataDir(), 'sliced.json'); }
 function getSlicedThumbsDir() { return path.join(getDataDir(), 'sliced-thumbs'); }
+// 创意工坊：独立数据、封面图与测试件 3MF，绝不污染 library.json
+function getWorkshopPath() { return path.join(getDataDir(), 'workshop.json'); }
+function getWorkshopImagesDir() { return path.join(getDataDir(), 'workshop-img'); }
+function getWorkshopFilesDir() { return path.join(getDataDir(), 'workshop-files'); }
 
 function ensureDirs() {
-  for (const d of [getDataDir(), getThumbsDir(), getBackupDir(), getLogDir(), getFilamentImagesDir(), getSlicedThumbsDir()]) {
+  for (const d of [
+    getDataDir(), getThumbsDir(), getBackupDir(), getLogDir(),
+    getFilamentImagesDir(), getSlicedThumbsDir(),
+    getWorkshopImagesDir(), getWorkshopFilesDir(),
+  ]) {
     try { fs.mkdirSync(d, { recursive: true }); } catch (_) { /* 只读环境忽略 */ }
   }
 }
@@ -50,4 +58,5 @@ module.exports = {
   getLibraryPath, getSettingsPath, getThumbsDir, getBackupDir, getLogDir,
   getFilamentsPath, getFilamentImagesDir, getBuiltinFilamentsDir, getReceiptsPath,
   getSlicedPath, getSlicedThumbsDir,
+  getWorkshopPath, getWorkshopImagesDir, getWorkshopFilesDir,
 };

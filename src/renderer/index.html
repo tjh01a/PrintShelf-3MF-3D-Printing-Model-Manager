@@ -83,6 +83,7 @@
   <link rel="stylesheet" href="styles/filaments.css">
   <link rel="stylesheet" href="styles/sliced.css">
   <link rel="stylesheet" href="styles/farm.css">
+  <link rel="stylesheet" href="styles/workshop.css">
   <link rel="stylesheet" href="styles/onboarding.css">
   <!-- 最后加载：简洁化规则以 html[data-iconset] 为前缀、动效以 html[data-motion-effective]
        为前缀，两个设置项切到 legacy / off 即可一键回到改造前界面。详见 docs/11。 -->
@@ -113,6 +114,9 @@
   <!-- 自动生成：tools/icons/build-sprite.js + apply-sprite.js；Lucide v1.73.0 / ISC。
        许可原文见 docs/licenses/LUCIDE-LICENSE.txt；勿手工编辑，改图标请重跑生成器。 -->
   <symbol id="i-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
+  <symbol id="i-model-stack" viewBox="0 0 24 24"><rect x="3" y="8" width="13" height="13" rx="2" /><path d="M7 8V5.5A2 2 0 0 1 9 3.5h9a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2h-2" /><path d="M7 13h5" /><path d="M7 16.5h3" /></symbol>
+  <symbol id="i-card-preset" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="18" rx="2" /><path d="M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8" /><path d="M6.5 9h7" /><path d="M11.5 7.2v3.6" /><path d="M6.5 15h7" /><path d="M8.5 13.2v3.6" /></symbol>
+  <symbol id="i-card-filament" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="18" rx="2" /><path d="M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8" /><circle cx="10" cy="11.5" r="3.4" /><circle cx="10" cy="11.5" r="0.8" fill="currentColor" /><path d="M10 15h4" /></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" /></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
@@ -402,9 +406,9 @@
             </select>
           </label>
           <button id="btn-sort-dir" class="icon-btn" data-i18n-title="切换升序/降序" title="切换升序/降序"><svg class="ico"><use href="#i-chevron-down"/></svg></button>
-          <div id="view-switch" class="segmented" role="group" data-i18n-aria="浏览方式" aria-label="浏览方式">
-            <button data-view="grid" class="active" data-i18n-title="网格视图" title="网格视图"><svg class="ico"><use href="#i-grid"/></svg></button>
-            <button data-view="list" data-i18n-title="列表视图" title="列表视图"><svg class="ico"><use href="#i-list"/></svg></button>
+          <div id="view-switch" class="segmented" role="group" data-i18n-aria="归组方式" aria-label="归组方式">
+            <button data-group-mode="file" class="active" data-i18n-title="按文件展示（默认）" title="按文件展示（默认）"><svg class="ico"><use href="#i-grid"/></svg></button>
+            <button data-group-mode="model" data-i18n-title="按模型归组（叠放多版本）" title="按模型归组（叠放多版本）"><svg class="ico"><use href="#i-model-stack"/></svg></button>
           </div>
           <label class="size-slider-wrap" data-i18n-title="缩略图大小" title="缩略图大小">
             <svg class="ico"><use href="#i-image"/></svg>

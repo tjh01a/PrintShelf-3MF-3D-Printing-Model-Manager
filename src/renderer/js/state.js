@@ -39,6 +39,8 @@ export const state = {
   selection: new Set(),
   activeId: null,
   view: 'grid',
+  groupByModel: false,
+  activeGroupMember: {}, // { [groupKey]: modelId } 叠放卡当前切换选中的版本
   cardSize: 220,
   theme: 'light',
   contentMode: 'normal', // normal | duplicates | variants | broken | missing | receipts | sliced

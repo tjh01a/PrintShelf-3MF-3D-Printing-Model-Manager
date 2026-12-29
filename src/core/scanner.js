@@ -445,15 +445,21 @@ class Scanner extends EventEmitter {
         if (folderId != null) folderCounts.set(folderId, (folderCounts.get(folderId) || 0) + 1);
 
         const prev = existingByPath.get(pk);
+        // 旧库里没有内嵌图的 3MF（缓存为 .svg 占位或空）允许补一次 3D 缩略图渲染，失败也会写 thumbRenderTried 防死循环
+        const isPlaceholderThumb = !prev || !prev.thumbnail || /\.svg$/i.test(String(prev.thumbnail));
+        const needs3mfThumbRender = !!(prev && (!prev.format || prev.format === '3mf')
+          && isPlaceholderThumb && !prev.thumbSource
+          && !(prev.meta && prev.meta.thumbRenderTried));
         // 解析失败过的文件即使大小/时间没变也重试：用户可能已经手动替换过内容
         const unchanged = !force && prev && prev.status === 'ok'
-          && prev.size === rec.size && prev.mtime === rec.mtime && !prev.parseError;
+          && prev.size === rec.size && prev.mtime === rec.mtime && !prev.parseError
+          && !needs3mfThumbRender;
         if (unchanged) {
           report.unchanged++;
           report.files.push({ path: item.path, action: 'unchanged' });
           bump('scan', '未变化：' + item.name);
         } else {
-          toProcess.push({ ...rec, prev: prev || null });
+          toProcess.push({ ...rec, prev: prev || null, needs3mfThumbRender });
         }
       }
 
@@ -555,7 +561,10 @@ class Scanner extends EventEmitter {
           // 缩略图：复用 parseResult 避免二次解压
           let thumbFile = null;
           try {
-            thumbFile = await this.thumbs.ensureFor(record, { force, parseResult });
+            thumbFile = await this.thumbs.ensureFor(record, {
+              force: force || !!item.needs3mfThumbRender,
+              parseResult,
+            });
           } catch (_) { thumbFile = null; }
           // 失败时保留上一轮已生成的缩略图，别因为一次磁盘抖动把封面清空
           record.thumbnail = thumbFile || (prev && prev.thumbnail) || null;

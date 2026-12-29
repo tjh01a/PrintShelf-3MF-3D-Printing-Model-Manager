@@ -41,6 +41,8 @@ const UPDATABLE_FIELDS = [
   'variantGroup', 'variantRole', 'variantScore', 'variantScale',
   // I · 模型护照：许可 / 作者主页 / 商用判断
   'license', 'licenseUrl', 'authorUrl', 'commercialUse',
+  // 按模型归组：手动分组与版本短签（非破坏性，保留全部文件）
+  'modelGroupId', 'modelGroupName', 'versionLabel',
 ];
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -53,7 +55,8 @@ const isPrintStatus = (s) => typeof s === 'string' && Object.prototype.hasOwnPro
  */
 const CARD_FIELDS = [
   'id', 'title', 'fileName', 'ext', 'format', 'thumbnail', 'size', 'printStatus', 'status',
-  'duplicateGroup', 'categoryId', 'sourceUrl', 'favorite', 'createdAt',
+  'duplicateGroup', 'variantGroup', 'modelGroupId', 'modelGroupName', 'versionLabel',
+  'categoryId', 'sourceUrl', 'favorite', 'createdAt',
   'path', 'note', 'tagIds', 'rating',
 ];
 const CARD_META_FIELDS = [
@@ -217,6 +220,7 @@ class LibraryService {
     // B：已隔离的文件同样只在隔离区（smart=broken）或显式按 status 筛选时可见
     const wantQuarantined = Q.smart === 'broken' || statuses.includes('quarantined');
 
+    const folderOwners = this._folderOwners();
     const filtered = [];
     for (const rec of this._all()) {
       // C：别名从普通视图、搜索、统计里隐藏；详情页「副本」列表用 includeAliases 取
@@ -225,7 +229,10 @@ class LibraryService {
       if (!wantQuarantined && rec.status === 'quarantined') continue;
       if (Q.smart && !matchSmart(rec, Q.smart, now)) continue;
       if (statuses.length && !statuses.includes(rec.status)) continue;
-      if (Q.folderId && rec.folderId !== Q.folderId) continue;
+      if (Q.folderId) {
+        const owner = this._ownerFolderId(rec, folderOwners);
+        if (owner !== Q.folderId) continue;
+      }
       if (Q.drive) {
         const dm = /^([A-Za-z]:)/.exec(String(rec.path || ''));
         if (!dm || dm[1].toUpperCase() !== String(Q.drive).toUpperCase()) continue;
@@ -868,15 +875,39 @@ class LibraryService {
 
   // ---- 统计 ----
 
+  /** 按路径长度降序返回监控目录索引，用于把重添加目录后遗留的旧 folderId 归回当前目录（子目录优先） */
+  _folderOwners() {
+    const folders = (this.store.getSettings && this.store.getSettings().folders) || [];
+    return folders
+      .filter((f) => f && f.id && f.path)
+      .map((f) => ({
+        id: f.id,
+        key: path.resolve(String(f.path)).toLowerCase().replace(/[\\/]+$/, ''),
+      }))
+      .sort((a, b) => b.key.length - a.key.length);
+  }
+
+  _ownerFolderId(rec, owners) {
+    const raw = rec && rec.path ? String(rec.path) : '';
+    if (raw && Array.isArray(owners) && owners.length) {
+      const k = path.resolve(raw).toLowerCase();
+      for (const f of owners) {
+        if (k === f.key || k.startsWith(f.key + path.sep)) return f.id;
+      }
+    }
+    return (rec && rec.folderId) || null;
+  }
+
   stats() {
     const now = U.now();
     const s = {
       total: 0, totalSize: 0, stlCount: 0, stlSize: 0, glbCount: 0, glbSize: 0,
-      byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {}, byFolder: {},
+      byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {}, byFolder: {}, byDrive: {},
       favorites: 0, printed: 0, unprinted: 0, missing: 0, duplicates: 0,
       recentAdded: 0, recentOpened: 0, thumbnails: 0,
       quarantined: 0, broken: 0, aliases: 0,
     };
+    const folderOwners = this._folderOwners();
     const dupSizes = this._dupGroupSizes();
     const simSizes = this._groupSizes('similarGroup');
     const bump = (obj, k) => { obj[k] = (obj[k] || 0) + 1; };
@@ -913,7 +944,10 @@ class LibraryService {
       s.totalSize += Number(r.size) || 0;
       bump(s.byPrintStatus, r.printStatus || 'unprinted');
       bump(s.byCategory, r.categoryId || '__uncategorized__');
-      if (r.folderId) bump(s.byFolder, r.folderId);
+      const ownerFld = this._ownerFolderId(r, folderOwners);
+      if (ownerFld) bump(s.byFolder, ownerFld);
+      const dm = /^([A-Za-z]:)/.exec(String(r.path || ''));
+      if (dm) bump(s.byDrive, dm[1].toUpperCase());
       bump(s.byStatus, r.status || 'ok');
       if (Array.isArray(r.tagIds)) for (const t of r.tagIds) bump(s.byTag, t);
       if (r.favorite) s.favorites++;

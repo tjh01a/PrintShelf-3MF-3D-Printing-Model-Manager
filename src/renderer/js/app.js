@@ -18,6 +18,7 @@ import { mountSettings, openSettings, closeSettings, isSettingsOpen } from './vi
 import { mountDevices, openDevices, closeDevices, isDevicesOpen, refreshDeviceBadge, isPromptFormOpen, cancelPromptForm } from './views/devices.js';
 import { mountFilaments, openFilaments, closeFilaments, isFilamentsOpen } from './views/filaments.js';
 import { mountDeviceHub, closeDeviceHub, isDeviceHubOpen, deviceHubDiag, openDeviceHub } from './views/device-hub.js';
+import { mountWorkshop, closeWorkshop, isWorkshopOpen, isWorkshopModalOpen, closeWorkshopModal, openWorkshop } from './views/workshop.js';
 import { mountMonitorBar } from './components/monitorbar.js';
 import { mountOnboarding, maybeStartOnboarding, isOnboardingOpen } from './components/onboarding.js';
 import { mountLightbox, openLightbox, closeLightbox, isLightboxOpen } from './views/lightbox.js';
@@ -53,15 +54,15 @@ let scanVortex = null;
 let scanVortexDeferredRefresh = false;
 // 只有用户主动切换导航/搜索/筛选/排序/视图模式时，才打断正在旋转的扫描漩涡；
 // 扫描期 store/watcher/api 触发的任意后台刷新（如 'scan' / 'lib:changed' / 'scan:done' / 'watcher'）一律延后，绝不把漩涡提前掐断。
-const VORTEX_ABORT_REASONS = new Set(['nav', 'search', 'filter', 'stat-filter', 'view', 'viewmode', 'sort']);
+const VORTEX_ABORT_REASONS = new Set(['nav', 'search', 'filter', 'stat-filter', 'view', 'viewmode', 'groupmode', 'sort']);
 
 /**
- * 纯 UI 变更（切网格/列表、主题、默认折叠、卡片尺寸…）不需要重新查库。
+ * 纯 UI 变更（切网格/列表、按模型归组、主题、默认折叠、卡片尺寸…）不需要重新查库。
  * 以前这些操作也走完整 doRefresh：3 次 IPC + 重建几百张卡片，切个视图就卡一下。
  * 注意 'view' 是 sidebar.js「应用保存的视图」，会改 query，必须走完整刷新；
- * 工具栏的视图切换单独用 'viewmode'。
+ * 设置里的网格/列表切换用 'viewmode'，工具栏按文件/按模型归组切换用 'groupmode'。
  */
-const UI_ONLY_REASONS = new Set(['viewmode', 'settings', 'theme', 'sidebar', 'cardSize', 'selection']);
+const UI_ONLY_REASONS = new Set(['viewmode', 'groupmode', 'settings', 'theme', 'sidebar', 'cardSize', 'selection']);
 
 /**
  * 只有明确的「换视图」才做转场。selection / theme / sidebar / settings 这些轻量刷新
@@ -69,7 +70,7 @@ const UI_ONLY_REASONS = new Set(['viewmode', 'settings', 'theme', 'sidebar', 'ca
  * 往后拖一帧，手感反而变差，也会让依赖同步 DOM 的探针读到旧状态。
  * 首屏 init 也不做动效，那时启动动画正在淡出。
  */
-const VIEW_TRANSITION_REASONS = new Set(['viewmode', 'view', 'smartview']);
+const VIEW_TRANSITION_REASONS = new Set(['viewmode', 'groupmode', 'view', 'smartview']);
 
 export function init() {
   if (started) return;
@@ -95,8 +96,12 @@ export function init() {
     mountSettings();
     mountDevices();
     mountDeviceHub();
+    mountWorkshop();
+    window.addEventListener('shelf:leave-device-hub', () => { closeDeviceHub(); });
+    window.addEventListener('shelf:leave-workshop', () => { closeWorkshop(); });
     window.__printshelfDeviceHub = () => deviceHubDiag();
     window.__printshelfOpenDevices = () => openDeviceHub();
+    window.__printshelfOpenWorkshop = () => openWorkshop();
     mountFilaments();
     mountMonitorBar();     // 主界面常驻打印监控条（设置里可关）
     mountLightbox();
@@ -230,6 +235,7 @@ async function bootstrap() {
     slicers: s.slicers || [],
     backups: s.backups || [],
     view: ui.view === 'list' ? 'list' : 'grid',
+    groupByModel: ui.groupByModel === true,
     cardSize,
     theme: ui.theme || 'light',
     sidebarCollapsed: !!ui.sidebarCollapsed,
@@ -247,6 +253,7 @@ async function bootstrap() {
   applyTheme(ui.theme || 'light');
   applyCardSize(cardSize);
   applyCardDepth(ui.cardDepth != null ? ui.cardDepth : 60);
+  applyCardMeta(ui.showCardMeta === true);
   applyMosaic(ui.sizeMosaic === true);
   applySidebar(!!ui.sidebarCollapsed);
   // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
@@ -289,6 +296,9 @@ function applyCardDepth(v) {
   const d = Number(v);
   const pct = Number.isFinite(d) ? Math.max(0, Math.min(100, Math.round(d))) : 60;
   document.documentElement.style.setProperty('--card-depth', pct + '%');
+}
+function applyCardMeta(on) {
+  document.documentElement.dataset.cardMeta = on ? 'on' : 'off';
 }
 /**
  * 42 · 卡片大小拼贴（Beta）：与 settings.js 的 applyMosaic 写同一个 dataset。
@@ -345,8 +355,8 @@ async function runRefresh() {
   try {
     if (heavy) await doRefresh(reason);
     else if (VIEW_TRANSITION_REASONS.has(reason)) {
-      withViewTransition(doLightRefresh, { reason, maxCards: 150 });
-    } else doLightRefresh();
+      withViewTransition(() => doLightRefresh(reason), { reason, maxCards: 150 });
+    } else doLightRefresh(reason);
   } finally {
     refreshRunning = false;
     // 启动动画在第一轮界面真正画完后收掉；异常路径由 bootFailed / 超时兜底。
@@ -429,9 +439,13 @@ async function preloadFirstScreenThumbs() {
   return out;
 }
 
-/** 纯 UI 刷新：不查库、不重建卡片，只把已有状态同步到 DOM */
-function doLightRefresh() {
+/** 纯 UI 刷新：不查库、按需同步 DOM（groupmode 重算叠放分组但不查库） */
+function doLightRefresh(reason) {
   applyViewClass();          // 网格 / 列表切换只改 className
+  if (reason === 'groupmode' && state.contentMode === 'normal') {
+    renderGrid();
+    if (state.activeId) Promise.resolve(refreshDetail()).catch(() => {});
+  }
   renderSidebar();
   syncToolbar();
   syncBulkbar();
@@ -1242,6 +1256,7 @@ function leaveDeviceHub() {
 function onState(_s, reason) {
   if (reason === 'selection') updateStatusBar();
   if (reason === 'query' && isDeviceHubOpen()) { closeDeviceHub(); renderSidebar(); }
+  if (reason === 'query' && isWorkshopOpen()) { closeWorkshop(); renderSidebar(); }
 }
 
 // ---------- 标题栏 / 空状态按钮 ----------
@@ -1477,7 +1492,7 @@ async function startScan(force) {
     // 模型库网格视图下启动「卡片聚拢旋转 + 果冻 Q 弹甩飞归位」，
     // 不弹出顶部 #scan-progress 进度条，彻底消除卡片墙上下跳动与闪屏卡顿。
     const content = qs('#content');
-    const canVortex = state.contentMode === 'normal' && state.view === 'grid' && !isFarmMode() && !isDeviceHubOpen();
+    const canVortex = state.contentMode === 'normal' && state.view === 'grid' && !isFarmMode() && !isDeviceHubOpen() && !isWorkshopOpen();
     const v = canVortex ? startScanVortex(content) : null;
     if (v && v.active) {
       scanVortex = v;
@@ -1793,6 +1808,8 @@ function handleEsc(e) {
   if (isBambuAccountOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeBambuAccount(); return; }
   if (isDevicesOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeDevices(); return; }
   if (isDeviceHubOpen()) { e.preventDefault(); e.stopImmediatePropagation(); leaveDeviceHub(); return; }
+  if (isWorkshopModalOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeWorkshopModal(); return; }
+  if (isWorkshopOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeWorkshop(); renderSidebar(); return; }
   if (isFilamentsOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeFilaments(); return; }
   if (isSettingsOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeSettings(); return; }
   if (isEditMode()) { e.preventDefault(); e.stopImmediatePropagation(); exitEditMode(); return; }
@@ -1810,7 +1827,7 @@ function handleEsc(e) {
  */
 function isOverlayOpen() {
   return isFarmMode() || isModalOpen() || isPromptFormOpen() || isSettingsOpen() || isDevicesOpen() ||
-    isDeviceHubOpen() || isFilamentsOpen() || isLightboxOpen() || isOnboardingOpen() || isMenuOpen() ||
+    isDeviceHubOpen() || isWorkshopOpen() || isFilamentsOpen() || isLightboxOpen() || isOnboardingOpen() || isMenuOpen() ||
     isBambuAccountOpen();
 }
 function onKey(e) {

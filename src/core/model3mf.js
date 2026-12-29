@@ -9,6 +9,7 @@
 const fs = require('fs');
 const AdmZip = require('adm-zip');
 const { MAX_MODEL_BYTES, THUMB_PRIORITY } = require('./constants');
+const { render3mfThumbnail } = require('./threemf-thumb');
 
 /**
  * 解压上限。adm-zip 的 header.size 是解压后体积：一个几十 KB 的 zip bomb
@@ -808,16 +809,26 @@ async function parse3mf(filePath, options = {}) {
       if (relBuf) relsXml = relBuf.toString('utf8');
     } catch (_) { relsXml = ''; }
 
-    // 缩略图
+    // 缩略图：优先提取包内自带图片；仅在包内完全无图且含 3D 网格时，流式渲染 3D 缩略图兜底
     let thumbName = null;
+    let embeddedThumbFound = false;
+    let thumbRenderTried = false;
     if (opts.withThumbnail) {
       try {
         thumbName = pickThumbnailEntry(entries, relsXml);
         if (thumbName) {
+          embeddedThumbFound = true;
           // 缩略图同样限流：恶意 zip 可以把一张 PNG 声明成几百 MB。
           const data = readEntryBuffer(findEntry(entries, thumbName), opts.maxImageBytes);
           if (data && data.length) {
             result.thumbnail = { entry: thumbName, data, mime: mimeOf(thumbName) };
+          }
+        } else if (result.core.mesh && options.renderFallback !== false) {
+          thumbRenderTried = true;
+          const rendered = await render3mfThumbnail(filePath, entries);
+          if (rendered && rendered.data && rendered.data.length) {
+            result.thumbnail = rendered;
+            thumbName = rendered.entry;
           }
         }
       } catch (_) { result.thumbnail = null; }
@@ -830,6 +841,9 @@ async function parse3mf(filePath, options = {}) {
           entries, opts,
           result.thumbnail ? result.thumbnail.entry : thumbName
         );
+        if (thumbRenderTried && !embeddedThumbFound && result.meta) {
+          result.meta.thumbRenderTried = true;
+        }
       } catch (_) { /* 保留 emptyMeta */ }
     }
 

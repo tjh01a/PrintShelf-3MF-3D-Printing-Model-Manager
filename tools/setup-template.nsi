@@ -76,6 +76,12 @@ Section "安装" SecInstall
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" 276480
+
+  ; 注册 printshelf:// 自定义协议（支持创意工坊官网一键唤起客户端下载/上传卡片）
+  WriteRegStr HKCU "Software\Classes\printshelf" "" "URL:PrintShelf Protocol"
+  WriteRegStr HKCU "Software\Classes\printshelf" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\printshelf\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCU "Software\Classes\printshelf\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 SectionEnd
 
 Section "Uninstall"
@@ -110,6 +116,7 @@ Section "Uninstall"
   RMDir /r "$SMPROGRAMS\${APP_NAME}"
   SetRegView 64
   DeleteRegKey HKLM "${UNINST_KEY}"
+  DeleteRegKey HKCU "Software\Classes\printshelf"
 SectionEnd
 
 Function .onInit

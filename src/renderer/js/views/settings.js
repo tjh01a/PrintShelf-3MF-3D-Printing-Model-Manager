@@ -440,10 +440,12 @@ function renderAppearance() {
   const ui = (state.settings && state.settings.ui) || {};
   const theme = ui.theme || state.theme || 'light';
   const view = ui.view || state.view || 'grid';
+  const groupByModel = ui.groupByModel === true || state.groupByModel === true;
   const size = ui.cardSize != null ? ui.cardSize : (state.cardSize || 220);
   const depth = ui.cardDepth != null ? ui.cardDepth : 60;
   const density = ui.density || 'comfortable';
   const showStats = ui.showStats !== false;
+  const showCardMeta = ui.showCardMeta === true;
   const collapsed = !!ui.sidebarCollapsed;
   const iconSet = ui.iconSet === 'legacy' ? 'legacy' : 'lucide';
   const motion = ['full', 'reduced', 'off'].indexOf(ui.motionLevel) >= 0 ? ui.motionLevel : 'full';
@@ -467,6 +469,7 @@ function renderAppearance() {
     ['folders', tr('目录')],
   ].map(([k, lbl]) => sw(lbl, !sbHidden[k], 'data-sb-vis="' + esc(k) + '"')).join('');
   const sbItemToggles = [
+    ['workshop', tr('创意工坊')],
     ['favorites', tr('收藏')],
     ['recentOpened', tr('最近打开')],
     ['sliced', tr('切片模型')],
@@ -475,8 +478,14 @@ function renderAppearance() {
     row(
       field(tr('主题'), '<select class="select" data-bind="ui.theme" data-kind="string">' +
         opt('light', tr('浅色'), theme) + opt('dark', tr('深色'), theme) + opt('system', tr('跟随系统'), theme) + '</select>') +
-      field(tr('默认视图'), '<select class="select" data-bind="ui.view" data-kind="string">' +
-        opt('grid', tr('网格'), view) + opt('list', tr('列表'), view) + '</select>')
+      field(tr('浏览布局（网格 / 列表）'), '<select class="select" data-bind="ui.view" data-kind="string">' +
+        opt('grid', tr('网格视图（卡片）'), view) + opt('list', tr('列表视图（紧凑行）'), view) + '</select>')
+    ) +
+    row(
+      field(tr('模型展示归组'), '<select class="select" data-bind="ui.groupByModel" data-kind="boolSelect">' +
+        opt('false', tr('按文件展示（默认）'), String(groupByModel)) +
+        opt('true', tr('按模型归组（叠放多版本）'), String(groupByModel)) + '</select>',
+        tr('也可以直接在主界面顶部工具栏一键切换按文件 / 按模型归组。'))
     ) +
     row(
       field(tr('卡片尺寸'), '<input class="input" type="range" min="140" max="340" step="10" data-bind="ui.cardSize" data-kind="number" value="' + esc(size) + '">') +
@@ -494,6 +503,9 @@ function renderAppearance() {
     row(
       sw(tr('显示统计条'), showStats, 'data-bind="ui.showStats" data-kind="bool"') +
       sw(tr('侧栏默认折叠'), collapsed, 'data-bind="ui.sidebarCollapsed" data-kind="bool"')
+    ) +
+    row(
+      sw(tr('卡片显示大小、时间与盘数'), showCardMeta, 'data-bind="ui.showCardMeta" data-kind="bool"')
     ) +
     row(
       field(tr('图标风格'), '<select class="select" data-bind="ui.iconSet" data-kind="string">' +
@@ -577,7 +589,7 @@ function renderMonitor() {
     : tr('正在读取本机记录…');
 
   return sec(tr('主界面常驻监控条'),
-      row(sw(tr('在模型列表上方常驻显示打印机状态'), ui.monitorBar !== false,
+      row(sw(tr('在模型列表上方常驻显示打印机状态'), ui.monitorBar === true,
         'data-bind="ui.monitorBar" data-kind="bool"')) +
       tr('<p class="hint">不用每次打开「设备」弹窗，进度、喷嘴/热床温度、剩余时间一直挂在列表上方。') +
         tr('点卡片可打开设备面板，点「曲线」回看这次打印的温度变化。没配置打印机时这一条会自动隐藏。</p>')
@@ -1230,6 +1242,16 @@ function applyMosaic(on) {
 function applyUI(key, value) {
   setState({ [key]: value });
   const root = document.documentElement;
+  if (key === 'view') {
+    setState({ view: value === 'list' ? 'list' : 'grid' }, 'view');
+    emitRefresh('viewmode');
+    return;
+  }
+  if (key === 'groupByModel') {
+    setState({ groupByModel: value === true }, 'groupmode');
+    emitRefresh('groupmode');
+    return;
+  }
   if (key === 'theme') {
     let t = value;
     if (t === 'system') t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
@@ -1246,6 +1268,8 @@ function applyUI(key, value) {
     applyCardSize(value);
   } else if (key === 'cardDepth') {
     applyCardDepth(value);
+  } else if (key === 'showCardMeta') {
+    root.dataset.cardMeta = value === true ? 'on' : 'off';
   } else if (key === 'sizeMosaic' || key === 'sizeMosaicMetric') {
     if (key === 'sizeMosaic') {
       applyMosaic(value === true);
@@ -1281,6 +1305,7 @@ async function saveBind(t) {
   const kind = t.dataset.kind || 'string';
   let value;
   if (kind === 'bool') value = t.checked;
+  else if (kind === 'boolSelect') value = t.value === 'true';
   else if (kind === 'number') {
     const raw = String(t.value == null ? '' : t.value).trim();
     const min = t.min !== '' && Number.isFinite(Number(t.min)) ? Number(t.min) : -Infinity;

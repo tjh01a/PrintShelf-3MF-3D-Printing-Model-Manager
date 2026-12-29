@@ -85,7 +85,7 @@ function cardHtml(p) {
 
 function isEnabled() {
   const ui = (state.settings && state.settings.ui) || {};
-  return ui.monitorBar !== false;
+  return ui.monitorBar === true;
 }
 
 function mergeStatus(p) {

@@ -2577,6 +2577,10 @@ function paintSkeleton() {
 export function openDeviceHub() {
   const el = mountDeviceHub();
   if (!el) return;
+  const main = document.getElementById('main');
+  if (main && main.classList.contains('workshop-mode')) {
+    window.dispatchEvent(new CustomEvent('shelf:leave-workshop'));
+  }
   if (!langUnsub) {
     langUnsub = onLangChange(() => {
       if (hub && !hub.hidden) {

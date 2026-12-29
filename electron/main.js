@@ -798,6 +798,11 @@ function registerProtocols() {
       return fileResponse(path.join(cpaths.getDataDir(), 'farm-thumbs', name),
         'public, max-age=31536000, immutable', true);
     }
+    const isWorkshopImg = host === 'workshop-img' || /^\/?workshop-img\//i.test(rel);
+    if (isWorkshopImg) {
+      return fileResponse(path.join(cpaths.getWorkshopImagesDir(), name),
+        'public, max-age=31536000, immutable', true);
+    }
     // 缩略图文件名是内容哈希，内容不变路径就不变：声明为不可变资源。
     // 以前一律 no-cache，卡片每次重建都会重读并重新解码几百张 PNG，是明显的首屏/滚动瓶颈。
     return fileResponse(path.join(cpaths.getThumbsDir(), name),
@@ -1216,6 +1221,47 @@ if (capturePath && process.env.PRINTSHELF_DATA_DIR) {
     // 切不过去就退回共享锁：安全优先，宁可拒绝启动也不并发写真实库。
   }
 }
+let pendingDeepLink = null;
+const DEEPLINK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseWorkshopDeepLink(raw) {
+  const s = String(raw || '').trim();
+  if (!/^printshelf:\/\//i.test(s)) return null;
+  try {
+    const u = new URL(s);
+    const host = String(u.hostname || '').toLowerCase();
+    const seg = String(u.pathname || '').replace(/^\/+/, '').toLowerCase();
+    if (host !== 'workshop') return null;
+    if (seg === 'upload') return { action: 'upload', raw: s };
+    if (seg === 'import') {
+      const id = String(u.searchParams.get('id') || '').trim();
+      if (!DEEPLINK_UUID_RE.test(id)) return null;
+      return { action: 'import', id, raw: s };
+    }
+  } catch (_) { /* ignore malformed URL */ }
+  return null;
+}
+
+function findDeepLinkInArgv(list) {
+  if (!Array.isArray(list)) return null;
+  for (const a of list) {
+    const dl = parseWorkshopDeepLink(a);
+    if (dl) return dl;
+  }
+  return null;
+}
+
+function dispatchDeepLink(dl) {
+  if (!dl) return;
+  if (services && mainWindow && !mainWindow.isDestroyed()) {
+    services.emitToRenderer('workshop:deeplink', dl);
+  } else {
+    pendingDeepLink = dl;
+  }
+}
+
+pendingDeepLink = findDeepLinkInArgv(process.argv);
+
 const gotLock = isSmoke ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   if (capturePath) {
@@ -1227,12 +1273,23 @@ if (!gotLock) {
   }
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, cmdArgv) => {
     showMainWindow();
+    const dl = findDeepLinkInArgv(cmdArgv);
+    if (dl) dispatchDeepLink(dl);
   });
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+    if (!isSmoke && !capturePath) {
+      try {
+        if (process.defaultApp && process.argv[1]) {
+          app.setAsDefaultProtocolClient('printshelf', process.execPath, [path.resolve(process.argv[1])]);
+        } else {
+          app.setAsDefaultProtocolClient('printshelf');
+        }
+      } catch (_) { /* 协议注册失败不影响主程序启动 */ }
+    }
     services = new Services();
 
     if (isSmoke) {
@@ -1290,12 +1347,25 @@ if (!gotLock) {
     if (capturePath) {
       if (argv.includes('--seed')) await ensureSeedData();
       const parse = (file) => services.scanner.parseForBackfill(file);
-      try { await backfillFilamentColors(services.store, { parse }); } catch (_) { /* 色板失败不影响截图 */ }
-      try { await backfillSourceUrls(services.store, { parse }); } catch (_) { /* 来源链接失败不影响截图 */ }
-      try { await backfillWeights(services.store, { parse }); } catch (_) { /* 重量失败不影响截图 */ }
+      const capTimeout = new Promise((resolve) => setTimeout(resolve, 4000));
+      try {
+        await Promise.race([
+          (async () => {
+            try { await backfillFilamentColors(services.store, { parse }); } catch (_) { /* 忽略 */ }
+            try { await backfillSourceUrls(services.store, { parse }); } catch (_) { /* 忽略 */ }
+            try { await backfillWeights(services.store, { parse }); } catch (_) { /* 忽略 */ }
+          })(),
+          capTimeout,
+        ]);
+      } catch (_) { /* 忽略 */ }
     }
     bootStage('backend', 92);
     signalRendererReady();
+    if (pendingDeepLink) {
+      const dl = pendingDeepLink;
+      pendingDeepLink = null;
+      setTimeout(() => dispatchDeepLink(dl), 700);
+    }
     // 渲染层拿到 app:ready 后才会挂载 toast 监听，此时再排预设检查提示不会丢
     schedulePresetCheck();
     // 正常启动时回填在后台跑，不进启动关键路径

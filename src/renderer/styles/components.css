@@ -660,7 +660,8 @@
               background var(--t) var(--ease);
 }
 .card:hover .card-fav,
-.card:focus-within .card-fav,
+.card:focus-visible .card-fav,
+.card:has(:focus-visible) .card-fav,
 .card.is-fav .card-fav,
 .card-fav.active,
 .card-fav[aria-pressed="true"] { opacity: 1; }
@@ -681,9 +682,243 @@
   transition: opacity var(--t) var(--ease);
 }
 /* 网格 hover / 键盘焦点时底部会滑出动作条，正好压在左下角徽标上：
-   半露半藏比不显示更难看，所以动作条出现时徽标整块淡出（状态在详情里看得到）。 */
+   半露半藏比不显示更难看，所以动作条出现时徽标整块淡出（状态在详情里看得到）。
+   用 :focus-visible / :has(:focus-visible) 替代 :focus-within，避免鼠标点卡取消后聚焦残留导致工具栏卡住不收回。 */
 .content-grid .card:hover .card-badges,
-.content-grid .card:focus-within .card-badges { opacity: 0; }
+.content-grid .card:focus-visible .card-badges,
+.content-grid .card:has(:focus-visible) .card-badges { opacity: 0; }
+
+/* ---- 按模型归组：保留简洁的微缩版图版本胶囊与拖拽合并高亮（无额外叠卡外框，与普通卡齐平） ---- */
+/* 拖拽合并归组目标态（按模型归组模式下拖到另一张卡上方触发） */
+.card.is-merge-target {
+  z-index: 6;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-ring), 0 12px 28px color-mix(in srgb, var(--accent) 28%, rgba(15, 23, 42, .16)) !important;
+  transform: scale(1.03) !important;
+}
+.card.is-merge-target .card-media::after {
+  content: attr(data-merge-hint);
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent, #4f46e5) 38%, rgba(15, 23, 42, .45));
+  backdrop-filter: blur(2px);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
+.card-stack-pill {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid rgba(255, 255, 255, .36);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, .72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, .22);
+  transition: transform 160ms cubic-bezier(0.22, 1.38, 0.36, 1), background-color 140ms ease, left 160ms ease;
+}
+body.bulk-manage-mode .card-stack-pill,
+body.edit-mode .card-stack-pill { left: 38px; }
+.card-stack-pill:hover {
+  background: var(--accent, #4f46e5);
+  border-color: rgba(255, 255, 255, .5);
+  transform: translateY(-1px) scale(1.03);
+}
+.card-stack-pill .ico { width: 12px; height: 12px; flex: 0 0 auto; }
+.stack-mini-avs {
+  display: inline-flex;
+  align-items: center;
+  padding-right: 1px;
+}
+.stack-mini-av {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(255, 255, 255, .92);
+  background: var(--bg-soft, #e2e8f0);
+  margin-left: -6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .24);
+}
+.stack-mini-av:first-child { margin-left: 0; }
+.content-list .card-stack-pill {
+  position: static;
+  margin-left: 4px;
+  box-shadow: none;
+}
+.badge-stack-cur {
+  background: color-mix(in srgb, var(--accent, #4f46e5) 16%, transparent);
+  color: var(--accent, #4f46e5);
+}
+
+/* 叠放卡片版本快速切换下拉浮层 */
+.stack-pop {
+  position: fixed;
+  z-index: 940;
+  width: min(320px, calc(100vw - 20px));
+  max-height: min(380px, calc(100vh - 24px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, .24);
+  overflow: hidden;
+  animation: stack-pop-in 160ms cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+@keyframes stack-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.stack-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.stack-pop-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-pop-cnt {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.stack-pop-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stack-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.stack-pop-row:hover { background: var(--bg-soft, rgba(148, 163, 184, .12)); }
+.stack-pop-row.is-current {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.stack-pop-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stack-pop-thumb {
+  width: 38px;
+  height: 30px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--bg-soft);
+  flex: 0 0 auto;
+}
+.stack-pop-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stack-pop-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-pop-cur {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: var(--accent);
+  color: #fff;
+}
+.stack-pop-sub {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-pop-act {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.stack-pop-act:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stack-pop-act .ico { width: 13px; height: 13px; }
+.stack-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.stack-pop-fbtn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.stack-pop-fbtn:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ---- 右下角耗材色板：不点进详情就能看到这个模型用了几色 ---- */
 .card-colors {
@@ -735,7 +970,9 @@
   transform: translateY(100%);
   transition: transform var(--t) var(--ease), opacity var(--t) var(--ease);
 }
-.card:hover .card-quick, .card:focus-within .card-quick { opacity: 1; transform: translateY(0); }
+.card:hover .card-quick,
+.card:focus-visible .card-quick,
+.card:has(:focus-visible) .card-quick { opacity: 1; transform: translateY(0); }
 /* 5 个按钮也要塞进最小 140px 的卡片：弹性收缩 + 上限 28px */
 .card-quick button {
   display: grid;
@@ -811,6 +1048,17 @@
 .card-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 盘数不进省略号：空间不够时先让「大小 · 时间」收缩，「N 盘」始终看得见 */
 .card-meta-plates { flex: 0 0 auto; white-space: nowrap; }
+/* 卡片「xx MB · 几小时前 · N 盘」默认隐藏（新装与升级版本均默认关闭）；设置 → 外观打开后写 data-card-meta="on" 恢复显示 */
+html:not([data-card-meta="on"]) .content-grid .card-meta-text,
+html:not([data-card-meta="on"]) .content-grid .card-meta-plates,
+html:not([data-card-meta="on"]) .scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta-text,
+html:not([data-card-meta="on"]) .scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta-plates {
+  display: none;
+}
+html:not([data-card-meta="on"]) .content-grid .card-meta:not(:has(.card-price)),
+html:not([data-card-meta="on"]) .scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta:not(:has(.card-price)) {
+  display: none;
+}
 /* 网格卡片允许信息行换行：文件大小 / 对象数 / 尺寸等信息不再被省略号吃掉（同步替身舞台） */
 .content-grid .card-meta,
 .scan-vortex-stage.is-grid .scan-vortex-ghost .card-meta { align-items: flex-start; overflow: visible; }
@@ -1717,6 +1965,98 @@ body:has(#bulkbar:not([hidden])) .toast-container { bottom: 104px; }
 .menu-item .menu-shortcut { flex: 0 0 auto; font-family: var(--mono); font-size: 11px; color: var(--text-mute); }
 .menu-item.danger, .menu-item.danger > .ico { color: var(--danger); }
 .menu-item.danger:hover { background: var(--danger-soft); }
+/* 右键快捷提取：提取为参数卡（蓝底）/ 提取为耗材卡（玫红粉底） */
+.menu-item.tone-blue {
+  margin-bottom: 4px;
+  color: #fff;
+  font-weight: 600;
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+}
+.menu-item.tone-blue > .ico { color: #fff; }
+.menu-item.tone-blue:hover { background: linear-gradient(135deg, #1d4ed8, #2563eb); }
+.menu-item.tone-rose {
+  margin-bottom: 2px;
+  color: #fff;
+  font-weight: 600;
+  background: linear-gradient(135deg, #e11d48, #ec4899);
+}
+.menu-item.tone-rose > .ico { color: #fff; }
+.menu-item.tone-rose:hover { background: linear-gradient(135deg, #be123c, #db2777); }
+
+/* 多色 3MF 提取耗材卡槽位选择弹窗 */
+.ws-fil-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ws-fil-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+.ws-fil-pick-row:hover {
+  border-color: #ec4899;
+  background: color-mix(in srgb, #ec4899 8%, var(--bg-elev));
+  transform: translateY(-1px);
+}
+.ws-fil-pick-slot {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-soft, #e2e8f0);
+  color: var(--text);
+}
+.ws-fil-pick-dot {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(15, 23, 42, .22);
+}
+.ws-fil-pick-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ws-fil-pick-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-fil-pick-sub {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.ws-fil-pick-cta {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, #e11d48, #ec4899);
+}
 .menu-item:disabled { opacity: .45; pointer-events: none; }
 .menu-divider, .menu-item.divider, .context-menu hr {
   height: 1px;

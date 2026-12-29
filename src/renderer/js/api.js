@@ -32,6 +32,14 @@ const METHODS = [
   'monitorHistory', 'monitorChart', 'monitorLatest', 'monitorStatus', 'monitorClear', 'notifyTest',
   'filamentsList', 'filamentCreate', 'filamentUpdate', 'filamentRemove', 'filamentSetDefault',
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
+  'workshopList', 'workshopCreate', 'workshopUpdate', 'workshopRemove',
+  'workshopPickImage', 'workshopSaveImageData', 'workshopPick3mf', 'workshopInspect3mf',
+  'workshopImportBenchmark', 'workshopOpenBenchmark', 'workshopImportToFilaments',
+  'workshopExportPresetJson', 'workshopApplyPresetTo3mf', 'workshopApplyFilamentTo3mf', 'workshopExportPackage', 'workshopImportPackage',
+  'workshopSetProfile', 'workshopCloudConfig', 'workshopCloudTest',
+  'workshopCloudList', 'workshopCloudPublish', 'workshopCloudDownload', 'workshopCloudImportById',
+  'workshopCloudVote', 'workshopCloudLike', 'workshopCloudReport',
+  'workshopCloudAdminVerify', 'workshopCloudAdminManage',
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
   'modelCost', 'modelPlateThumbs', 'modelsCosts', 'modelSetFilaments',
@@ -139,7 +147,7 @@ export function on(channel, cb) {
  * 没有 window.shelf（浏览器直接调试）按 ok:true 处理，保留空库预览不白屏。
  * 永不 reject：调用方只需判断 status.ok。
  */
-const READY_TIMEOUT_MS = 8000;
+const READY_TIMEOUT_MS = 20000;
 function normalizeReady(v) {
   if (v === true) return { ok: true, reason: 'ready' };
   if (v === false) return { ok: false, reason: 'failed', message: '后端启动失败' };
@@ -287,8 +295,8 @@ on('printers:notify', (p) => {
   window.dispatchEvent(new CustomEvent('printers:notify', { detail: n }));
 });
 
-// 打印回执 / 耗材库：新回执落盘、耗材变动后，刷新对应界面
-for (const ch of ['receipts:changed', 'filaments:changed']) {
+// 打印回执 / 耗材库 / 创意工坊：变动后刷新对应界面
+for (const ch of ['receipts:changed', 'filaments:changed', 'workshop:changed', 'workshop:deeplink']) {
   on(ch, (p) => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(ch, { detail: p || {} }));

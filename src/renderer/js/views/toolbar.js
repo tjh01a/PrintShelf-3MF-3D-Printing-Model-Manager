@@ -8,6 +8,7 @@ import { escapeHtml, icon, debounce, clamp, qs, qsa } from '../utils.js';
 import { receiptsCount } from './receipts.js';
 import { customDialog } from '../components/modal.js';
 import { openDetail } from './detail.js';
+import { buildModelGroups } from '../components/model-groups.js';
 
 const SMART_LABELS = {
   all: tr('全部模型'), favorites: tr('收藏'), recentOpened: tr('最近打开'),
@@ -218,6 +219,10 @@ export function syncToolbar() {
     if (special) {
       sub.textContent = tr('共 ') + special.groups + tr(' 组 · ') + special.files + tr(' 个文件')
         + (hasFilters() ? tr(' · 已筛选') : '');
+    } else if (state.contentMode === 'normal' && state.groupByModel) {
+      const grouped = buildModelGroups(state.items || [], state.activeGroupMember || {});
+      sub.textContent = tr('共 ') + grouped.totalGroups + tr(' 个模型 · ') + grouped.totalFiles + tr(' 个文件')
+        + (hasFilters() ? tr(' · 已筛选') : '');
     } else {
       const unit = isReceipts ? tr(' 条回执') : (isSliced ? tr(' 个切片') : tr(' 个模型'));
       sub.textContent = tr('共 ') + n + unit + (hasFilters() ? tr(' · 已筛选') : '');
@@ -243,7 +248,7 @@ export function syncToolbar() {
   const sortDirBtn = qs('#btn-sort-dir');
   if (sortDirBtn) sortDirBtn.hidden = isReceiptsMode;
   const viewSwitch = qs('#view-switch');
-  if (viewSwitch) viewSwitch.hidden = isReceiptsMode;
+  if (viewSwitch) viewSwitch.hidden = state.contentMode !== 'normal';
   const sizeWrap = qs('.size-slider-wrap');
   if (sizeWrap) sizeWrap.hidden = isReceiptsMode;
   qsa('#sort-select [data-sliced-sort]').forEach((o) => { o.hidden = !isSlicedMode; });
@@ -276,7 +281,8 @@ export function syncToolbar() {
     dirBtn.title = state.query.sortDir === 'asc' ? tr('当前升序，点击降序') : tr('当前降序，点击升序');
     dirBtn.classList.toggle('is-asc', state.query.sortDir === 'asc');
   }
-  qsa('#view-switch [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
+  const curGroupMode = state.groupByModel ? 'model' : 'file';
+  qsa('#view-switch [data-group-mode]').forEach((b) => b.classList.toggle('active', b.dataset.groupMode === curGroupMode));
   const slider = qs('#size-slider');
   if (slider && slider.value !== String(state.cardSize)) slider.value = String(state.cardSize);
 
@@ -440,12 +446,14 @@ export function mountToolbar() {
     emitRefresh('sort');
   }, mo);
 
-  qsa('#view-switch [data-view]').forEach((b) => b.addEventListener('click', () => {
-    if (!b.dataset.view) return;
-    setState({ view: b.dataset.view }, 'view');
-    api.settingsUpdate({ ui: { view: b.dataset.view } }).catch(() => {});
+  qsa('#view-switch [data-group-mode]').forEach((b) => b.addEventListener('click', () => {
+    const next = b.dataset.groupMode === 'model';
+    if (!!state.groupByModel === next) return;
+    setState({ groupByModel: next }, 'groupmode');
+    if (state.settings && state.settings.ui) state.settings.ui.groupByModel = next;
+    api.settingsUpdate({ ui: { groupByModel: next } }).catch(() => {});
     syncToolbar();
-    emitRefresh('viewmode'); // 纯 UI 变更：只改 #content 的 className，不重新查库/重建卡片
+    emitRefresh('groupmode');
   }, mo));
 
   const slider = qs('#size-slider');

@@ -189,7 +189,11 @@ class ThumbnailService {
       // 必须重抽 —— 否则替换过的模型会一直显示上一版的预览图。
       // （不用记录里的字段，避免给 library.json 加新字段、也避免升级后全量重抽。）
       const freshThumb = this._isThumbFresh(record);
-      if (!force && record.thumbnail && this.exists(record.thumbnail) && freshThumb) {
+      // 若旧缓存是占位 SVG，且本次 parseResult 已产出真实 PNG/JPG（例如 3MF 3D 兜底渲染），强制升级替换
+      const hasUpgradedImage = /\.svg$/i.test(String(record.thumbnail || ''))
+        && !!(parseResult && parseResult.ok !== false && parseResult.thumbnail
+          && parseResult.thumbnail.data && parseResult.thumbnail.data.length > 0);
+      if (!force && !hasUpgradedImage && record.thumbnail && this.exists(record.thumbnail) && freshThumb) {
         return record.thumbnail;
       }
       // 源文件不存在 / 不可读：不抛给调用方

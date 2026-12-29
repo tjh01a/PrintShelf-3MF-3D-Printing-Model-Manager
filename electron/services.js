@@ -30,6 +30,9 @@ const { PrinterMonitor, buildChartModel } = require('../src/core/monitor');
 const U1Converter = require('../src/core/u1convert');
 const CrealityConverter = require('../src/core/creality-convert');
 const { FilamentService, sniffImageExt } = require('../src/core/filaments');
+const { WorkshopService, TEST_TYPES, FILAMENT_TYPES, PRESET_TAGS } = require('../src/core/workshop');
+const { WorkshopCloudClient } = require('../src/core/workshop-cloud');
+const { listParamCatalog } = require('../src/core/preset-extract');
 const { ReceiptService, matchModel, matchModelFuzzy } = require('../src/core/receipts');
 const { classifyError } = require('../src/core/error-catalog');
 const cost = require('../src/core/cost');
@@ -116,6 +119,54 @@ class Services extends EventEmitter {
       language: (this.store.getSettings().ui || {}).language,
     });
     await this.filaments.init();
+    // 创意工坊：独立数据与附件目录，不污染 library.json
+    this.workshop = new WorkshopService({ filaments: this.filaments });
+    await this.workshop.init();
+    let workshopFetch = null;
+    try {
+      const { net } = require('electron');
+      if (net && typeof net.fetch === 'function') workshopFetch = (url, opts) => net.fetch(url, opts);
+    } catch (_) { /* 单测用全局 fetch */ }
+    const compressImage = (buf) => {
+      if (!nativeImage || !buf || !buf.length) return null;
+      try {
+        let img = nativeImage.createFromBuffer(buf);
+        if (!img || img.isEmpty()) return null;
+        const sz = img.getSize();
+        const maxSide = 1280;
+        if (sz.width > maxSide || sz.height > maxSide) {
+          const scale = maxSide / Math.max(sz.width, sz.height);
+          img = img.resize({
+            width: Math.max(1, Math.round(sz.width * scale)),
+            height: Math.max(1, Math.round(sz.height * scale)),
+            quality: 'good',
+          });
+        }
+        let jpg = img.toJPEG(82);
+        if (jpg.length > 700 * 1024) {
+          const cur = img.getSize();
+          if (Math.max(cur.width, cur.height) > 960) {
+            const sc = 960 / Math.max(cur.width, cur.height);
+            img = img.resize({
+              width: Math.max(1, Math.round(cur.width * sc)),
+              height: Math.max(1, Math.round(cur.height * sc)),
+              quality: 'good',
+            });
+          }
+          jpg = img.toJPEG(68);
+        }
+        // 原图已经足够小且比压缩后更小则直接保留原图
+        if (buf.length <= 350 * 1024 && buf.length <= jpg.length) return null;
+        return { buf: jpg, ext: '.jpg', mime: 'image/jpeg' };
+      } catch (_) {
+        return null;
+      }
+    };
+    this.workshopCloud = new WorkshopCloudClient({
+      getConfig: () => ((this.store.getSettings() || {}).workshop || {}),
+      fetchImpl: workshopFetch,
+      compressImage,
+    });
     // D · 耗材库存：字段在 filaments.json，流水单独存 stock-log.json
     this.stock = new Stock({
       filaments: this.filaments,
@@ -2302,6 +2353,165 @@ class Services extends EventEmitter {
     const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', opts);
     if (!ok) throw new Error('创建桌面快捷方式失败，请检查桌面目录的写入权限');
     return { ok: true, path: lnk, dir: desktop };
+  }
+
+  // ---------------- 创意工坊（本地 + 云端广场） ----------------
+
+  workshopList(opts = {}) {
+    return {
+      items: this.workshop.list(opts),
+      stats: this.workshop.stats(),
+      localCloudIds: this.workshop.allCloudIds(),
+      authorProfile: this.workshop.getAuthorProfile(),
+      cloudStatus: this.workshopCloud.status(),
+      paramCatalog: listParamCatalog(),
+      testTypes: TEST_TYPES,
+      filamentTypes: FILAMENT_TYPES,
+      presetTags: PRESET_TAGS,
+    };
+  }
+  async workshopCreate(data) {
+    const r = await this.workshop.create(data);
+    this.emitToRenderer('workshop:changed', { action: 'create', id: r.id });
+    return r;
+  }
+  async workshopUpdate(id, patch) {
+    const r = await this.workshop.update(id, patch);
+    this.emitToRenderer('workshop:changed', { action: 'update', id: r.id });
+    return r;
+  }
+  async workshopRemove(id) {
+    const r = await this.workshop.remove(id);
+    this.emitToRenderer('workshop:changed', { action: 'remove', id });
+    return r;
+  }
+  async workshopSaveImageFromFile(srcPath) {
+    const fileName = await this.workshop.saveImageFromFile(srcPath);
+    return { fileName };
+  }
+  async workshopSaveImageData(dataUrl) {
+    const fileName = await this.workshop.saveImageFromDataUrl(dataUrl);
+    return { fileName };
+  }
+  workshopInspect3mf(filePath) {
+    return this.workshop.inspect3mfForCard(filePath);
+  }
+  workshopImportBenchmark(filePath) {
+    return this.workshop.importBenchmarkModel(filePath);
+  }
+  async workshopOpenBenchmark(id) {
+    const card = this.workshop.get(id);
+    if (!card || card.kind !== 'benchmark' || !card.modelFile) {
+      throw new Error('该测试件卡片未绑定 3MF 模型文件');
+    }
+    const p = this.workshop.getModelFilePath(card);
+    if (!p || !fs.existsSync(p)) throw new Error('找不到测试件 3MF 文件');
+    return this.slicer.open(p);
+  }
+  async workshopImportToFilaments(id) {
+    const created = await this.workshop.importToFilaments(id);
+    this.emitToRenderer('filaments:changed', { action: 'create', id: created.id });
+    return created;
+  }
+  workshopExportPresetJson(id) {
+    return this.workshop.exportPresetJson(id);
+  }
+  async workshopApplyPresetTo3mf(id, src3mfPath, opts = {}) {
+    const res = await this.workshop.applyPresetTo3mf(id, src3mfPath, opts || {});
+    if (this.scanner && typeof this.scanner.scanFiles === 'function') {
+      await this.scanner.scanFiles([res.outPath]).catch(() => {});
+    }
+    if (opts && opts.openAfter && this.slicer && typeof this.slicer.open === 'function') {
+      await this.slicer.open(res.outPath).catch(() => {});
+    }
+    return { ok: true, ...res };
+  }
+  async workshopApplyFilamentTo3mf(id, src3mfPath, opts = {}) {
+    const res = await this.workshop.applyFilamentTo3mf(id, src3mfPath, opts || {});
+    if (this.scanner && typeof this.scanner.scanFiles === 'function') {
+      await this.scanner.scanFiles([res.outPath]).catch(() => {});
+    }
+    if (opts && opts.openAfter && this.slicer && typeof this.slicer.open === 'function') {
+      await this.slicer.open(res.outPath).catch(() => {});
+    }
+    return { ok: true, ...res };
+  }
+  workshopExportPackage(id, outPath) {
+    return this.workshop.exportCardPackage(id, outPath);
+  }
+  async workshopImportPackage(pkgPath) {
+    const card = await this.workshop.importCardPackage(pkgPath);
+    this.emitToRenderer('workshop:changed', { action: 'import', id: card.id });
+    return card;
+  }
+  async workshopSetProfile(nickname) {
+    const prof = this.workshop.getAuthorProfile();
+    const trimmed = String(nickname == null ? '' : nickname).trim();
+    if (trimmed) {
+      // 若云端已配置，先做远端 ID 唯一性认领，防止撞名
+      await this.workshopCloud.claimIdentity(trimmed, prof.deviceToken);
+    }
+    return this.workshop.setAuthorNickname(trimmed);
+  }
+  async workshopCloudConfig(patch) {
+    if (patch && typeof patch === 'object') {
+      const cur = ((this.store.getSettings() || {}).workshop) || {};
+      const next = {
+        ...cur,
+        cloudUrl: patch.cloudUrl !== undefined ? String(patch.cloudUrl || '').trim() : (cur.cloudUrl || ''),
+        cloudAnonKey: patch.cloudAnonKey !== undefined ? String(patch.cloudAnonKey || '').trim() : (cur.cloudAnonKey || ''),
+      };
+      await this.store.updateSettings({ workshop: next });
+    }
+    const cur = ((this.store.getSettings() || {}).workshop) || {};
+    let schemaSql = '';
+    try {
+      const sqlFile = path.join(cpaths.getProjectRoot(), 'docs', 'workshop-supabase-schema.sql');
+      if (fs.existsSync(sqlFile)) schemaSql = fs.readFileSync(sqlFile, 'utf8');
+    } catch (_) { /* ignore */ }
+    return {
+      cloudUrl: cur.cloudUrl || '',
+      cloudAnonKey: cur.cloudAnonKey || '',
+      status: this.workshopCloud.status(),
+      schemaSql,
+    };
+  }
+  workshopCloudTest() { return this.workshopCloud.testConnection(); }
+  workshopCloudList(opts = {}) { return this.workshopCloud.list(opts); }
+  async workshopCloudPublish(id) {
+    const card = this.workshop.get(id);
+    if (!card) throw new Error('找不到要上传的本地卡片');
+    const r = await this.workshopCloud.publish(card, this.workshop);
+    this.emitToRenderer('workshop:changed', { action: 'publish', id, cloudId: r.cloudId });
+    return r;
+  }
+  async workshopCloudDownload(cloudCard) {
+    const saved = await this.workshopCloud.download(cloudCard, this.workshop);
+    this.emitToRenderer('workshop:changed', { action: 'download', id: saved.id });
+    return saved;
+  }
+  async workshopCloudImportById(cloudId) {
+    const saved = await this.workshopCloud.download(String(cloudId || ''), this.workshop);
+    this.emitToRenderer('workshop:changed', { action: 'download', id: saved.id });
+    return saved;
+  }
+  workshopCloudVote(cloudId, vote) {
+    const prof = this.workshop.getAuthorProfile();
+    return this.workshopCloud.vote(cloudId, vote, prof.deviceToken);
+  }
+  workshopCloudLike(cloudId) {
+    const prof = this.workshop.getAuthorProfile();
+    return this.workshopCloud.like(cloudId, prof.deviceToken);
+  }
+  workshopCloudReport(cloudId, reason) {
+    const prof = this.workshop.getAuthorProfile();
+    return this.workshopCloud.report(cloudId, reason, prof.deviceToken);
+  }
+  workshopCloudAdminVerify(secret) {
+    return this.workshopCloud.adminVerify(secret);
+  }
+  workshopCloudAdminManage(cloudId, action, secret) {
+    return this.workshopCloud.adminManage(cloudId, action, secret);
   }
 }
 

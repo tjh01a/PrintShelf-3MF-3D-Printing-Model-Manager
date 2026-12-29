@@ -11,6 +11,7 @@ import { setCategory, addTag as addTagTo, createCategoryWith, createTagWith, pic
 import { flyToTarget } from '../components/dropfx.js';
 import { openFilaments } from './filaments.js';
 import { openDeviceHub } from './device-hub.js';
+import { openWorkshop } from './workshop.js';
 import { glideNavIndicator } from '../components/motion.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
@@ -33,6 +34,8 @@ const SMART_VIEWS = [
 const ACTION_VIEWS = [
   { key: 'devices', label: tr('设备中心'), icon: 'i-printer', group: 'devices', act: 'open-device-hub',
     title: tr('局域网发现、连接打印机与打印监控') },
+  { key: 'workshop', label: tr('创意工坊'), icon: 'i-sparkle', group: 'devices', act: 'open-workshop',
+    title: tr('耗材卡、3MF 修改参数卡与标准测试件（本地与云端广场）') },
   { key: 'filaments', label: tr('耗材管理'), icon: 'i-box', group: 'cost', act: 'open-filaments',
     title: tr('管理耗材库存（真正拥有的）与耗材库（选购参考）') },
 ];
@@ -84,7 +87,7 @@ function renderLibrary() {
   for (const g of GROUPS) {
     if (hiddenMap[g.key]) continue;
     const smarts = SMART_VIEWS.filter((x) => x.group === g.key && (x.key === 'all' || !hiddenMap[x.key]));
-    const actions = ACTION_VIEWS.filter((x) => x.group === g.key);
+    const actions = ACTION_VIEWS.filter((x) => x.group === g.key && !hiddenMap[x.key]);
     if (!smarts.length && !actions.length) continue;   // 空组不渲染（自动补位）
     html += '<div class="nav-sub" data-group="' + g.key + '"><div class="nav-sub-label">' + g.label + '</div>';
     for (const v of smarts) {
@@ -101,7 +104,8 @@ function renderLibrary() {
         icon(v.icon) + '<span class="nav-label">' + escapeHtml(v.label) + '</span>' + badge + '</button>';
     }
     for (const v of actions) {
-      const on = v.act === 'open-device-hub' && state.deviceHubOpen ? ' active' : '';
+      const on = (v.act === 'open-device-hub' && state.deviceHubOpen)
+        || (v.act === 'open-workshop' && state.workshopOpen) ? ' active' : '';
       html += '<button class="nav-item' + on + '" data-act="' + escapeHtml(v.act) + '" title="' + escapeHtml(v.title || v.label) + '">' +
         icon(v.icon) + '<span class="nav-label">' + escapeHtml(v.label) + '</span></button>';
     }
@@ -166,6 +170,7 @@ function renderFolders() {
     return;
   }
   const byFolder = (state.stats && state.stats.byFolder) || {};
+  const byDrive = (state.stats && state.stats.byDrive) || {};
   const q = state.query || {};
   const groups = new Map();
   for (const f of folders) {
@@ -176,7 +181,9 @@ function renderFolders() {
   const multiDrive = groups.size > 1;
   let html = '';
   for (const [drv, list] of groups.entries()) {
-    const drvCount = list.reduce((sum, f) => sum + (byFolder[f.id] || 0), 0);
+    const drvCount = (byDrive[drv] != null)
+      ? byDrive[drv]
+      : list.reduce((sum, f) => sum + (byFolder[f.id] || 0), 0);
     if (multiDrive && /^[A-Z]:$/.test(drv)) {
       const drvOn = q.drive && String(q.drive).toUpperCase() === drv ? ' active' : '';
       html += '<button class="nav-item nav-drive-head' + drvOn + '" data-drive="' + escapeHtml(drv) +
@@ -213,6 +220,7 @@ export function renderSidebar() {
     (state.folders || []).map((f) => [f.id, f.path, f.enabled]),
     s.byCategory || {},
     s.byFolder || {},
+    s.byDrive || {},
     q.smart, q.categoryId, q.tagIds, q.folderId, q.drive, !!state.deviceHubOpen,
   ]);
   const lib = qs('#nav-library');
@@ -247,6 +255,8 @@ function onClick(e) {
   if (act) { openFilaments(); return; }
   const dev = t.closest('[data-act="open-device-hub"]');
   if (dev) { openDeviceHub(); return; }
+  const wsBtn = t.closest('[data-act="open-workshop"]');
+  if (wsBtn) { openWorkshop(); return; }
   const smart = t.closest('[data-smart]');
   if (smart) {
     const key = smart.dataset.smart;

@@ -9,13 +9,15 @@ import { openDetail, closeDetail } from './detail.js';
 import { openLightbox } from './lightbox.js';
 import { openMenu } from '../components/menu.js';
 import { syncBulkbar } from '../components/bulkbar.js';
-import { confirmDialog, promptDialog } from '../components/modal.js';
+import { confirmDialog, promptDialog, customDialog } from '../components/modal.js';
+import { openWorkshop } from './workshop.js';
 import { chooseCategory } from '../components/assign.js';
 import { openModelsWithChoice, convertOnly } from '../components/openwith.js';
 import { enterEditMode, exitEditMode, isEditMode, syncEditBar } from '../components/editmode.js';
 import { showQuickOpen, hideSoon, cancelHide, quickOpenContains, close as closeQuickOpen } from '../components/quickopen.js';
 import { effectiveLevel, recordPlatePop, motionEnabled, enterView, microSpring, flyIn, flyInBatch, observeScrollFly, cancelFlyIn, attachSmoothScroll, detachSmoothScroll, animateCardsRemove } from '../components/motion.js';
 import { computeMosaic, mosaicEnabled, flyEnabled, mosaicMetricOf } from '../components/size-mosaic.js';
+import { buildModelGroups, suggestVersionLabel, modelBaseName } from '../components/model-groups.js';
 
 // constants.js 为 CommonJS，渲染层不可 import，按冻结值内联
 const PRINT_STATUS = {
@@ -103,24 +105,42 @@ function syncMosaicCols(content) {
  * 都靠完整列表工作。state.items / selection / stats 一律不改。
  * 首页不提供「展开副本」入口（用户要求）：要查看同组其他文件，点开卡片在详情里切。
  */
-let visibleCache = { source: null, items: [] };
+let visibleCache = { source: null, groupByModel: false, activeMap: null, items: [], grouped: null };
 function visibleItems() {
   const src = state.items || [];
-  if (visibleCache.source !== src) {
-    const seen = new Set();
-    const out = [];
-    for (const m of src) {
-      if (!m) continue;
-      const g = m.duplicateGroup;
-      if (g && typeof g === 'string') {
-        if (seen.has(g)) continue;
-        seen.add(g);
+  const groupedOn = !!(state.groupByModel && state.contentMode === 'normal');
+  const activeMap = groupedOn ? (state.activeGroupMember || {}) : null;
+  if (visibleCache.source !== src || visibleCache.groupByModel !== groupedOn || visibleCache.activeMap !== activeMap) {
+    if (groupedOn) {
+      const grouped = buildModelGroups(src, activeMap);
+      visibleCache = { source: src, groupByModel: true, activeMap, items: grouped.items, grouped };
+    } else {
+      const seen = new Set();
+      const out = [];
+      for (const m of src) {
+        if (!m) continue;
+        const g = m.duplicateGroup;
+        if (g && typeof g === 'string') {
+          if (seen.has(g)) continue;
+          seen.add(g);
+        }
+        out.push(m);
       }
-      out.push(m);
+      visibleCache = { source: src, groupByModel: false, activeMap: null, items: out, grouped: null };
     }
-    visibleCache = { source: src, items: out };
   }
   return visibleCache.items;
+}
+function modelGroupOf(m) {
+  if (!m || !state.groupByModel || state.contentMode !== 'normal') return null;
+  visibleItems();
+  const g = visibleCache.grouped && visibleCache.grouped.groupByRepId.get(m.id);
+  return (g && g.count > 1) ? g : null;
+}
+function modelGroupByKey(key) {
+  if (!key) return null;
+  visibleItems();
+  return (visibleCache.grouped && visibleCache.grouped.groupByKey.get(key)) || null;
 }
 /** 同 duplicateGroup 的可见成员数（含代表本身），用于卡片角标「重复 ×N」 */
 function dupGroupSize(m) {
@@ -751,23 +771,37 @@ function cardHtml(m) {
   const badges = [];
   const isStl = m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''));
   const isGlb = m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''));
+  const mGroup = modelGroupOf(m);
+  let stackPillHtml = '';
+  if (mGroup) {
+    const miniThumbs = mGroup.members.slice(0, 3).map((ver) => {
+      const tsrc = ver.thumbnail ? ('shelf://thumbs/' + encodeURIComponent(ver.thumbnail)) : 'assets/placeholder.svg';
+      return '<img class="stack-mini-av" src="' + escapeHtml(tsrc) + '" alt="">';
+    }).join('');
+    stackPillHtml = '<button type="button" class="badge badge-stack card-stack-pill" data-act="stack-pick" data-group-key="' +
+      escapeHtml(mGroup.key) + '" title="' + escapeHtml(tr('点击下拉切换该模型的其他版本')) + '">' +
+      '<span class="stack-mini-avs">' + miniThumbs + '</span>' +
+      '<span>' + mGroup.count + ' ' + tr('个版本') + '</span>' +
+      icon('i-chevron-down') + '</button>';
+  }
   if (isStl) badges.push('<span class="badge badge-stl" title="' + escapeHtml(tr('STL 三角网格模型')) + '">STL</span>');
   if (isGlb) badges.push('<span class="badge badge-stl badge-glb" title="' + escapeHtml(tr('GLB 三维模型（仅支持用拓竹打开）')) + '">GLB</span>');
   // 失效记录不会出现在普通视图（见 library.query），所以这里不再画「失效」徽标
   if (m.status === 'error') badges.push(tr('<span class="badge badge-warn">解析失败</span>'));
-  if (m.duplicateGroup) {
+  if (m.duplicateGroup && !mGroup) {
     const dn = dupGroupSize(m);
     badges.push(tr('<span class="badge badge-dup" title="内容完全相同，点开详情可在文件间切换">') +
       tr('重复') + (dn > 1 ? ' ×' + dn : '') + '</span>');
   }
 
   // 勾选态不写进 HTML：由 syncSelectionDom() 统一刷，这样勾一张卡不会让所有卡片重建
-  return '<article class="card"' + catStyle + sizeAttrs + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
-    '<div class="card-media">' +
+  return '<article class="card' + (mGroup ? ' is-stacked' : '') + '"' + catStyle + sizeAttrs + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
+    '<div class="card-media" data-merge-hint="' + escapeHtml(tr('松手合并为同一模型')) + '">' +
       // src 由 IntersectionObserver 在卡片快进入视口时再补（data-src），
       // 1000 张卡片不会同时进解码队列；loading="lazy" 保留给走查探针做结构断言。
       '<img class="card-img" data-src="' + src + '" loading="lazy" decoding="async" alt="">' +
       '<label class="card-check" title="' + tr('选择这个模型') + '"><input type="checkbox" class="card-cb" aria-label="' + tr('选择 ') + title + '"></label>' +
+      stackPillHtml +
       tr('<button class="card-fav' + (m.favorite ? ' is-fav' : '') + '" data-act="fav" title="收藏" aria-pressed="') +
         (m.favorite ? 'true' : 'false') + '">' + icon('i-star') + '</button>' +
       (badges.length ? '<div class="card-badges">' + badges.join('') + '</div>' : '') +
@@ -804,8 +838,10 @@ function cardSig(m) {
     ...(Array.isArray(meta.filamentFaceCounts) ? meta.filamentFaceCounts : [])
       .map((f) => (f && f.color ? f.color + ':' + (f.faces || 0) : '')),
   ].join(',');
+  const mGroup = modelGroupOf(m);
   return [m.id, m.title || m.fileName || '', m.format || m.ext || '', m.thumbnail || '', m.size,
     m.printStatus, m.status, m.duplicateGroup || '', m.categoryId || '',
+    mGroup ? (mGroup.key + ':' + mGroup.count) : '', m.versionLabel || '',
     // 分类色也要进指纹：卡片底色读的是 --cat-color，改颜色但不改名字时必须重画这张卡
     cat ? cat.name : '', cat ? (cat.color || '') : '',
     // 来源链接也要进指纹：填了/改了 URL，卡片上的浏览器按钮才会更新 data-url
@@ -1343,9 +1379,317 @@ async function renameModel(ids) {
 function isGlbItem(m) {
   return !!(m && (m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''))));
 }
+function isStlItem(m) {
+  return !!(m && (m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''))));
+}
+
+async function extractPresetCardFromModel(m) {
+  if (!m || !m.path) return;
+  try {
+    const info = await api.workshopInspect3mf(m.path);
+    const pr = info && info.processPreset;
+    if (!pr) { emitToast('warn', tr('未在该 3MF 中找到工艺预设')); return; }
+    const created = await api.workshopCreate({
+      kind: 'preset',
+      name: pr.name || m.title || m.fileName || tr('自定义打印参数'),
+      basePreset: pr.basePreset || '0.20mm Standard',
+      printerModel: pr.printerModel || '',
+      nozzleDiameter: pr.nozzleDiameter || '0.4',
+      filamentType: pr.filamentType || 'PLA',
+      diffParams: pr.diffParams || [],
+      rawDiffMap: pr.rawDiffMap || {},
+      image: info.image || null,
+      cardStyle: {
+        layout: 'classic',
+        accent: '#3b82f6',
+        badge: '',
+        badgePos: 'tr',
+        pinnedKeys: (pr.pinnedKeys || []).slice(0, 4),
+      },
+    });
+    const nDiff = (created && Array.isArray(created.diffParams)) ? created.diffParams.length : 0;
+    emitToast('success', tr('已提取参数卡「') + (created.name || '') + tr('」（') + nDiff + tr(' 项修改参数），已存入创意工坊'), {
+      actionLabel: tr('去创意工坊查看'),
+      action: () => openWorkshop(),
+      duration: 6000,
+    });
+  } catch (_) { /* api 层已统一提示错误 */ }
+}
+
+async function createFilamentCardFromSlot(slot, coverImage) {
+  const created = await api.workshopCreate({
+    kind: 'filament',
+    name: slot.name || ((slot.brand ? slot.brand + ' ' : '') + (slot.filamentType || 'PLA')),
+    brand: slot.brand || '其他 / 自定义',
+    filamentType: slot.filamentType || 'PLA',
+    color: SAFE_HEX.test(String(slot.color || '')) ? slot.color : '#64748b',
+    pricePerKg: Number(slot.pricePerKg) > 0 ? Number(slot.pricePerKg) : 0,
+    nozzleTemp: slot.nozzleTemp || '',
+    bedTemp: slot.bedTemp || '',
+    flowRatio: slot.flowRatio || '',
+    maxVolumetricSpeed: slot.maxVolumetricSpeed || '',
+    retraction: slot.retraction || '',
+    image: coverImage || null,
+    cardStyle: {
+      layout: 'classic',
+      accent: '#ec4899',
+      badge: '',
+      badgePos: 'tr',
+      pinnedKeys: [],
+    },
+  });
+  emitToast('success', tr('已提取耗材卡「') + (created.name || '') + tr('」，已存入创意工坊'), {
+    actionLabel: tr('去创意工坊查看'),
+    action: () => openWorkshop(),
+    duration: 6000,
+  });
+  return created;
+}
+
+async function extractFilamentCardFromModel(m) {
+  if (!m || !m.path) return;
+  try {
+    const info = await api.workshopInspect3mf(m.path);
+    const list = Array.isArray(info && info.filaments) ? info.filaments : [];
+    if (!list.length) {
+      emitToast('warn', tr('未在该 3MF 中找到耗材配置'));
+      return;
+    }
+    if (list.length === 1) {
+      await createFilamentCardFromSlot(list[0], info.image || null);
+      return;
+    }
+    // 多耗材 3MF（1/2/3/4... 槽位）：弹窗让玩家选择要转为耗材卡的槽位
+    const rowsHtml = list.map((f, idx) => {
+      const col = SAFE_HEX.test(String(f.color || '')) ? f.color : '#64748b';
+      const specs = [
+        f.filamentType || 'PLA',
+        f.nozzleTemp ? (tr('喷嘴 ') + f.nozzleTemp + '℃') : '',
+        f.bedTemp ? (tr('热床 ') + f.bedTemp + '℃') : '',
+        f.flowRatio ? (tr('流量 ') + f.flowRatio) : '',
+      ].filter(Boolean).join(' · ');
+      return '<button type="button" class="ws-fil-pick-row" data-pick-fil="' + idx + '">' +
+        '<span class="ws-fil-pick-slot">#' + (f.slot || (idx + 1)) + '</span>' +
+        '<span class="ws-fil-pick-dot" style="background:' + escapeHtml(col) + '"></span>' +
+        '<span class="ws-fil-pick-info">' +
+          '<span class="ws-fil-pick-name">' + escapeHtml(f.name || f.filamentType || 'PLA') + '</span>' +
+          '<span class="ws-fil-pick-sub">' + escapeHtml(specs) + '</span>' +
+        '</span>' +
+        '<span class="ws-fil-pick-cta">' + tr('提取') + '</span>' +
+      '</button>';
+    }).join('');
+
+    const pickedIdx = await customDialog({
+      title: tr('选择要提取为耗材卡的耗材（共 ') + list.length + tr(' 种）'),
+      width: 520,
+      body: '<p class="muted" style="margin:0 0 6px">' + tr('该 3MF 包含多个耗材槽位，点击下方任意一种即可提取为耗材卡存入创意工坊：') + '</p>' +
+        '<div class="ws-fil-pick-list">' + rowsHtml + '</div>',
+      foot: '<button type="button" class="btn btn-ghost btn-sm" data-modal-cancel>' + tr('取消') + '</button>',
+      onMount(modal, close) {
+        modal.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('[data-pick-fil]') : null;
+          if (btn) { close(Number(btn.dataset.pickFil)); return; }
+          if (ev.target && ev.target.closest && ev.target.closest('[data-modal-cancel]')) close(null);
+        });
+      },
+    });
+    if (pickedIdx == null || !list[pickedIdx]) return;
+    await createFilamentCardFromSlot(list[pickedIdx], info.image || null);
+  } catch (_) { /* api 层已统一提示错误 */ }
+}
+
+// ---------- 按模型归组：版本下拉弹层 + 手动合并/拆分 ----------
+let stackPopEl = null;
+function closeStackPopover() {
+  if (stackPopEl) {
+    stackPopEl.remove();
+    stackPopEl = null;
+  }
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!stackPopEl) return;
+  if (stackPopEl.contains(e.target)) return;
+  if (e.target && e.target.closest && e.target.closest('[data-act="stack-pick"]')) return;
+  closeStackPopover();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && stackPopEl) closeStackPopover();
+});
+
+async function mergeIntoModelGroup(ids) {
+  if (!Array.isArray(ids) || ids.length < 2) return;
+  const first = findItem(ids[0]);
+  const defName = (first && (first.modelGroupName || first.title || first.fileName)) || tr('模型组');
+  let name;
+  try {
+    name = await promptDialog({
+      title: tr('合并为同一模型的版本'),
+      label: tr('模型组名称'),
+      value: String(defName).replace(/\.(3mf|stl|glb)$/i, ''),
+      confirmText: tr('合并'),
+    });
+  } catch (_) { return; }
+  if (name == null) return;
+  const gid = 'mg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  const gName = name.trim() || String(defName);
+  try {
+    await api.bulk(ids, { modelGroupId: gid, modelGroupName: gName });
+    if (!state.groupByModel) {
+      setState({ groupByModel: true }, 'groupmode');
+      if (state.settings && state.settings.ui) state.settings.ui.groupByModel = true;
+      api.settingsUpdate({ ui: { groupByModel: true } }).catch(() => {});
+    }
+    emitToast('success', tr('已将 ') + ids.length + tr(' 个文件合并为「') + gName + tr('」的不同版本'));
+    emitRefresh('model-group');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('合并分组失败'));
+  }
+}
+
+async function detachFromModelGroup(ids) {
+  if (!Array.isArray(ids) || !ids.length) return;
+  try {
+    await api.bulk(ids, { modelGroupId: '__solo__', modelGroupName: null });
+    emitToast('success', ids.length > 1 ? tr('已拆散该模型分组') : tr('已移出当前模型分组'));
+    emitRefresh('model-group');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('移出分组失败'));
+  }
+}
+
+async function restoreAutoGroup(ids) {
+  if (!Array.isArray(ids) || !ids.length) return;
+  try {
+    await api.bulk(ids, { modelGroupId: null, modelGroupName: null });
+    emitToast('success', tr('已恢复自动按模型归组'));
+    emitRefresh('model-group');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('操作失败'));
+  }
+}
+
+async function editVersionLabel(id) {
+  const m = findItem(id);
+  if (!m) return;
+  let label;
+  try {
+    label = await promptDialog({
+      title: tr('设置版本短签'),
+      label: tr('例如：加销钉版 / 0.12 高精 / 无支撑'),
+      value: m.versionLabel || '',
+      confirmText: tr('保存'),
+    });
+  } catch (_) { return; }
+  if (label == null) return;
+  try {
+    await api.update(id, { versionLabel: label.trim() || null });
+    emitToast('success', tr('版本短签已更新'));
+    emitRefresh('model-group');
+  } catch (e) {
+    emitToast('error', (e && e.message) || tr('保存失败'));
+  }
+}
+
+function openStackPopover(groupKey, anchorEl) {
+  const sameKey = stackPopEl && stackPopEl.dataset.groupKey === groupKey;
+  closeStackPopover();
+  if (sameKey) return;
+  const g = modelGroupByKey(groupKey);
+  if (!g || g.count < 2) return;
+
+  const pop = document.createElement('div');
+  pop.className = 'stack-pop';
+  pop.dataset.groupKey = g.key;
+  const rowsHtml = g.members.map((ver) => {
+    const cur = ver.id === g.repId;
+    const thumb = ver.thumbnail ? ('shelf://thumbs/' + encodeURIComponent(ver.thumbnail)) : 'assets/placeholder.svg';
+    const vLabel = suggestVersionLabel(ver, g.name);
+    const fullName = ver.title || ver.fileName || tr('未命名');
+    const sub = [fmtBytes(ver.size), fmtRelative(ver.createdAt)].join(' · ');
+    const note = (ver.note || '').trim().replace(/\s+/g, ' ');
+    return '<div class="stack-pop-row' + (cur ? ' is-current' : '') + '">' +
+      '<button type="button" class="stack-pop-pick" data-stack-pick="' + escapeHtml(ver.id) + '" title="' + escapeHtml(fullName) + '">' +
+        '<img class="stack-pop-thumb" src="' + escapeHtml(thumb) + '" alt="">' +
+        '<span class="stack-pop-meta">' +
+          '<span class="stack-pop-title">' + escapeHtml(vLabel) + (cur ? '<span class="stack-pop-cur">' + tr('当前') + '</span>' : '') + '</span>' +
+          '<span class="stack-pop-sub">' + escapeHtml(sub) + (note ? ' · ' + escapeHtml(note) : '') + '</span>' +
+        '</span>' +
+      '</button>' +
+      '<button type="button" class="stack-pop-act" data-stack-open="' + escapeHtml(ver.id) + '" title="' + escapeHtml(tr('用切片软件打开此版本')) + '">' + icon('i-printer') + '</button>' +
+    '</div>';
+  }).join('');
+
+  pop.innerHTML =
+    '<div class="stack-pop-head">' +
+      '<span class="stack-pop-name" title="' + escapeHtml(g.name) + '">' + escapeHtml(g.name) + '</span>' +
+      '<span class="stack-pop-cnt">' + g.count + ' ' + tr('个版本') + '</span>' +
+    '</div>' +
+    '<div class="stack-pop-list">' + rowsHtml + '</div>' +
+    '<div class="stack-pop-foot">' +
+      '<button type="button" class="stack-pop-fbtn" data-stack-tag="' + escapeHtml(g.repId) + '">' + tr('标版本名') + '</button>' +
+      '<button type="button" class="stack-pop-fbtn" data-stack-detach="' + escapeHtml(g.repId) + '">' + tr('移出此版') + '</button>' +
+      '<button type="button" class="stack-pop-fbtn" data-stack-split="1">' + tr('拆散整组') + '</button>' +
+    '</div>';
+
+  document.body.appendChild(pop);
+  stackPopEl = pop;
+
+  // 智能定位：贴紧角标下方，底部空间不够时向上翻转
+  const rect = anchorEl ? anchorEl.getBoundingClientRect() : { left: 100, bottom: 100, top: 80 };
+  const pw = pop.offsetWidth || 300;
+  const ph = pop.offsetHeight || 240;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = Math.min(Math.max(10, rect.left), Math.max(10, vw - pw - 10));
+  let top = rect.bottom + 6;
+  if (top + ph > vh - 10 && rect.top - ph - 6 >= 10) top = rect.top - ph - 6;
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+
+  pop.addEventListener('click', (ev) => {
+    const t = ev.target && ev.target.closest ? ev.target.closest('[data-stack-pick],[data-stack-open],[data-stack-tag],[data-stack-detach],[data-stack-split]') : null;
+    if (!t) return;
+    ev.stopPropagation();
+    if (t.dataset.stackPick) {
+      const nextId = t.dataset.stackPick;
+      const prevWasActive = state.activeId && g.members.some((x) => x.id === state.activeId);
+      setState({
+        activeGroupMember: { ...(state.activeGroupMember || {}), [g.key]: nextId },
+      }, 'groupmode');
+      closeStackPopover();
+      emitRefresh('groupmode');
+      if (prevWasActive) Promise.resolve(openDetail(nextId)).catch(() => {});
+      return;
+    }
+    if (t.dataset.stackOpen) {
+      const targetId = t.dataset.stackOpen;
+      closeStackPopover();
+      openModels([targetId], isGlbItem(findItem(targetId)) ? 'bambu' : undefined);
+      return;
+    }
+    if (t.dataset.stackTag) {
+      const targetId = t.dataset.stackTag;
+      closeStackPopover();
+      editVersionLabel(targetId);
+      return;
+    }
+    if (t.dataset.stackDetach) {
+      const targetId = t.dataset.stackDetach;
+      closeStackPopover();
+      detachFromModelGroup([targetId]);
+      return;
+    }
+    if (t.dataset.stackSplit) {
+      const allMemberIds = g.members.map((x) => x.id);
+      closeStackPopover();
+      detachFromModelGroup(allMemberIds);
+    }
+  });
+}
 
 function menuItemsFor(ids) {
   const one = ids.length === 1 ? findItem(ids[0]) : null;
+  const oneGroup = one ? modelGroupOf(one) : null;
   const allIds = visibleItems().map((m) => m.id);
   const hasGlb = ids.some((x) => isGlbItem(findItem(x)));
   const vis = (state.settings && state.settings.u1 && state.settings.u1.openWithVisible) || {};
@@ -1358,13 +1702,33 @@ function menuItemsFor(ids) {
       { key: 'snapmaker', label: tr('用 Orca 打开（快造 U1，先转换）'), icon: 'i-cube', action: () => openModels(ids, 'snapmaker') },
       { key: 'orca-official', label: tr('转换后用官方 Orca 打开'), icon: 'i-printer', action: () => openModels(ids, 'orca-official') },
     ].filter((it) => vis[it.key] !== false);
+  const groupItems = [];
+  if (ids.length >= 2) {
+    groupItems.push({ label: tr('合并为同一模型的版本'), icon: 'i-model-stack', action: () => mergeIntoModelGroup(ids) });
+  } else if (oneGroup) {
+    groupItems.push({ label: tr('设置版本短签…'), icon: 'i-tag', action: () => editVersionLabel(one.id) });
+    groupItems.push({ label: tr('移出此模型分组'), icon: 'i-minus', action: () => detachFromModelGroup([one.id]) });
+    groupItems.push({ label: tr('拆散整组（') + oneGroup.count + tr(' 个版本）'), icon: 'i-shuffle', action: () => detachFromModelGroup(oneGroup.members.map((x) => x.id)) });
+  } else if (one && one.modelGroupId === '__solo__') {
+    groupItems.push({ label: tr('恢复自动按模型归组'), icon: 'i-refresh', action: () => restoreAutoGroup([one.id]) });
+  }
+  const canExtract3mf = !!(one && !isGlbItem(one) && !isStlItem(one) && one.path);
+  const workshopExtractItems = canExtract3mf
+    ? [
+      { label: tr('提取为参数卡'), icon: 'i-card-preset', tone: 'blue', action: () => extractPresetCardFromModel(one) },
+      { label: tr('提取为耗材卡'), icon: 'i-card-filament', tone: 'rose', action: () => extractFilamentCardFromModel(one) },
+      { divider: true },
+    ]
+    : [];
   return [
+    ...workshopExtractItems,
     { label: tr('用切片软件打开'), icon: 'i-printer', action: () => openModels(ids, hasGlb ? 'bambu' : undefined) },
     ...slicerItems,
     ...(!hasGlb && vis.snapmaker !== false ? [{ label: tr('仅转换为快造格式…'), icon: 'i-shuffle', action: () => convertOnly(ids) }] : []),
     { label: tr('大图预览'), icon: 'i-eye', action: () => openLightbox(allIds, Math.max(0, allIds.indexOf(ids[0]))) },
     { divider: true },
     { label: tr('添加到分类…'), icon: 'i-folder', action: () => chooseCategory(ids) },
+    ...groupItems,
     ...(one ? [{ label: tr('重命名'), icon: 'i-edit', action: () => renameModel(ids) }] : []),
     { label: one && one.favorite ? tr('取消收藏') : tr('收藏'), icon: 'i-star',
       action: () => api.bulk(ids, { favorite: one ? !one.favorite : true }).then(() => emitRefresh('fav')).catch(() => {}) },
@@ -1434,8 +1798,12 @@ function onClick(e) {
     if (card) {
       e.preventDefault();
       const act = actEl.dataset.act;
-      // more 会打开右键菜单，必须阻止冒泡到 document，否则会被 menu.js 的点击外部立即关闭
-      if (act === 'more') e.stopPropagation();
+      // more / stack-pick 会打开浮层菜单，必须阻止冒泡到 document
+      if (act === 'more' || act === 'stack-pick') e.stopPropagation();
+      if (act === 'stack-pick') {
+        openStackPopover(actEl.dataset.groupKey, actEl);
+        return;
+      }
       handleAct(act, actEl, card, e);
     }
     return;
@@ -1448,7 +1816,10 @@ function onClick(e) {
   if (isEditMode()) { toggleSelect(id); return; }
   if (e.ctrlKey || e.metaKey) { closeDetail(); enterEditMode(id); return; }
   // 普通单击：弹出/收起右侧详情栏，并触发卡片「抽牌」Q 弹高亮特效；不显示左上角勾选框与底部批量条
+  // 若点当前已展开卡来取消，主动 blur 避免残留焦点把底部工具栏卡住不收回
+  const willClose = !!(state.activeId && String(state.activeId) === String(id));
   Promise.resolve(openDetail(id)).catch(() => {});
+  if (willClose && typeof card.blur === 'function') card.blur();
 }
 function onDblClick() {
   // 已取消双击卡片直接打开切片软件，打开 3MF 统一使用卡片悬停气泡选择切片软件
@@ -1643,8 +2014,18 @@ function buildGhost(ids) {
   document.body.appendChild(el);
   return el;
 }
+let draggingCardIds = null;
+let mergeTargetCard = null;
+function clearMergeTarget() {
+  if (mergeTargetCard) {
+    mergeTargetCard.classList.remove('is-merge-target');
+    mergeTargetCard = null;
+  }
+}
 function clearDragMarks() {
   if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
+  draggingCardIds = null;
+  clearMergeTarget();
   for (const el of qsa('.card.is-dragging')) el.classList.remove('is-dragging');
   const ghost = qs('.drag-ghost');
   if (ghost) ghost.remove();
@@ -1653,6 +2034,7 @@ function clearDragMarks() {
 }
 function onDragStart(e) {
   hidePlateTip(true);
+  closeStackPopover();
   if (state.contentMode === 'sliced') { e.preventDefault(); return; }
   const card = e.target && e.target.closest ? e.target.closest('.card') : null;
   if (!card) return;
@@ -1662,6 +2044,7 @@ function onDragStart(e) {
   cancelPress();
   const id = card.dataset.id;
   const ids = (state.selection.has(id) && state.selection.size > 1) ? Array.from(state.selection) : [id];
+  draggingCardIds = ids;
   const dt = e.dataTransfer;
   if (!dt) return;
   try {
@@ -1680,6 +2063,74 @@ function onDragStart(e) {
   // 12 秒是安全网，不是正常路径 —— 正常拖拽再慢也就几秒，之前的 4 秒会在
   // 用户慢慢找分类时把标记清掉，导入遮罩就会中途弹出来盖住侧栏。
   dragTimer = setTimeout(clearDragMarks, 12000);
+}
+function onDragOver(e) {
+  if (!state.groupByModel || state.contentMode !== 'normal') return;
+  if (!draggingCardIds || !draggingCardIds.length) return;
+  const target = e.target && e.target.closest ? e.target.closest('.card') : null;
+  if (!target || draggingCardIds.includes(target.dataset.id)) {
+    clearMergeTarget();
+    return;
+  }
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  if (mergeTargetCard !== target) {
+    clearMergeTarget();
+    mergeTargetCard = target;
+    target.classList.add('is-merge-target');
+  }
+}
+function onDragLeave(e) {
+  if (!mergeTargetCard) return;
+  if (!e.relatedTarget || !mergeTargetCard.contains(e.relatedTarget)) {
+    clearMergeTarget();
+  }
+}
+async function mergeDraggedCardsOnto(sourceIds, targetId) {
+  const targetItem = findItem(targetId);
+  if (!targetItem) return;
+  visibleItems();
+  const grouped = visibleCache.grouped;
+  const idSet = new Set();
+  const collectGroupMembers = (id) => {
+    idSet.add(id);
+    const g = grouped && grouped.groupByItemId.get(id);
+    if (g && g.members) {
+      for (const mem of g.members) if (mem && mem.id) idSet.add(mem.id);
+    }
+  };
+  collectGroupMembers(targetId);
+  for (const sid of sourceIds) collectGroupMembers(sid);
+  const allIds = Array.from(idSet);
+  if (allIds.length < 2) return;
+
+  const existingGid = (targetItem.modelGroupId && targetItem.modelGroupId !== '__solo__')
+    ? targetItem.modelGroupId : null;
+  const gid = existingGid || ('mg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+  const gName = targetItem.modelGroupName
+    || modelBaseName(targetItem.title || targetItem.fileName)
+    || targetItem.title || targetItem.fileName || tr('模型合集');
+  try {
+    await api.bulk(allIds, { modelGroupId: gid, modelGroupName: gName });
+    setState({
+      activeGroupMember: { ...(state.activeGroupMember || {}), ['manual:' + gid]: targetId },
+    }, 'groupmode');
+    emitToast('success', tr('已合并为「') + gName + tr('」（共 ') + allIds.length + tr(' 个版本）'));
+    emitRefresh('model-group');
+  } catch (err) {
+    emitToast('error', (err && err.message) || tr('合并分组失败'));
+  }
+}
+function onDrop(e) {
+  if (!state.groupByModel || state.contentMode !== 'normal') return;
+  if (!draggingCardIds || !draggingCardIds.length) return;
+  const target = e.target && e.target.closest ? e.target.closest('.card') : null;
+  const srcIds = draggingCardIds.slice();
+  clearDragMarks();
+  if (!target || srcIds.includes(target.dataset.id)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  mergeDraggedCardsOnto(srcIds, target.dataset.id).catch(() => {});
 }
 function onDragEnd() {
   clearDragMarks();
@@ -1731,6 +2182,9 @@ export function mountGrid() {
   content.addEventListener('error', onImgError, true);
   content.addEventListener('load', onImgLoad, true);
   content.addEventListener('dragstart', onDragStart);
+  content.addEventListener('dragover', onDragOver);
+  content.addEventListener('dragleave', onDragLeave);
+  content.addEventListener('drop', onDrop);
   content.addEventListener('dragend', onDragEnd);
   // 长按进编辑模式
   content.addEventListener('pointerdown', onPointerDown);
@@ -1776,6 +2230,9 @@ export function unmountGrid() {
     content.removeEventListener('error', onImgError, true);
     content.removeEventListener('load', onImgLoad, true);
     content.removeEventListener('dragstart', onDragStart);
+    content.removeEventListener('dragover', onDragOver);
+    content.removeEventListener('dragleave', onDragLeave);
+    content.removeEventListener('drop', onDrop);
     content.removeEventListener('dragend', onDragEnd);
     content.removeEventListener('pointerdown', onPointerDown);
     content.removeEventListener('pointermove', onPointerMove);

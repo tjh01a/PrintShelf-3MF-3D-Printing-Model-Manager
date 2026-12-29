@@ -77,7 +77,8 @@ export function openMenu(x, y, items) {
   const html = currentItems.map((it, i) => {
     if (!it) return '';
     if (it.divider) return '<div class="menu-divider"></div>';
-    return '<button type="button" class="menu-item' + (it.danger ? ' danger' : '') + '" data-i="' + i + '">' +
+    const toneCls = (it.tone === 'blue' || it.tone === 'rose') ? (' tone-' + it.tone) : '';
+    return '<button type="button" class="menu-item' + (it.danger ? ' danger' : '') + toneCls + '" data-i="' + i + '">' +
       icon(iconName(it.icon)) + '<span class="menu-label">' + esc(it.label || '') + '</span></button>';
   }).join('');
   el.innerHTML = html || tr('<div class="menu-empty">无可用操作</div>');

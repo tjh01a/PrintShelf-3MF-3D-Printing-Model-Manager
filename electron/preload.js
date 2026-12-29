@@ -35,6 +35,14 @@ const METHODS = [
   'monitorHistory', 'monitorChart', 'monitorLatest', 'monitorStatus', 'monitorClear', 'notifyTest',
   'filamentsList', 'filamentCreate', 'filamentUpdate', 'filamentRemove', 'filamentSetDefault',
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
+  'workshopList', 'workshopCreate', 'workshopUpdate', 'workshopRemove',
+  'workshopPickImage', 'workshopSaveImageData', 'workshopPick3mf', 'workshopInspect3mf',
+  'workshopImportBenchmark', 'workshopOpenBenchmark', 'workshopImportToFilaments',
+  'workshopExportPresetJson', 'workshopApplyPresetTo3mf', 'workshopApplyFilamentTo3mf', 'workshopExportPackage', 'workshopImportPackage',
+  'workshopSetProfile', 'workshopCloudConfig', 'workshopCloudTest',
+  'workshopCloudList', 'workshopCloudPublish', 'workshopCloudDownload', 'workshopCloudImportById',
+  'workshopCloudVote', 'workshopCloudLike', 'workshopCloudReport',
+  'workshopCloudAdminVerify', 'workshopCloudAdminManage',
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
   'modelCost', 'modelPlateThumbs', 'modelsCosts', 'modelSetFilaments',
@@ -60,7 +68,7 @@ const EVENTS = [
   'sliced:progress', 'sliced:changed', 'farm:event',
   'u1:progress', 'u1:log', 'u1:cancelled',
   'printers:update', 'printers:changed', 'printers:notify',
-  'receipts:changed', 'filaments:changed', 'stock:changed', 'img:progress', 'img:changed',
+  'receipts:changed', 'filaments:changed', 'workshop:changed', 'workshop:deeplink', 'stock:changed', 'img:progress', 'img:changed',
   'update:progress',
 ];
 
