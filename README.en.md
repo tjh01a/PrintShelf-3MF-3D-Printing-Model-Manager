@@ -1,84 +1,97 @@
 > English | [简体中文](README.md)
 
+<div align="center">
+
 # PrintShelf · 3MF Model Manager
 
-**Turn the 3MF / STL / GLB files already on your PC into a searchable, visual model library — share filament & process presets in the Print Workshop, send files straight to your slicer, and run a small print farm while you're at it.**
+**Turn the 3MF / STL / GLB files scattered on your PC into a searchable, grouped, glowing visual library — share filament & process presets in the Print Workshop, hand off straight to your slicer, and run a small print farm.**
 
-Windows 10/11 · Local-first · Core features work offline · [Print Workshop Web](https://printshelf-dn4.pages.dev) · [MIT License](LICENSE)
+[![Release](https://img.shields.io/github/v/release/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager?color=4f46e5&label=Release)](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6)](#download)
+[![Local-First](https://img.shields.io/badge/Data-Local--First-10b981)](#where-your-data-lives)
+[![License](https://img.shields.io/badge/License-MIT-64748b)](LICENSE)
+
+[📥 Download v1.7.0](https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager/releases/latest) · [🌐 Print Workshop Web](https://printshelf-dn4.pages.dev) · [✨ Highlights](#highlights) · [📸 Screenshots](#screenshots-v170)
+
+</div>
 
 ![PrintShelf v1.7.0 main window](docs/screenshots/73-主界面-1.7.0.png)
 
 ## What it does
 
-Your `.3mf`, `.stl` and `.glb` files are scattered across Downloads, external drives and the desktop, with names only you can decode.
-PrintShelf scans them into one visual library with glowing category halos, model grouping, thumbnails, search, and one-click hand-off to Bambu Studio, OrcaSlicer, Snapmaker Orca or Creality Print.
+Your `.3mf`, `.stl` and `.glb` files live in Downloads, external drives and the desktop under cryptic names.
+PrintShelf scans them into one visual library with glowing category halos, multi-version model grouping, instant search, and one-click hand-off to **Bambu Studio, OrcaSlicer, Snapmaker Orca or Creality Print**.
 
-Found a great filament or print profile? Right-click any model card to extract a **Preset Card** or **Filament Card**, long-press & drag to flip in 3D and publish to the **Print Workshop** cloud plaza — or click a card on the [web showcase](https://printshelf-dn4.pages.dev) to import it via `printshelf://`.
+Found a dialed-in filament or print profile? **Right-click any 3MF card** to extract a Preset or Filament card, **long-press & drag to flip it in 3D** and publish to the **Print Workshop** cloud plaza — or grab community cards from the [web showcase](https://printshelf-dn4.pages.dev) via `printshelf://`.
 
-Once the collection and the printers grow, switch to the **3D Print Farm** workspace from the top-left corner: batch-slice models, keep sliced output in one place, assign jobs per machine and watch the fleet from a single screen.
+Once the printers pile up, switch to the **3D Print Farm** workspace from the top-left corner for headless batch slicing, fleet monitoring and job assignment.
 
-Your library index, thumbnails, notes and settings stay on your machine; original 3MF / STL / GLB files are never rewritten. Only the optional **Print Workshop** cloud plaza talks to the network.
+> **Local-first**: your library index, thumbnails, notes and settings stay on your PC; original 3MF / STL / GLB files are never modified. Only the optional **Print Workshop** cloud plaza connects to the internet.
 
-## What's new lately
+---
 
-- **1.7.0 · Print Workshop, 3D Card Drag, Thanos Snap FX & Full Audit Hardening**:
-  - **Print Workshop**: new module under Devices for **Filament**, **Preset** (3MF diff extractor) and **Benchmark** cards, backed by a free Supabase cloud plaza and standalone website (`printshelf-dn4.pages.dev`) with `printshelf://` deep-link import.
-  - **Maker ID & My Uploads**: claim a Chinese/English/numeric Maker ID to publish, upvote/downvote, browse My Uploads and delete your own cards.
-  - **3D Card Drag & Thanos Snap Disintegration**: long-press a local card to flip 360° and reveal its printer-specific SVG card back; drag up to publish or drag down for a pixel disintegration effect with 5-second undo.
-  - **Category Glow & Cleaner Cards**: soft glowing category borders replace the left stripe by default (switchable in Settings → Appearance); card size/date/plate labels are hidden by default.
-  - **Model Grouping & Quick Extract**: group related models by name & file size similarity, drag-to-merge groups, and right-click any card to extract a Preset or Filament card.
-  - **Audit & Hardening**: fixed `openPaths` slicer handoff, multi-slot 3MF contamination, Escape handling, SVG stroke bleed, website XSS/HTTP 416, NSIS `HKLM` protocol registration, column-level Supabase security (hiding `device_token`), write-queue/corrupt-JSON recovery, and Thanos Snap / grid rendering performance.
-- **1.6.1 · Folders/drive switcher, sidebar visibility & settings audit fixes**.
-- **1.6.0 · Multi-plate hover split preview, native GLB support, Creality conversion & receipts ledger upgrade**.
-- **1.5.3 · Sync thumbnail preload before card fly-in & complete English localization**.
-- **1.5.2 · Bambu send presets (BETA), U1 remote screen, proxy bypass & simplified dedup UI**.
-- **1.5.1 · Feel**: bouncy detail card, long-press multi-select, smooth inertial scrolling.
-- **1.5.0 · Print Farm workspace (Beta)**: live fleet wall, headless batch slicing, sliced-output library and named presets.
+## Highlights
+
+| Feature | Description |
+| --- | --- |
+| 🧩 **Print Workshop & Cloud Plaza** | Filament, Preset (auto-diffed from 3MF), and Benchmark cards backed by a free Supabase cloud plaza and standalone website (`printshelf-dn4.pages.dev`) with `printshelf://` deep-link import. Claim a Maker ID (CN/EN/digits) to upload, upvote/downvote, manage My Uploads and delete your own cards. |
+| 🃏 **3D Card Drag & Thanos Snap FX** | Long-press any local card to flip 360° and reveal its **printer-specific SVG card back** & brand stamps. Drag up to publish, or drag down for a pixel **Thanos Snap disintegration** with 5-second undo. |
+| ⚡ **Right-Click Quick Extract** | Right-click any 3MF card to extract a **Preset Card** or **Filament Card** (choose slot on multi-color 3MFs), and inject cards back into any 3MF in your library. |
+| ✨ **Category Glow & Cleaner Cards** | Soft glowing category borders replace the left stripe by default (switchable in Settings → Appearance). File size / timestamp / plate count labels default to hidden for a cleaner wall. |
+| 🗂️ **Model Grouping & Drag-Merge** | Groups multi-version exports by name & file size similarity (`3 versions` badge), switch versions in the detail panel, and drag cards together to merge groups. |
+| 🎨 **3MF / STL / GLB Local Previews** | Native `.3mf`, `.stl` and `.glb` scanning with offline 3D thumbnail rendering, multi-plate hover split preview, drive/folder grouping and customizable sidebar visibility. |
+| 💰 **Filament Stock & Print Receipts** | Auto-backfilled measured grams, low-stock alerts, 6-category failure filters, weekly report and automatic stock deduction. |
+| 🏭 **Device Center & 3D Print Farm** | Auto-discovers Bambu / Snapmaker / Creality / Anycubic / FlashForge / OctoPrint / Moonraker; live camera, speed/fan/light/E-stop, Bambu send presets & safety lock, Creality conversion, batch slicing and fleet dispatch. |
+
+---
 
 ## Screenshots (v1.7.0)
+
+### Main Library · Light & Dark Themes
 
 | Light theme · Category halos & clean cards | Dark theme · Glowing borders |
 | --- | --- |
 | ![Main window](docs/screenshots/73-主界面-1.7.0.png) | ![Dark theme](docs/screenshots/74-深色主题-1.7.0.png) |
 
-| Print Workshop · Cloud plaza & cards | Device Center control panel |
+### Print Workshop · 3D Card & Cloud Plaza
+
+| Print Workshop · Cloud plaza & cards | 3D card flip back · Drop up to upload / down to delete |
 | --- | --- |
-| ![Print Workshop](docs/screenshots/75-打印工坊-1.7.0.png) | ![Device Center](docs/screenshots/76-设备中心-1.7.0.png) |
+| ![Print Workshop](docs/screenshots/75-打印工坊-1.7.0.png) | ![3D Card Back](docs/screenshots/85-卡牌背面设计-1.7.0.png) |
 
-| 3D Print Farm workspace (Beta) | Settings · Sidebar visibility & appearance |
+### Grouping · Quick Extract · Details & Settings
+
+| Model grouping · Stacked multi-versions | Context menu · Extract Preset / Filament card |
 | --- | --- |
-| ![Farm workspace](docs/screenshots/77-农场工作台-1.7.0.png) | ![Settings](docs/screenshots/78-设置-外观与动效-1.7.0.png) |
+| ![Model grouping](docs/screenshots/79-模型归组-1.7.0.png) | ![Context menu](docs/screenshots/80-右键提取卡片菜单-1.7.0.png) |
 
-## What you get
+| Detail panel · Version switcher & passport | Settings · Sidebar visibility & updater |
+| --- | --- |
+| ![Detail panel](docs/screenshots/82-卡片详情与成本-1.7.0.png) | ![Settings](docs/screenshots/78-设置-外观与动效-1.7.0.png) |
 
-**Library**
+### Receipts · Filaments · Devices & Farm
 
-- **See everything at a glance**: `.3mf` plus native `.stl` (3D previews rendered locally), grid / list, size mosaic, fly-in motion, search, filters and sorting.
-- **Drag to organize**: drop a card onto a category or tag in the sidebar; keyword-based auto-classification rules with an unmatched reminder.
-- **Duplicates and variants stay out of the way**: byte-identical files merge into one record; recolored, scaled or re-exported versions are grouped by geometric fingerprint.
-- **Find models faster**: natural-language search ("green box printed last month"), search by image, advanced filters by filament / plate count / size / print state — and a search box inside Settings.
-- **Damaged files have a home**: retry parsing, attempt a repair, quarantine, or send to the Recycle Bin instead of leaving a dead placeholder.
-- **Costs add up**: grams, plate count, colour share and cost on the detail panel; filament inventory and receipts that deduct stock automatically.
+| Print receipts · Failure filters & weekly report | Filament inventory · Low-stock alerts |
+| --- | --- |
+| ![Print receipts](docs/screenshots/84-打印回执-1.7.0.png) | ![Filament inventory](docs/screenshots/83-耗材管理-1.7.0.png) |
 
-**Slicing and printing**
+| Device Center · Multi-brand control panel | 3D Print Farm workspace (Beta) |
+| --- | --- |
+| ![Device Center](docs/screenshots/76-设备中心-1.7.0.png) | ![Farm workspace](docs/screenshots/77-农场工作台-1.7.0.png) |
 
-- **Open in your slicer**: configure Bambu Studio, OrcaSlicer or Snapmaker Orca and open a model right from its card, with per-format defaults.
-- **Sliced models library**: `.gcode` / `.gcode.3mf` stay under "Sliced Models" with slicer, plate count, grams and estimated time; hover to list only compatible printers and upload + start in one click.
-- **Print Farm workspace (Beta)**: extract machine + filament + process settings from an already-sliced G-code into a named preset; pick models and copies, choose "one plate per model" or "arrange several on one plate", and batch-slice headlessly. Output lands in the Sliced Output tab, where you multi-select and assign to matching machines; idle printers start immediately, busy ones queue, and the next plate starts after you confirm the bed is clear.
-- **Print receipts**: status, time, material, cost and temperature history; filter receipts by success / failure.
+---
 
-**Devices**
+## What's new lately
 
-- **LAN Device Center**: auto-discover Bambu, Snapmaker, Anycubic, Creality, FlashForge, OctoPrint and Moonraker; live camera, four-toolhead / AMS temperatures, progress and remaining time.
-- **Controls that actually control**: speed, fan, light, home / lift, emergency stop, on-board file browser and start, drag-and-drop file sending, Klipper macros and object exclusion, camera snapshot.
-- **Always-on monitor bar**: printing machines stay pinned at the top of the main window.
-- **Optional extras**: model health check / optimization and Bambu-to-Snapmaker U1 3MF conversion, all local.
+- **1.7.0 · Print Workshop, 3D Card Drag, Thanos Snap FX & Full Audit Hardening** — Print Workshop module, Supabase cloud plaza + website (`printshelf-dn4.pages.dev`), `printshelf://` deep links, Maker ID, 3D printer-specific SVG card back, Thanos Snap disintegration with undo, category glow, model grouping, right-click quick extract, column-level Supabase security (hiding `device_token`), write-queue & corrupt-JSON recovery, and rendering performance upgrades.
+- **1.6.1 · Folders/drive switcher, sidebar visibility & settings audit fixes.**
+- **1.6.0 · Multi-plate hover split preview, native GLB support, Creality conversion & receipts upgrade.**
+- **1.5.3 · Sync thumbnail preload before card fly-in & complete English localization.**
+- **1.5.2 · Bambu send presets (BETA), safety lock, U1 remote screen & proxy bypass.**
+- **1.5.1 · Bouncy detail card, long-press multi-select & smooth inertial scrolling.**
+- **1.5.0 · 3D Print Farm workspace (Beta), autostart & close-to-tray.**
 
-**Other**
-
-- **Autostart / tray**: launch at login, start minimized to tray, keep running when the window is closed.
-- **In-app updates**: check, download and install from Settings → About, then reopen automatically. Uninstalling removes only the program; the `data/` folder and your original model files are left untouched.
-- **Chinese / English UI**: switch in the onboarding wizard or Settings; the whole app follows.
+---
 
 ## Download
 
@@ -87,52 +100,31 @@ Get the latest build (**v1.7.0**) from [Releases](https://github.com/tjh01a/Prin
 - **Installer**: `3MF-Model-Manager-1.7.0-setup.exe` — run it and follow the wizard (registers `printshelf://` protocol).
 - **Portable**: `3MF-Model-Manager-1.7.0-portable.zip` — unzip to a permanent folder and run `3MF模型管理器.exe`.
 
-> Release asset names are ASCII for GitHub compatibility. The app name, window title and shortcut remain Chinese.
+> Builds are unsigned; if Windows SmartScreen appears on first launch, click **More info → Run anyway**.
 
 ## First launch
 
-1. **Choose a folder containing your model files** (required). A dedicated model folder is recommended; avoid scanning a whole drive.
-2. **Start scanning**. The first scan takes longer; later scans are incremental.
-3. **Enter the library**. Slicer, default filament and printers are optional; you can configure them later.
+1. **Choose a folder containing your model files** (required). A dedicated model folder is recommended; avoid scanning an entire drive.
+2. **Start scanning**. Later scans are incremental.
+3. **Enter the library**. Slicer, default filament, printers and Maker ID are all optional.
 
-The onboarding wizard has a **中 / EN** switch in the top-right corner. Choosing English makes the rest of the wizard and the whole app English; after the reload it resumes on the same step.
+Use the **中 / EN** switch in the top-right corner of the onboarding wizard or Settings to toggle Chinese / English.
 
 ## Where your data lives
 
-By default: `data/` next to the app. If installed in a read-only location such as `Program Files`, it falls back to the user data directory.
-To back up or move to another PC, copy the whole `data/` folder. Uninstalling removes only the program itself; the index, thumbnails in `data/`, and your original model files are left untouched.
+By default: `data/` next to the app (or user data directory if installed read-only such as `Program Files`).
+Copy `data/` to back up or migrate; uninstalling never touches `data/` or your original model files.
 
 ## Run from source
 
-Windows 10/11 + Node.js 20+:
+Requires Windows 10/11 + Node.js 20+:
 
 ```bash
 npm install
 npm start
-```
-
-Full self-test:
-
-```bash
-npm run selftest
-```
-
-Build:
-
-```bash
+npm run selftest && npm run test:ui
 npm run setup:rebuild
 ```
-
-## More
-
-- 1.4.0 release notes: [docs/46-PrintShelf-1.4.0-发布说明.md](docs/46-PrintShelf-1.4.0-发布说明.md)
-- Thumbnail fill and global fly-in: [docs/45-PrintShelf-缩略图占满与全局飞入实现说明.md](docs/45-PrintShelf-缩略图占满与全局飞入实现说明.md)
-- Print Farm, STL and motion design: [docs/44-PrintShelf-打印农场工作台与STL及动效增强计划书.md](docs/44-PrintShelf-打印农场工作台与STL及动效增强计划书.md)
-- Size mosaic and fly-in: [docs/42-PrintShelf-卡片大小拼贴与飞入动画计划书.md](docs/42-PrintShelf-卡片大小拼贴与飞入动画计划书.md) · [docs/43-implementation](docs/43-PrintShelf-卡片大小拼贴与飞入动画实现说明.md)
-- Implementation guide: [docs/09-实现说明书.md](docs/09-实现说明书.md)
-- First launch and distribution: [docs/16-首次启动向导与分发.md](docs/16-首次启动向导与分发.md)
-- i18n and English release plan: [docs/21-国际化与英文发布计划书.md](docs/21-国际化与英文发布计划书.md)
-- Handoff and architecture rules: [HANDOFF.md](HANDOFF.md)
 
 ## License
 
