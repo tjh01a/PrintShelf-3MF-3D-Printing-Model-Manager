@@ -126,7 +126,7 @@ const ws = {
   votes: loadVotesMap(),
   stats: { total: 0, filament: 0, preset: 0, benchmark: 0 },
   authorProfile: { nickname: '', deviceToken: '' },
-  cloudStatus: { configured: false, usingDefault: false, provider: 'supabase', url: '', websiteUrl: 'https://printshelf.pages.dev' },
+  cloudStatus: { configured: false, usingDefault: false, provider: 'supabase', url: '', websiteUrl: 'https://printshelf-dn4.pages.dev' },
   cloudItems: [],
   cloudPage: 1,
   cloudHasMore: false,
@@ -1700,7 +1700,7 @@ function onRootClick(e) {
     }
     if (op === 'website') {
       if (e.shiftKey) { openCloudConfigModal(); return; }
-      const url = (ws.cloudStatus && ws.cloudStatus.websiteUrl) || 'https://printshelf.pages.dev';
+      const url = (ws.cloudStatus && ws.cloudStatus.websiteUrl) || 'https://printshelf-dn4.pages.dev';
       api.openExternal(url).catch(() => {});
       return;
     }

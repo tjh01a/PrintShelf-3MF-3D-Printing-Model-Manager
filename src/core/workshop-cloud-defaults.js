@@ -15,7 +15,7 @@ const pkg = (() => {
 const CLOUD_DEFAULTS = {
   CLOUD_URL: 'https://diulxmpqfzwqjnqgypzg.supabase.co',
   CLOUD_ANON_KEY: 'sb_publishable_924BSK7Rgzl6FNqXkxtRbA_53r89Znp',
-  WEBSITE_URL: 'https://printshelf.pages.dev',
+  WEBSITE_URL: 'https://printshelf-dn4.pages.dev',
   GITHUB_REPO: 'tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',
   CLIENT_TAG: 'PrintShelf/' + String(pkg.version || '1.6.1'),
 };

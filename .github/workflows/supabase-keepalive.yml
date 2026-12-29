@@ -12,8 +12,10 @@ jobs:
     steps:
       - name: Ping Supabase Workshop REST API
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          # 仅使用公开只读/限流连接地址（与 website/config.js 一致，不含任何私密密钥）；
+          # 若仓库配置了同名的 Actions Secret 则优先使用 Secret。
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://diulxmpqfzwqjnqgypzg.supabase.co' }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'sb_publishable_924BSK7Rgzl6FNqXkxtRbA_53r89Znp' }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
             echo "Secrets SUPABASE_URL / SUPABASE_ANON_KEY 尚未配置，跳过本次保活。"
