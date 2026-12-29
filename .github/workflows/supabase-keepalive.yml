@@ -6,9 +6,14 @@ on:
     - cron: '0 4 */3 * *'
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 避免他人 Fork 仓库在未配置自有 Secret 时替上游保活
+    if: github.repository == 'tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Ping Supabase Workshop REST API
         env:
@@ -22,10 +27,21 @@ jobs:
             exit 0
           fi
           URL="${SUPABASE_URL%/}/rest/v1/workshop_cards?select=id&limit=1"
-          CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+          AUTH_ARGS=()
+          case "$SUPABASE_ANON_KEY" in
+            sb_publishable_*) ;;
+            *) AUTH_ARGS=(-H "Authorization: Bearer $SUPABASE_ANON_KEY") ;;
+          esac
+          BODY_FILE=$(mktemp)
+          CODE=$(curl -sS --connect-timeout 15 --max-time 30 --retry 2 --retry-delay 5 \
+            -o "$BODY_FILE" -w "%{http_code}" \
             -H "apikey: $SUPABASE_ANON_KEY" \
+            "${AUTH_ARGS[@]}" \
             "$URL")
           echo "Supabase keep-alive HTTP $CODE"
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            cat "$BODY_FILE" >&2 || true
+            rm -f "$BODY_FILE"
             exit 1
           fi
+          rm -f "$BODY_FILE"

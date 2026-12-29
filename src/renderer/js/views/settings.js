@@ -446,6 +446,7 @@ function renderAppearance() {
   const density = ui.density || 'comfortable';
   const showStats = ui.showStats !== false;
   const showCardMeta = ui.showCardMeta === true;
+  const cardCatStyle = ui.cardCatStyle === 'stripe' ? 'stripe' : 'glow';
   const collapsed = !!ui.sidebarCollapsed;
   const iconSet = ui.iconSet === 'legacy' ? 'legacy' : 'lucide';
   const motion = ['full', 'reduced', 'off'].indexOf(ui.motionLevel) >= 0 ? ui.motionLevel : 'full';
@@ -469,7 +470,7 @@ function renderAppearance() {
     ['folders', tr('目录')],
   ].map(([k, lbl]) => sw(lbl, !sbHidden[k], 'data-sb-vis="' + esc(k) + '"')).join('');
   const sbItemToggles = [
-    ['workshop', tr('创意工坊')],
+    ['workshop', tr('打印工坊')],
     ['favorites', tr('收藏')],
     ['recentOpened', tr('最近打开')],
     ['sliced', tr('切片模型')],
@@ -498,7 +499,11 @@ function renderAppearance() {
           '<input class="input" type="range" min="0" max="100" step="5" data-bind="ui.cardDepth" data-kind="number" value="' + esc(depth) + '">' +
           '<span class="card-depth-preview" aria-hidden="true"></span>' +
         '</span>',
-        tr('往右拖卡片底色更深；深色主题下是让卡片更亮'))
+        tr('往右拖卡片底色更深；深色主题下是让卡片更亮')) +
+      field(tr('卡片分类装饰'), '<select class="select" data-bind="ui.cardCatStyle" data-kind="string">' +
+        opt('glow', tr('四周光晕（默认）'), cardCatStyle) +
+        opt('stripe', tr('左侧色条（经典）'), cardCatStyle) + '</select>',
+        tr('有分类的模型卡默认以四周对应颜色光晕标识，可随时切回经典左侧色条'))
     ) +
     row(
       sw(tr('显示统计条'), showStats, 'data-bind="ui.showStats" data-kind="bool"') +
@@ -1172,7 +1177,7 @@ function applySettingsFilter() {
   }
   // 不是 .settings-section 的直接子块（少数页面这样写）也一起过滤
   for (const child of Array.from(c.children)) {
-    if (child.classList.contains('settings-section')) continue;
+    if (child.classList.contains('settings-section') || child.id === 'settings-search-empty') continue;
     if (!kw) { child.hidden = false; continue; }
     const hit = child.textContent.toLowerCase().includes(kw);
     child.hidden = !hit;
@@ -1270,6 +1275,8 @@ function applyUI(key, value) {
     applyCardDepth(value);
   } else if (key === 'showCardMeta') {
     root.dataset.cardMeta = value === true ? 'on' : 'off';
+  } else if (key === 'cardCatStyle') {
+    root.dataset.cardCatStyle = value === 'stripe' ? 'stripe' : 'glow';
   } else if (key === 'sizeMosaic' || key === 'sizeMosaicMetric') {
     if (key === 'sizeMosaic') {
       applyMosaic(value === true);
@@ -1929,8 +1936,36 @@ async function updateSidebarVis(key, visible) {
   if (visible) delete next[key];
   else next[key] = true;
   const ok = await updateSettings({ ui: { sidebarHidden: next } });
-  if (ok) emitRefresh('settings');
-  else if (currentTab === 'appearance') renderContent();
+  if (ok) {
+    if (!visible) {
+      // 隐藏了当前正在浏览/筛选的侧栏入口或整组时，自动切回「全部模型」并清掉对应筛选，避免停在幽灵视图
+      if ((key === 'devices' || key === 'workshop') && state.workshopOpen) {
+        window.dispatchEvent(new CustomEvent('shelf:leave-workshop'));
+      }
+      if ((key === 'devices' || key === 'devices-hub') && state.deviceHubOpen) {
+        window.dispatchEvent(new CustomEvent('shelf:leave-device-hub'));
+      }
+      const GROUP_SMARTS = {
+        library: ['favorites', 'recentOpened', 'sliced'],
+        quality: ['duplicates', 'variants', 'broken'],
+        cost: ['printed'],
+      };
+      const q = { ...(state.query || {}) };
+      let qChanged = false;
+      const hiddenSmarts = GROUP_SMARTS[key] || [key];
+      if (q.smart && q.smart !== 'all' && hiddenSmarts.includes(q.smart)) {
+        q.smart = 'all';
+        qChanged = true;
+      }
+      if (key === 'categories' && q.categoryId) { q.categoryId = null; qChanged = true; }
+      if (key === 'tags' && q.tagIds && q.tagIds.length) { q.tagIds = []; qChanged = true; }
+      if (key === 'folders' && (q.folderId || q.drive)) { q.folderId = null; q.drive = null; qChanged = true; }
+      if (qChanged) setState({ query: q }, 'query');
+    }
+    emitRefresh('settings');
+  } else if (currentTab === 'appearance') {
+    renderContent();
+  }
 }
 
 async function updateU1Vis(key, checked) {
@@ -2131,6 +2166,11 @@ export function openSettings(tab) {
 export function closeSettings() {
   const panel = el('settings-panel');
   if (panel) panel.hidden = true;
+  settingsSearchKw = '';
+  const searchInp = el('settings-search');
+  if (searchInp) searchInp.value = '';
+  const countEl = el('settings-search-count');
+  if (countEl) { countEl.hidden = true; countEl.textContent = ''; }
   setState({ settingsOpen: false });
 }
 

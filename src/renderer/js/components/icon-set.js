@@ -14,6 +14,9 @@ import { t as tr } from '../i18n.js';
 
 const LUCIDE_PATHS = {
   "i-grid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />",
+  "i-model-stack": "<rect x=\"3\" y=\"8\" width=\"13\" height=\"13\" rx=\"2\" /><path d=\"M7 8V5.5A2 2 0 0 1 9 3.5h9a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2h-2\" /><path d=\"M7 13h5\" /><path d=\"M7 16.5h3\" />",
+  "i-card-preset": "<rect x=\"3\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\" /><path d=\"M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8\" /><path d=\"M6.5 9h7\" /><path d=\"M11.5 7.2v3.6\" /><path d=\"M6.5 15h7\" /><path d=\"M8.5 13.2v3.6\" />",
+  "i-card-filament": "<rect x=\"3\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\" /><path d=\"M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8\" /><circle cx=\"10\" cy=\"11.5\" r=\"3.4\" /><circle cx=\"10\" cy=\"11.5\" r=\"0.8\" fill=\"currentColor\" /><path d=\"M10 15h4\" />",
   "i-list": "<path d=\"M3 5h.01\" /> <path d=\"M3 12h.01\" /> <path d=\"M3 19h.01\" /> <path d=\"M8 5h13\" /> <path d=\"M8 12h13\" /> <path d=\"M8 19h13\" />",
   "i-search": "<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />",
   "i-plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />",
@@ -75,6 +78,9 @@ const LUCIDE_PATHS = {
 
 const LEGACY_PATHS = {
   "i-grid": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/>",
+  "i-model-stack": "<rect x=\"3\" y=\"8\" width=\"13\" height=\"13\" rx=\"2\" /><path d=\"M7 8V5.5A2 2 0 0 1 9 3.5h9a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2h-2\" /><path d=\"M7 13h5\" /><path d=\"M7 16.5h3\" />",
+  "i-card-preset": "<rect x=\"3\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\" /><path d=\"M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8\" /><path d=\"M6.5 9h7\" /><path d=\"M11.5 7.2v3.6\" /><path d=\"M6.5 15h7\" /><path d=\"M8.5 13.2v3.6\" />",
+  "i-card-filament": "<rect x=\"3\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\" /><path d=\"M17 6.2l2.6.9a1.6 1.6 0 0 1 1 2l-3.1 9.5a1.6 1.6 0 0 1-.5.8\" /><circle cx=\"10\" cy=\"11.5\" r=\"3.4\" /><circle cx=\"10\" cy=\"11.5\" r=\"0.8\" fill=\"currentColor\" /><path d=\"M10 15h4\" />",
   "i-list": "<path d=\"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01\"/>",
   "i-search": "<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/>",
   "i-plus": "<path d=\"M12 5v14M5 12h14\"/>",

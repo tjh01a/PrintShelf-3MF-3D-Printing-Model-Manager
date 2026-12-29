@@ -34,7 +34,7 @@ const SMART_VIEWS = [
 const ACTION_VIEWS = [
   { key: 'devices', label: tr('设备中心'), icon: 'i-printer', group: 'devices', act: 'open-device-hub',
     title: tr('局域网发现、连接打印机与打印监控') },
-  { key: 'workshop', label: tr('创意工坊'), icon: 'i-sparkle', group: 'devices', act: 'open-workshop',
+  { key: 'workshop', label: tr('打印工坊'), icon: 'i-sparkle', group: 'devices', act: 'open-workshop',
     title: tr('耗材卡、3MF 修改参数卡与标准测试件（本地与云端广场）') },
   { key: 'filaments', label: tr('耗材管理'), icon: 'i-box', group: 'cost', act: 'open-filaments',
     title: tr('管理耗材库存（真正拥有的）与耗材库（选购参考）') },
@@ -81,8 +81,9 @@ function renderLibrary() {
   const counts = state.smartCounts || {};
   const q = state.query || {};
   const hiddenMap = sidebarHiddenMap();
-  // 分类 / 标签 / 目录 / 盘符是侧栏的另一种主选择，选中时不再把「全部模型」也点亮。
-  const hasNavFilter = !!(q.categoryId || (q.tagIds && q.tagIds.length) || q.folderId || q.drive);
+  const inSubApp = !!(state.deviceHubOpen || state.workshopOpen);
+  // 分类 / 标签 / 目录 / 盘符 / 独立子应用是侧栏的另一种主选择，选中时不再把「全部模型」也点亮。
+  const hasNavFilter = inSubApp || !!(q.categoryId || (q.tagIds && q.tagIds.length) || q.folderId || q.drive);
   let html = '';
   for (const g of GROUPS) {
     if (hiddenMap[g.key]) continue;
@@ -117,12 +118,13 @@ function renderCategories() {
   const nav = qs('#nav-categories');
   if (!nav) return;
   const byCat = (state.stats && state.stats.byCategory) || (state.facets && state.facets.byCategory) || {};
+  const inSubApp = !!(state.deviceHubOpen || state.workshopOpen);
   // 一次性动效标记：投放成功后让对应分类弹一下（重渲染会丢掉 class，所以借 state 传递）
   const flash = state.flashCategory;
   if (flash) state.flashCategory = null;
   let html = '';
   for (const c of (state.categories || [])) {
-    const on = state.query.categoryId === c.id ? ' active' : '';
+    const on = !inSubApp && state.query.categoryId === c.id ? ' active' : '';
     const pop = flash === c.id ? ' just-dropped' : '';
     html += '<button class="nav-item cat-item' + on + pop + '" data-cat="' + escapeHtml(c.id) +
       '" data-context="category" title="' + escapeHtml(c.name) + tr('（可把模型拖到这里）">') +
@@ -138,7 +140,8 @@ function renderCategories() {
 function renderTags() {
   const nav = qs('#nav-tags');
   if (!nav) return;
-  const sel = state.query.tagIds || [];
+  const inSubApp = !!(state.deviceHubOpen || state.workshopOpen);
+  const sel = inSubApp ? [] : (state.query.tagIds || []);
   let html = '';
   for (const t of (state.tags || [])) {
     const on = sel.includes(t.id) ? ' active' : '';
@@ -179,13 +182,15 @@ function renderFolders() {
     groups.get(drv).push(f);
   }
   const multiDrive = groups.size > 1;
+  const inSubApp = !!(state.deviceHubOpen || state.workshopOpen);
   let html = '';
   for (const [drv, list] of groups.entries()) {
     const drvCount = (byDrive[drv] != null)
       ? byDrive[drv]
       : list.reduce((sum, f) => sum + (byFolder[f.id] || 0), 0);
-    if (multiDrive && /^[A-Z]:$/.test(drv)) {
-      const drvOn = q.drive && String(q.drive).toUpperCase() === drv ? ' active' : '';
+    const hasDriveHeader = multiDrive && /^[A-Z]:$/.test(drv);
+    if (hasDriveHeader) {
+      const drvOn = !inSubApp && q.drive && String(q.drive).toUpperCase() === drv ? ' active' : '';
       html += '<button class="nav-item nav-drive-head' + drvOn + '" data-drive="' + escapeHtml(drv) +
         '" title="' + escapeHtml(tr('查看 {d} 盘下全部模型', { d: drv })) + '">' +
         icon('i-folder') +
@@ -193,10 +198,10 @@ function renderFolders() {
         '<span class="nav-count">' + drvCount + '</span></button>';
     }
     for (const f of list) {
-      const on = q.folderId === f.id ? ' active' : '';
+      const on = !inSubApp && q.folderId === f.id ? ' active' : '';
       const label = shortFolderLabel(f.path);
       const count = byFolder[f.id] || 0;
-      html += '<button class="nav-item' + (multiDrive ? ' nav-folder-sub' : '') + on +
+      html += '<button class="nav-item' + (hasDriveHeader ? ' nav-folder-sub' : '') + on +
         '" data-folder="' + escapeHtml(f.id) + '" data-context="folder" title="' + escapeHtml(f.path) + '">' +
         icon('i-folder-open') +
         '<span class="nav-label">' + escapeHtml(label) + '</span>' +
@@ -221,7 +226,7 @@ export function renderSidebar() {
     s.byCategory || {},
     s.byFolder || {},
     s.byDrive || {},
-    q.smart, q.categoryId, q.tagIds, q.folderId, q.drive, !!state.deviceHubOpen,
+    q.smart, q.categoryId, q.tagIds, q.folderId, q.drive, !!state.deviceHubOpen, !!state.workshopOpen,
   ]);
   const lib = qs('#nav-library');
   // flashCategory 是一次性动效标记：它强制重渲染，但不写进签名，避免下次平白多刷一轮
@@ -619,10 +624,23 @@ async function removeFolderFromSidebar(id, p) {
   try {
     await api.folderRemove(id);
     const list = await api.folders().catch(() => []);
-    const patch = { folders: Array.isArray(list) ? list : [] };
-    if (state.query && state.query.folderId === id) {
-      patch.query = { ...state.query, folderId: null };
+    const nextFolders = Array.isArray(list) ? list : [];
+    const patch = { folders: nextFolders };
+    const nextQ = state.query ? { ...state.query } : null;
+    let qChanged = false;
+    if (nextQ && nextQ.folderId === id) {
+      nextQ.folderId = null;
+      qChanged = true;
     }
+    if (nextQ && nextQ.drive) {
+      const drvUpper = String(nextQ.drive).toUpperCase();
+      const stillHasDrive = nextFolders.some((f) => f && driveOfPath(f.path) === drvUpper);
+      if (!stillHasDrive) {
+        nextQ.drive = null;
+        qChanged = true;
+      }
+    }
+    if (qChanged) patch.query = nextQ;
     setState(patch, 'folders');
     renderSidebar();
     emitToast('success', tr('已移除目录'));

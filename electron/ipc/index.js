@@ -637,13 +637,18 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       fs.writeFileSync(r.filePath, exp.content, 'utf8');
       return { ok: true, path: r.filePath };
     },
-    workshopApplyPresetTo3mf: (id, src3mfPath, opts) => services.workshopApplyPresetTo3mf(id, src3mfPath, opts || {}),
-    workshopApplyFilamentTo3mf: (id, src3mfPath, opts) => services.workshopApplyFilamentTo3mf(id, src3mfPath, opts || {}),
+    workshopApplyPresetTo3mf: (id, src3mfPath, opts) => services.workshopApplyPresetTo3mf(id, src3mfPath, {
+      openAfter: !!(opts && opts.openAfter),
+    }),
+    workshopApplyFilamentTo3mf: (id, src3mfPath, opts) => services.workshopApplyFilamentTo3mf(id, src3mfPath, {
+      slotScope: (opts && opts.slotScope === 'all') ? 'all' : 'first',
+      openAfter: !!(opts && opts.openAfter),
+    }),
     workshopExportPackage: async (id) => {
       const card = services.workshop.get(id);
       const base = U.safeFileName((card && card.name) || 'workshop-card');
       const r = await dialog.showSaveDialog(win(), {
-        title: '导出创意工坊分享包',
+        title: '导出打印工坊分享包',
         defaultPath: path.join(require('os').homedir(), 'Desktop', base + '.pscard.zip'),
         filters: [{ name: 'PrintShelf 卡片分享包', extensions: ['zip'] }],
       });
@@ -652,7 +657,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     },
     workshopImportPackage: async () => {
       const r = await dialog.showOpenDialog(win(), {
-        title: '导入创意工坊分享包 (.pscard.zip)',
+        title: '导入打印工坊分享包 (.pscard.zip)',
         filters: [{ name: 'PrintShelf 卡片分享包', extensions: ['zip'] }],
         properties: ['openFile'],
       });
@@ -663,6 +668,8 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     workshopCloudConfig: (patch) => services.workshopCloudConfig(patch),
     workshopCloudTest: () => services.workshopCloudTest(),
     workshopCloudList: (opts) => services.workshopCloudList(opts || {}),
+    workshopCloudListMine: () => services.workshopCloudListMine(),
+    workshopCloudDeleteOwn: (cloudId) => services.workshopCloudDeleteOwn(cloudId),
     workshopCloudPublish: (id) => services.workshopCloudPublish(id),
     workshopCloudDownload: (cloudCard) => services.workshopCloudDownload(cloudCard),
     workshopCloudImportById: (cloudId) => services.workshopCloudImportById(cloudId),
@@ -671,7 +678,21 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     workshopCloudReport: (cloudId, reason) => services.workshopCloudReport(cloudId, reason),
     workshopCloudAdminVerify: (secret) => services.workshopCloudAdminVerify(secret),
     workshopCloudAdminManage: (cloudId, action, secret) => services.workshopCloudAdminManage(cloudId, action, secret),
+    captureRect: async (rect) => {
+      const w = win();
+      if (!w || w.isDestroyed() || !w.webContents || typeof w.webContents.capturePage !== 'function') return null;
+      const zoom = typeof w.webContents.getZoomFactor === 'function' ? (Number(w.webContents.getZoomFactor()) || 1) : 1;
+      const x = Math.max(0, Math.floor((Number(rect && rect.x) || 0) * zoom));
+      const y = Math.max(0, Math.floor((Number(rect && rect.y) || 0) * zoom));
+      const width = Math.max(1, Math.min(2000, Math.ceil((Number(rect && rect.width) || 0) * zoom)));
+      const height = Math.max(1, Math.min(2000, Math.ceil((Number(rect && rect.height) || 0) * zoom)));
+      const img = await w.webContents.capturePage({ x, y, width, height });
+      if (!img || img.isEmpty()) return null;
+      return img.toDataURL();
+    },
   };
+
+  const LARGE_DATA_CHANNELS = new Set(['workshopSaveImageData', 'filamentSetImageData', 'cameraSnapshotSave']);
 
   for (const [name, fn] of Object.entries(handlers)) {
     const channel = 'shelf:' + name;
@@ -680,8 +701,9 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       try {
         // 阶段 B：入口兜底。业务边界（温度、导入字段等）已在 core 里逐项校验，
         // 这里只挡极端输入（几 MB 的字符串 / 上万个元素的数组），避免主进程被拖死。
+        const maxStrLen = LARGE_DATA_CHANNELS.has(name) ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
         for (const a of args) {
-          if (typeof a === 'string' && a.length > 2 * 1024 * 1024) {
+          if (typeof a === 'string' && a.length > maxStrLen) {
             throw new Error('参数过长，已拒绝：' + name);
           }
           if (Array.isArray(a) && a.length > 20000) {

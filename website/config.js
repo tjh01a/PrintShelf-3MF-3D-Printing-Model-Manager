@@ -7,7 +7,7 @@
 window.PRINTSHELF_SITE_CONFIG = {
   cloudUrl: 'https://diulxmpqfzwqjnqgypzg.supabase.co',
   cloudAnonKey: 'sb_publishable_924BSK7Rgzl6FNqXkxtRbA_53r89Znp',
-  siteName: 'PrintShelf 创意工坊',
+  siteName: 'PrintShelf 打印工坊',
   siteSubtitle: '3D 打印参数卡 · 耗材卡 · 测试件社区',
   githubRepo: 'tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',
   githubUrl: 'https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',

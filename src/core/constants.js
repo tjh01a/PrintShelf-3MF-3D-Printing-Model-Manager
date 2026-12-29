@@ -130,6 +130,7 @@ const DEFAULT_SETTINGS = {
     uiRefreshMigrated: true, // 升级新版 UI/动效时一次性切到统一线性图标 + 完整动效 + 卡片飞入；用户后续手动改回不再翻回
     monitorBar: false,       // 主界面常驻打印监控条（默认关闭，可在设置 → 打印监控里开启）
     showCardMeta: false,     // 卡片上是否显示「xx MB · 几小时前」文字（默认关闭，新旧版本更新后均默认关闭）
+    cardCatStyle: 'glow',    // 分类卡片装饰：'glow'（四周对应颜色光晕，默认）| 'stripe'（经典左侧 3px 色条）
     // 42 · 卡片大小拼贴（Beta）：默认关闭。打开后模型库网格按 3MF 文件大小分四档
     // 排布卡片（大卡小卡互相咬合），并可在切回「全部模型」时播放飞入动画。
     // 渲染层读不到 constants（CommonJS），开关状态写在 <html data-mosaic> 上。

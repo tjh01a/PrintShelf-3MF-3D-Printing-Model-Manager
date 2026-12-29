@@ -914,6 +914,12 @@ export function detachSmoothScroll(container) {
 export function attachSmoothScroll(container) {
   if (!container || typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
   if (smoothStates.has(container)) return;
+  // 定期清理已脱离文档的弹窗/面板滚动容器，防止长驻会话 DOM 引用泄漏
+  if (smoothStates.size > 16) {
+    for (const el of Array.from(smoothStates.keys())) {
+      if (!el || !el.isConnected) detachSmoothScroll(el);
+    }
+  }
 
   let targetY = container.scrollTop;
   let currentY = container.scrollTop;
@@ -934,7 +940,11 @@ export function attachSmoothScroll(container) {
   const step = (ts) => {
     raf = 0;
     entry.raf = 0;
-    if (!container.isConnected || effectiveLevel() !== 'full') {
+    if (!container.isConnected) {
+      detachSmoothScroll(container);
+      return;
+    }
+    if (effectiveLevel() !== 'full') {
       stopWheelDrive();
       return;
     }

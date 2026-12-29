@@ -103,7 +103,7 @@ function createShell({ title, body, foot, defaultValue, width }) {
   // （曲线 / 检测结果 / 未匹配分类表单的 width 参数以前全都白传了）。
   // 显式给 width，再用 maxWidth:100% 保证窄窗口下不溢出 backdrop 的 24px 内边距。
   if (width) {
-    modal.style.width = width;
+    modal.style.width = typeof width === 'number' ? (width + 'px') : String(width);
     modal.style.maxWidth = '100%';
   }
   modal.innerHTML =

@@ -21,10 +21,9 @@ const AdmZip = require('adm-zip');
 const paths = require('./paths');
 const U = require('./utils');
 const { safeWebUrl } = require('./safe-url');
-const { sniffImageExt } = require('./filaments');
 const model3mf = require('./model3mf');
 const { extractFrom3mf, exportSlicerPresetJson, applyPresetTo3mf, applyFilamentTo3mf, makeParamEntry, formatParamValue } = require('./preset-extract');
-const { PRESET_TAGS, validatePlayerId, inspect3mfSecurity } = require('./workshop-cloud-defaults');
+const { PRESET_TAGS, validatePlayerId, inspect3mfSecurity, sniffSafeImageMime } = require('./workshop-cloud-defaults');
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const KINDS = new Set(['filament', 'preset', 'benchmark']);
@@ -130,6 +129,7 @@ function normalizeCard(raw) {
     cardStyle: normalizeCardStyle(r.cardStyle),
     likes: Math.max(0, Number(r.likes) || 0),
     downloads: Math.max(0, Number(r.downloads) || 0),
+    printerModel: safeStr(r.printerModel, 60),
     createdAt,
     updatedAt,
   };
@@ -156,9 +156,14 @@ function normalizeCard(raw) {
   if (kind === 'preset') {
     const rawDiffMap = {};
     if (r.rawDiffMap && typeof r.rawDiffMap === 'object' && !Array.isArray(r.rawDiffMap)) {
+      let count = 0;
       for (const [k, v] of Object.entries(r.rawDiffMap)) {
         const kk = safeStr(k, 80);
-        if (kk && v !== undefined && v !== null) rawDiffMap[kk] = safeStr(v, 160);
+        if (!kk || kk === '__proto__' || kk === 'constructor' || kk === 'prototype') continue;
+        if (v !== undefined && v !== null) {
+          rawDiffMap[kk] = safeStr(v, 160);
+          if (++count >= 160) break;
+        }
       }
     }
     const basePreset = safeStr(r.basePreset, 60) || '0.20mm Standard';
@@ -214,8 +219,11 @@ class WorkshopService {
     await fsp.mkdir(path.dirname(this._filePath()), { recursive: true });
     await fsp.mkdir(this._imagesDir(), { recursive: true });
     await fsp.mkdir(this._filesDir(), { recursive: true });
+    const file = this._filePath();
+    let needInitialSave = false;
     try {
-      const txt = await fsp.readFile(this._filePath(), 'utf8');
+      const rawTxt = await fsp.readFile(file, 'utf8');
+      const txt = rawTxt.charCodeAt(0) === 0xfeff ? rawTxt.slice(1) : rawTxt;
       const parsed = JSON.parse(txt);
       if (parsed && typeof parsed === 'object' && parsed.items && typeof parsed.items === 'object') {
         const items = {};
@@ -224,22 +232,43 @@ class WorkshopService {
           const norm = normalizeCard({ ...rec, id: rec.id || id });
           if (norm.id) items[norm.id] = norm;
         }
+        const tok = safeStr(parsed.authorProfile && parsed.authorProfile.deviceToken, 80);
         this._data = {
           schemaVersion: 1,
           updatedAt: Number(parsed.updatedAt) || Date.now(),
           authorProfile: {
             nickname: safeStr(parsed.authorProfile && parsed.authorProfile.nickname, 40),
-            deviceToken: safeStr(parsed.authorProfile && parsed.authorProfile.deviceToken, 80) || this._genToken(),
+            deviceToken: tok || this._genToken(),
           },
           items,
         };
+        if (!tok) needInitialSave = true;
+      } else {
+        throw new Error('workshop.json 结构无效');
       }
-    } catch (_) {
+    } catch (err) {
       this._data = emptyData();
-      this._data.authorProfile.deviceToken = this._genToken();
+      let recoveredToken = '';
+      let recoveredNick = '';
+      if (!err || err.code !== 'ENOENT') {
+        // 文件存在但损坏：先备份再尝试保底抢救 deviceToken 与工匠ID，防止用户永久丢失云端名下卡片归属
+        try {
+          if (fs.existsSync(file)) {
+            const raw = await fsp.readFile(file, 'utf8').catch(() => '');
+            const tm = /"deviceToken"\s*:\s*"(ps_[0-9a-f]{16,64})"/i.exec(raw);
+            if (tm) recoveredToken = tm[1];
+            const nm = /"nickname"\s*:\s*"([^"\\]{2,20})"/.exec(raw);
+            if (nm && validatePlayerId(nm[1]).ok) recoveredNick = nm[1];
+            const bak = file + '.corrupt-' + Date.now();
+            await fsp.copyFile(file, bak).catch(() => {});
+          }
+        } catch (_) { /* ignore */ }
+      }
+      this._data.authorProfile.deviceToken = recoveredToken || this._genToken();
+      if (recoveredNick) this._data.authorProfile.nickname = recoveredNick;
+      needInitialSave = true;
     }
-    if (!this._data.authorProfile.deviceToken) {
-      this._data.authorProfile.deviceToken = this._genToken();
+    if (needInitialSave) {
       await this._save();
     }
   }
@@ -252,50 +281,82 @@ class WorkshopService {
     this._data.updatedAt = Date.now();
     const payload = JSON.stringify(this._data, null, 2);
     const file = this._filePath();
-    this._writeQueue = this._writeQueue.then(async () => {
+    const job = this._writeQueue.then(async () => {
       const tmp = file + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
       await fsp.writeFile(tmp, payload, 'utf8');
       try {
         await fsp.rename(tmp, file);
       } catch (e) {
         if (e && (e.code === 'EEXIST' || e.code === 'EPERM' || e.code === 'EACCES')) {
-          try { await fsp.unlink(file); } catch (_) { /* ignore */ }
-          await fsp.rename(tmp, file);
+          const bak = file + '.bak-' + process.pid + '-' + Math.random().toString(36).slice(2, 6);
+          let movedOld = false;
+          try {
+            if (fs.existsSync(file)) {
+              await fsp.rename(file, bak);
+              movedOld = true;
+            }
+            await fsp.rename(tmp, file);
+            if (movedOld) { try { await fsp.unlink(bak); } catch (_) { /* ignore */ } }
+          } catch (e2) {
+            if (movedOld && !fs.existsSync(file) && fs.existsSync(bak)) {
+              try { await fsp.rename(bak, file); } catch (_) { /* ignore */ }
+            }
+            try { await fsp.unlink(tmp); } catch (_) { /* ignore */ }
+            throw e2;
+          }
         } else {
           try { await fsp.unlink(tmp); } catch (_) { /* ignore */ }
           throw e;
         }
       }
     });
+    // 单次写盘失败不毒化后续队列
+    this._writeQueue = job.catch(() => {});
+    return job;
+  }
+
+  flush() {
     return this._writeQueue;
   }
 
   getAuthorProfile() {
-    return { ...(this._data.authorProfile || { nickname: '', deviceToken: '' }) };
+    const p = this._data.authorProfile || { nickname: '', deviceToken: '' };
+    return {
+      nickname: safeStr(p.nickname, 40),
+      deviceToken: safeStr(p.deviceToken, 80),
+    };
   }
 
   async setAuthorNickname(nickname) {
     const raw = String(nickname == null ? '' : nickname).trim();
+    const prev = safeStr(this._data.authorProfile && this._data.authorProfile.nickname, 40);
     if (!raw) {
-      this._data.authorProfile.nickname = '';
-      await this._save();
+      if (prev) throw new Error('工匠ID 已绑定，不能清空');
       return this.getAuthorProfile();
     }
     const v = validatePlayerId(raw);
     if (!v.ok) throw new Error(v.error);
+    if (prev && v.id === prev) {
+      return this.getAuthorProfile();
+    }
     this._data.authorProfile.nickname = v.id;
-    await this._save();
+    try {
+      await this._save();
+    } catch (e) {
+      this._data.authorProfile.nickname = prev;
+      throw e;
+    }
     return this.getAuthorProfile();
   }
 
-  /** 存一张图片缓冲区（按内容 sha1 命名，校验真实图片魔数与 5MB 上限） */
+  /** 存一张图片缓冲区（按内容 sha1 命名，校验真实图片魔数与 5MB 上限，支持 PNG / JPG / WebP） */
   async saveImageBuffer(buf) {
     if (!buf || !buf.length) throw new Error('图片内容为空');
     const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
     if (b.length > MAX_IMAGE_BYTES) throw new Error('图片超过 5 MB 上限，请压缩后再上传');
-    const ext = sniffImageExt(b);
-    if (!ext) throw new Error('仅支持 PNG / JPG / WebP 图片');
-    const name = crypto.createHash('sha1').update(b).digest('hex').slice(0, 24) + ext;
+    const info = sniffSafeImageMime(b);
+    if (!info) throw new Error('仅支持 PNG / JPG / WebP 图片');
+    const name = crypto.createHash('sha1').update(b).digest('hex').slice(0, 24) + info.ext;
     const dst = path.join(this._imagesDir(), name);
     await fsp.mkdir(this._imagesDir(), { recursive: true });
     if (!fs.existsSync(dst)) await fsp.writeFile(dst, b);
@@ -385,7 +446,7 @@ class WorkshopService {
     if (kind && kind !== 'all' && KINDS.has(kind)) {
       arr = arr.filter((x) => x.kind === kind);
     }
-    if (testType) arr = arr.filter((x) => x.kind !== 'benchmark' || x.testType === testType);
+    if (testType) arr = arr.filter((x) => x.kind === 'benchmark' && x.testType === testType);
     if (filamentType) arr = arr.filter((x) => x.filamentType === filamentType);
     if (kw) {
       arr = arr.filter((x) => {
@@ -463,10 +524,15 @@ class WorkshopService {
     if (!name) throw new Error('请填写卡片名称');
     const id = 'ws_' + U.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex');
     const now = Date.now();
-    const author = safeStr(input.author, 40) || this._data.authorProfile.nickname || '本地玩家';
+    const author = safeStr(input.author, 40) || this._data.authorProfile.nickname || '本地工匠';
     const card = normalizeCard({ ...input, id, name, author, createdAt: now, updatedAt: now });
     this._data.items[id] = card;
-    await this._save();
+    try {
+      await this._save();
+    } catch (e) {
+      delete this._data.items[id];
+      throw e;
+    }
     return { ...card };
   }
 
@@ -485,7 +551,12 @@ class WorkshopService {
     });
     if (!next.name) throw new Error('卡片名称不能为空');
     this._data.items[cur.id] = next;
-    await this._save();
+    try {
+      await this._save();
+    } catch (e) {
+      this._data.items[cur.id] = cur;
+      throw e;
+    }
     await this._cleanupUnreferenced(prevImgs, prevModels);
     return { ...next };
   }
@@ -497,7 +568,12 @@ class WorkshopService {
     const oldImgs = [cur.image, cur.compareImage].filter(Boolean);
     const oldModels = cur.modelFile ? [cur.modelFile] : [];
     delete this._data.items[key];
-    await this._save();
+    try {
+      await this._save();
+    } catch (e) {
+      this._data.items[key] = cur;
+      throw e;
+    }
     await this._cleanupUnreferenced(oldImgs, oldModels);
     return { ok: true, id: key };
   }
@@ -509,6 +585,9 @@ class WorkshopService {
     if (!card || card.kind !== 'filament') throw new Error('仅耗材卡可导入耗材管理');
 
     const paramsParts = [];
+    if (card.filamentType && ['Silk', '哑光', '碳纤'].includes(card.filamentType)) {
+      paramsParts.push('质地 ' + card.filamentType);
+    }
     if (card.nozzleTemp) paramsParts.push('喷嘴 ' + card.nozzleTemp + '℃');
     if (card.bedTemp) paramsParts.push('热床 ' + card.bedTemp + '℃');
     if (card.flowRatio) paramsParts.push('流量 ' + card.flowRatio);
@@ -520,10 +599,30 @@ class WorkshopService {
     if (card.dryingTip) noteParts.push('烘干建议：' + card.dryingTip);
     if (card.note) noteParts.push(card.note);
 
+    // 映射工坊特色质地名到耗材管理标准材质枚举，避免落成「其他」
+    const mapFilamentType = (ft, name) => {
+      const valid = new Set(['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC', 'PA', 'PVA', '支撑', '其他']);
+      if (valid.has(ft)) return ft;
+      const upperName = String(name || '').toUpperCase();
+      if (ft === 'Silk' || ft === '哑光') {
+        if (upperName.includes('PETG')) return 'PETG';
+        return 'PLA';
+      }
+      if (ft === '碳纤') {
+        if (upperName.includes('PA')) return 'PA';
+        if (upperName.includes('PETG')) return 'PETG';
+        if (upperName.includes('ABS')) return 'ABS';
+        if (upperName.includes('ASA')) return 'ASA';
+        if (upperName.includes('PLA')) return 'PLA';
+        return '其他';
+      }
+      return '其他';
+    };
+
     const created = await this.filaments.create({
       name: card.name,
       brand: card.brand,
-      type: card.filamentType,
+      type: mapFilamentType(card.filamentType, card.name),
       color: card.color,
       pricePerKg: card.pricePerKg || 0,
       params: paramsParts.join(' · '),
@@ -562,7 +661,12 @@ class WorkshopService {
     if (st.size > 400 * 1024 * 1024) throw new Error('目标 3MF 超过 400 MB 安全上限，暂不支持直接写入');
 
     let target = outPath ? path.resolve(outPath) : '';
-    if (!target) {
+    if (target) {
+      if (path.extname(target).toLowerCase() !== '.3mf') throw new Error('输出路径必须为 .3mf 文件');
+      if (path.resolve(target).toLowerCase() === path.resolve(src3mfPath).toLowerCase()) {
+        throw new Error('输出路径不能覆盖源 3MF 文件');
+      }
+    } else {
       const dir = path.dirname(src3mfPath);
       const ext = path.extname(src3mfPath) || '.3mf';
       const stem = path.basename(src3mfPath, ext);
@@ -588,7 +692,12 @@ class WorkshopService {
     if (st.size > 400 * 1024 * 1024) throw new Error('目标 3MF 超过 400 MB 安全上限，暂不支持直接写入');
 
     let target = outPath ? path.resolve(outPath) : '';
-    if (!target) {
+    if (target) {
+      if (path.extname(target).toLowerCase() !== '.3mf') throw new Error('输出路径必须为 .3mf 文件');
+      if (path.resolve(target).toLowerCase() === path.resolve(src3mfPath).toLowerCase()) {
+        throw new Error('输出路径不能覆盖源 3MF 文件');
+      }
+    } else {
       const dir = path.dirname(src3mfPath);
       const ext = path.extname(src3mfPath) || '.3mf';
       const stem = path.basename(src3mfPath, ext);

@@ -153,6 +153,8 @@ class Services extends EventEmitter {
       if (!nativeImage || !buf || !buf.length) return null;
       try {
         const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+        const isWebp = buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46
+          && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50;
         let img = nativeImage.createFromBuffer(buf);
         if (!img || img.isEmpty()) return null;
         const sz = img.getSize();
@@ -166,11 +168,14 @@ class Services extends EventEmitter {
             quality: 'good',
           });
         }
-        // 3MF 缩略图通常是透明底 PNG：只要 ≤ 900KB 就保留透明 PNG，绝不转黑底 JPEG
+        // 3MF 缩略图通常是透明底 PNG/WebP：只要 ≤ 900KB 就保留原透明格式，绝不转黑底 JPEG
+        if (isWebp && !resized && buf.length <= 900 * 1024) return null;
         if (isPng) {
           if (!resized && buf.length <= 900 * 1024) return null;
           const png = img.toPNG();
           if (png.length <= 900 * 1024) return { buf: png, ext: '.png', mime: 'image/png' };
+          img = flattenWhiteForJpeg(img);
+        } else if (isWebp) {
           img = flattenWhiteForJpeg(img);
         }
         let jpg = img.toJPEG(82);
@@ -186,7 +191,7 @@ class Services extends EventEmitter {
           }
           jpg = img.toJPEG(68);
         }
-        if (!isPng && buf.length <= 350 * 1024 && buf.length <= jpg.length) return null;
+        if (!isPng && !isWebp && buf.length <= 350 * 1024 && buf.length <= jpg.length) return null;
         return { buf: jpg, ext: '.jpg', mime: 'image/jpeg' };
       } catch (_) {
         return null;
@@ -346,6 +351,7 @@ class Services extends EventEmitter {
     try { if (this.watcher) await this.watcher.stop(); } catch (_) { /* 忽略 */ }
     try { if (this.scanner) this.scanner.dispose(); } catch (_) { /* 忽略 */ }
     try { if (this.sliced) await this.sliced.flush(); } catch (_) { /* 忽略 */ }
+    try { if (this.workshop) await this.workshop.flush(); } catch (_) { /* 忽略 */ }
     try { if (this.store) await this.store.saveLibrary(); } catch (_) { /* 忽略 */ }
   }
 
@@ -2436,7 +2442,11 @@ class Services extends EventEmitter {
     }
     const p = this.workshop.getModelFilePath(card);
     if (!p || !fs.existsSync(p)) throw new Error('找不到测试件 3MF 文件');
-    return this.slicer.open(p);
+    const r = await this.slicer.openPaths([p]);
+    if (!r || !r.launched || !r.launched.length) {
+      throw new Error((r && r.failed && r.failed[0] && r.failed[0].error) || '打开切片软件失败');
+    }
+    return r;
   }
   async workshopImportToFilaments(id) {
     const created = await this.workshop.importToFilaments(id);
@@ -2447,24 +2457,45 @@ class Services extends EventEmitter {
     return this.workshop.exportPresetJson(id);
   }
   async workshopApplyPresetTo3mf(id, src3mfPath, opts = {}) {
-    const res = await this.workshop.applyPresetTo3mf(id, src3mfPath, opts || {});
+    const safeOpts = { openAfter: !!(opts && opts.openAfter) };
+    const res = await this.workshop.applyPresetTo3mf(id, src3mfPath, {});
     if (this.scanner && typeof this.scanner.scanFiles === 'function') {
       await this.scanner.scanFiles([res.outPath]).catch(() => {});
     }
-    if (opts && opts.openAfter && this.slicer && typeof this.slicer.open === 'function') {
-      await this.slicer.open(res.outPath).catch(() => {});
+    let opened = false;
+    let openError = '';
+    if (safeOpts.openAfter && this.slicer && typeof this.slicer.openPaths === 'function') {
+      try {
+        const r = await this.slicer.openPaths([res.outPath]);
+        opened = !!(r && r.launched && r.launched.length);
+        if (!opened && r && r.failed && r.failed[0]) openError = r.failed[0].error || '';
+      } catch (e) {
+        openError = (e && e.message) ? e.message : String(e);
+      }
     }
-    return { ok: true, ...res };
+    return { ok: true, ...res, opened, openError };
   }
   async workshopApplyFilamentTo3mf(id, src3mfPath, opts = {}) {
-    const res = await this.workshop.applyFilamentTo3mf(id, src3mfPath, opts || {});
+    const safeOpts = {
+      slotScope: (opts && opts.slotScope === 'all') ? 'all' : 'first',
+      openAfter: !!(opts && opts.openAfter),
+    };
+    const res = await this.workshop.applyFilamentTo3mf(id, src3mfPath, { slotScope: safeOpts.slotScope });
     if (this.scanner && typeof this.scanner.scanFiles === 'function') {
       await this.scanner.scanFiles([res.outPath]).catch(() => {});
     }
-    if (opts && opts.openAfter && this.slicer && typeof this.slicer.open === 'function') {
-      await this.slicer.open(res.outPath).catch(() => {});
+    let opened = false;
+    let openError = '';
+    if (safeOpts.openAfter && this.slicer && typeof this.slicer.openPaths === 'function') {
+      try {
+        const r = await this.slicer.openPaths([res.outPath]);
+        opened = !!(r && r.launched && r.launched.length);
+        if (!opened && r && r.failed && r.failed[0]) openError = r.failed[0].error || '';
+      } catch (e) {
+        openError = (e && e.message) ? e.message : String(e);
+      }
     }
-    return { ok: true, ...res };
+    return { ok: true, ...res, opened, openError };
   }
   workshopExportPackage(id, outPath) {
     return this.workshop.exportCardPackage(id, outPath);
@@ -2477,10 +2508,14 @@ class Services extends EventEmitter {
   async workshopSetProfile(nickname) {
     const prof = this.workshop.getAuthorProfile();
     const trimmed = String(nickname == null ? '' : nickname).trim();
-    if (trimmed) {
-      // 若云端已配置，先做远端 ID 唯一性认领，防止撞名
-      await this.workshopCloud.claimIdentity(trimmed, prof.deviceToken);
+    if (!trimmed) {
+      return this.workshop.setAuthorNickname(trimmed);
     }
+    if (prof.nickname && trimmed === prof.nickname) {
+      return prof;
+    }
+    // 若云端已配置，先做远端 ID 唯一性认领（同 deviceToken 改名会自动释放旧 ID 并保留名下卡片归属）
+    await this.workshopCloud.claimIdentity(trimmed, prof.deviceToken);
     return this.workshop.setAuthorNickname(trimmed);
   }
   async workshopCloudConfig(patch) {
@@ -2508,6 +2543,23 @@ class Services extends EventEmitter {
   }
   workshopCloudTest() { return this.workshopCloud.testConnection(); }
   workshopCloudList(opts = {}) { return this.workshopCloud.list(opts); }
+  workshopCloudListMine() {
+    const prof = this.workshop.getAuthorProfile();
+    return this.workshopCloud.listMine(prof.deviceToken);
+  }
+  async workshopCloudDeleteOwn(cloudId) {
+    const prof = this.workshop.getAuthorProfile();
+    const res = await this.workshopCloud.deleteOwn(cloudId, prof.deviceToken);
+    if (res && res.ok) {
+      // 仅解除本地卡片的已上传标记，保留用户本地预设备份
+      const localMatch = this.workshop.findByCloudId(cloudId);
+      if (localMatch && localMatch.id) {
+        await this.workshop.update(localMatch.id, { cloudId: null }).catch(() => {});
+      }
+      this.emitToRenderer('workshop:changed', { action: 'cloud-delete-own', cloudId: String(cloudId) });
+    }
+    return res;
+  }
   async workshopCloudPublish(id) {
     const card = this.workshop.get(id);
     if (!card) throw new Error('找不到要上传的本地卡片');

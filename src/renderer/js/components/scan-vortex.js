@@ -164,7 +164,7 @@ export function startScanVortex(container, opts = {}) {
       if (cs.boxShadow && cs.boxShadow !== 'none') shellBg.style.boxShadow = cs.boxShadow;
     }
     const catColor = srcEl.style && srcEl.style.getPropertyValue('--cat-color');
-    if (catColor && catColor.trim()) {
+    if (catColor && catColor.trim() && document.documentElement.dataset.cardCatStyle === 'stripe') {
       shellBg.style.borderLeft = '3px solid ' + catColor.trim();
     }
     ghost.insertBefore(shellBg, ghost.firstChild);

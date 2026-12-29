@@ -1,12 +1,12 @@
 -- ============================================================================
--- PrintShelf 创意工坊 · 免费 Supabase 云端广场建表与安全策略脚本（v2）
+-- PrintShelf 打印工坊 · 免费 Supabase 云端广场建表与安全策略脚本（v2.1）
 --
 -- 部署步骤（仅开发者执行一次，0 元免绑卡）：
 --   1. 登录 https://supabase.com 创建免费项目。
 --   2. 打开左侧 SQL Editor → 粘贴本脚本。
 --   3. ★ 务必把下方 'CHANGE_ME_TO_YOUR_PRIVATE_ADMIN_PASSWORD' 改成只有你
 --      自己知道的管理员口令（切勿提交到 GitHub 或分享给他人！）。
---   4. 点击 Run 执行，自动建表、索引、限流上传 RPC、投票防重、双安全桶与管理员删卡。
+--   4. 点击 Run 执行，自动建表、索引、列级权限隔离、限流上传 RPC、投票防重、双安全桶与管理员删卡。
 -- ============================================================================
 
 create extension if not exists pgcrypto;
@@ -100,7 +100,7 @@ on conflict (id) do nothing;
 -- update public.workshop_admin_config set secret_hash = crypt('你的新密码', gen_salt('bf', 10)), updated_at = now() where id = 1;
 
 -- ----------------------------------------------------------------------------
--- 6. 校验 / 认领工坊 ID RPC（不填 ID 或被他人占用时返回明确中文提示）
+-- 6. 校验 / 认领工匠ID RPC（不填 ID 或被他人占用时返回明确中文提示；原子改名防并发丢失）
 -- ----------------------------------------------------------------------------
 create or replace function public.claim_workshop_identity(
   p_player_id text,
@@ -115,28 +115,44 @@ declare
   v_id text := btrim(coalesce(p_player_id, ''));
   v_tok text := btrim(coalesce(p_device_token, ''));
   v_owner text;
+  v_updated integer;
 begin
   if char_length(v_tok) < 16 or char_length(v_tok) > 80 then
     return jsonb_build_object('ok', false, 'error', '客户端设备凭证无效，请使用最新版 PrintShelf');
   end if;
   if char_length(v_id) < 2 or char_length(v_id) > 20 then
-    return jsonb_build_object('ok', false, 'error', '工坊 ID 长度需为 2~20 个字符');
+    return jsonb_build_object('ok', false, 'error', '工匠ID 长度需为 2~20 个字符');
   end if;
   if v_id !~ U&'^[\4e00-\9fff0-9A-Za-z_-]{2,20}$' then
-    return jsonb_build_object('ok', false, 'error', '工坊 ID 仅支持中文、英文字母、数字、下划线或短横线');
+    return jsonb_build_object('ok', false, 'error', '工匠ID 仅支持中文、英文字母、数字、下划线或短横线');
   end if;
 
   select device_token into v_owner from public.workshop_identities where player_id = v_id;
   if v_owner is not null and v_owner <> v_tok then
-    return jsonb_build_object('ok', false, 'error', '该工坊 ID 已被其他玩家占用，请换一个');
+    return jsonb_build_object('ok', false, 'error', '该工匠ID 已被其他工匠占用，请换一个');
   end if;
 
-  -- 同设备改名时释放旧 ID，防止单设备囤积多个 ID
-  delete from public.workshop_identities where device_token = v_tok and player_id <> v_id;
+  -- 先原地更新同设备已有记录（若新 ID 并发撞车则抛 unique_violation 并自动回滚，绝不丢失旧 ID）
+  begin
+    update public.workshop_identities
+       set player_id = v_id,
+           updated_at = now()
+     where device_token = v_tok;
+    get diagnostics v_updated = row_count;
 
-  insert into public.workshop_identities (player_id, device_token, updated_at)
-  values (v_id, v_tok, now())
-  on conflict (player_id) do update set updated_at = now();
+    if v_updated = 0 then
+      insert into public.workshop_identities (player_id, device_token, updated_at)
+      values (v_id, v_tok, now());
+    end if;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'error', '该工匠ID 已被其他工匠占用，请换一个');
+  end;
+
+  update public.workshop_cards
+     set author = v_id,
+         updated_at = now()
+   where device_token = v_tok
+     and author <> v_id;
 
   return jsonb_build_object('ok', true, 'player_id', v_id);
 end;
@@ -200,21 +216,27 @@ begin
     raise exception '卡片参数数据超过 32KB 安全上限';
   end if;
 
-  -- 4) 附件地址白名单校验（只允许本站 Storage 路径，禁止外部挂马链接）
-  if p_cover_url is not null and p_cover_url <> ''
-     and p_cover_url !~ '^https?://[^/]+/storage/v1/object/public/workshop-img/'
-     and p_cover_url !~ '^workshop-img/' then
-    raise exception '封面图地址不在允许的存储桶白名单内';
+  -- 4) 附件地址严格白名单校验（仅允许 HTTPS Storage 桶路径或相对桶路径，禁止 .. 与查询串/片段注入）
+  if p_cover_url is not null and p_cover_url <> '' then
+    if position('..' in p_cover_url) > 0
+       or (p_cover_url !~ '^https://[^/\s?#]+/storage/v1/object/public/workshop-img/[A-Za-z0-9._/-]+$'
+           and p_cover_url !~ '^workshop-img/[A-Za-z0-9._/-]+$') then
+      raise exception '封面图地址不在允许的存储桶白名单内';
+    end if;
   end if;
-  if p_compare_url is not null and p_compare_url <> ''
-     and p_compare_url !~ '^https?://[^/]+/storage/v1/object/public/workshop-img/'
-     and p_compare_url !~ '^workshop-img/' then
-    raise exception '对比图地址不在允许的存储桶白名单内';
+  if p_compare_url is not null and p_compare_url <> '' then
+    if position('..' in p_compare_url) > 0
+       or (p_compare_url !~ '^https://[^/\s?#]+/storage/v1/object/public/workshop-img/[A-Za-z0-9._/-]+$'
+           and p_compare_url !~ '^workshop-img/[A-Za-z0-9._/-]+$') then
+      raise exception '对比图地址不在允许的存储桶白名单内';
+    end if;
   end if;
-  if p_model_url is not null and p_model_url <> ''
-     and p_model_url !~ '^https?://[^/]+/storage/v1/object/public/workshop-3mf/'
-     and p_model_url !~ '^workshop-3mf/' then
-    raise exception '模型文件地址不在允许的存储桶白名单内';
+  if p_model_url is not null and p_model_url <> '' then
+    if position('..' in p_model_url) > 0
+       or (p_model_url !~ '^https://[^/\s?#]+/storage/v1/object/public/workshop-3mf/[A-Za-z0-9._/-]+$'
+           and p_model_url !~ '^workshop-3mf/[A-Za-z0-9._/-]+$') then
+      raise exception '模型文件地址不在允许的存储桶白名单内';
+    end if;
   end if;
 
   -- 5) 若传了 p_card_id，则尝试原地更新本人卡片
@@ -292,7 +314,9 @@ begin
   if p_vote not in (-1, 0, 1) then
     raise exception '无效的投票类型';
   end if;
-  if not exists (select 1 from public.workshop_cards where id = p_card_id and status = 'published') then
+  -- 行级锁防止并发投票导致 likes/dislikes 计数漂移
+  perform 1 from public.workshop_cards where id = p_card_id and status = 'published' for update;
+  if not found then
     raise exception '卡片不存在或已下架';
   end if;
 
@@ -328,7 +352,7 @@ begin
 end;
 $$;
 
--- 保留下载计数原子递增 RPC（供客户端下载完成后调用）
+-- 保留下载计数原子递增 RPC（供客户端下载完成后调用；不再允许绕过 vote_workshop_card 刷赞）
 create or replace function public.increment_workshop_counter(card_id uuid, field_name text)
 returns void
 language plpgsql
@@ -338,8 +362,6 @@ as $$
 begin
   if field_name = 'downloads' then
     update public.workshop_cards set downloads = downloads + 1 where id = card_id and status = 'published';
-  elsif field_name = 'likes' then
-    update public.workshop_cards set likes = likes + 1 where id = card_id and status = 'published';
   end if;
 end;
 $$;
@@ -399,6 +421,66 @@ end;
 $$;
 
 -- ----------------------------------------------------------------------------
+-- 9b. 普通玩家查询「我的上传」& 自助删除自己上传的预设（强校验 device_token）
+-- ----------------------------------------------------------------------------
+create or replace function public.list_my_workshop_cards(
+  p_device_token text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tok text := btrim(coalesce(p_device_token, ''));
+  v_res jsonb;
+begin
+  if char_length(v_tok) < 16 or char_length(v_tok) > 80 then
+    return '[]'::jsonb;
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc), '[]'::jsonb)
+    into v_res
+    from (
+      select id, kind, name, author, tags, payload, cover_url, compare_url, model_url,
+             likes, dislikes, downloads, status, created_at, updated_at
+        from public.workshop_cards
+       where device_token = v_tok
+       order by created_at desc
+       limit 200
+    ) t;
+  return v_res;
+end;
+$$;
+
+create or replace function public.delete_own_workshop_card(
+  p_card_id uuid,
+  p_device_token text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tok text := btrim(coalesce(p_device_token, ''));
+  v_rows integer;
+begin
+  if char_length(v_tok) < 16 or char_length(v_tok) > 80 then
+    raise exception '设备凭证无效，无法删除';
+  end if;
+  delete from public.workshop_cards
+   where id = p_card_id
+     and device_token <> ''
+     and device_token = v_tok;
+  get diagnostics v_rows = row_count;
+  if v_rows = 0 then
+    return jsonb_build_object('ok', false, 'deleted', false, 'error', '只能删除你自己上传的卡片，或卡片已不存在');
+  end if;
+  return jsonb_build_object('ok', true, 'deleted', true, 'affected', v_rows);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 10. 行级安全策略（RLS）：仅开放已发布卡片只读 + 举报写入；禁止裸 INSERT / UPDATE / DELETE
 -- ----------------------------------------------------------------------------
 alter table public.workshop_cards enable row level security;
@@ -420,9 +502,14 @@ create policy "workshop_reports_insert_public"
   on public.workshop_reports for insert
   with check (char_length(reason) <= 300);
 
--- 显式授予 anon / authenticated 最小必要权限（兼容 Supabase 新建项目默认关闭自动授权）
+-- 显式授予 anon / authenticated 最小必要权限（列级授权，严格隐藏 device_token 防止凭证泄露）
 grant usage on schema public to anon, authenticated;
-grant select on public.workshop_cards to anon, authenticated;
+revoke select on public.workshop_cards from anon, authenticated;
+grant select (
+  id, kind, name, author, tags, payload, search_text,
+  cover_url, compare_url, model_url,
+  likes, dislikes, downloads, status, created_at, updated_at
+) on public.workshop_cards to anon, authenticated;
 grant insert on public.workshop_reports to anon, authenticated;
 grant execute on function public.claim_workshop_identity(text, text) to anon, authenticated;
 grant execute on function public.publish_workshop_card(text, text, text, text, text, text[], jsonb, text, text, text, text, uuid) to anon, authenticated;
@@ -430,6 +517,8 @@ grant execute on function public.vote_workshop_card(uuid, text, smallint) to ano
 grant execute on function public.increment_workshop_counter(uuid, text) to anon, authenticated;
 grant execute on function public.admin_verify(text) to anon, authenticated;
 grant execute on function public.admin_manage_card(uuid, text, text) to anon, authenticated;
+grant execute on function public.list_my_workshop_cards(text) to anon, authenticated;
+grant execute on function public.delete_own_workshop_card(uuid, text) to anon, authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 11. 双安全存储桶（严格 MIME 白名单 + 体积硬锁，彻底拒绝 .exe / .svg / .html）

@@ -57,7 +57,7 @@ html[data-iconset="lucide"] .content-grid .card {
               box-shadow var(--t-fast) var(--ease-ui),
               border-color var(--t-fast) var(--ease-ui);
 }
-html[data-iconset="lucide"] .content-grid .card:hover {
+html[data-iconset="lucide"] .content-grid .card:not(.selected):not(.is-drawn):hover {
   transform: translateY(-2px);
   border-color: var(--border);
   box-shadow: var(--shadow);
@@ -192,19 +192,72 @@ html[data-motion-effective="off"] #view-title { animation: none !important; }
 }
 
 /* --------------------------------------------------------------------------
-   5. 卡片分类底色
-   分类色原来整张混进卡片底子（浅色 8% / 深色 14%）。粉色分类有几十张模型时，
-   整个网格会发粉发灰，缩略图也跟着显脏。现在改成：
-     · 底色只混 3%（深色 6%），保留「一排看过去能分出归属」的色温，但不再染脏画面；
-     · 归属感交给左侧 3px 色条 —— 颜色在哪张卡上一目了然，又不占用大面积像素。
-   未分类卡片没有 --cat-color，色条透明、底色回落成 --bg-elev，外观与改造前一致。
-   用 :not(.selected) 让选中态继续走 --accent-soft，不被这里覆盖。
-   网格 hover 只抬起 + 换阴影，底色不变；列表每行很窄，hover 才加深一档。
+   5. 卡片分类装饰：默认「四周光晕」，设置里可随时切回「左侧色条（经典）」
+   光晕参数按用户实调定稿 1:1 写入：
+     · 外环：0 0 0 2px (85% 浅色 / 100% 深色)，悬停扩展为 0 0 3px 3px (100%)
+     · 内柔光：inset 0 0 20px (26% 浅色 / 52% 深色)，悬停 24px (35.1% / 70.2%)
+     · 边框：1px 混色 44%（悬停 99%）；底色微染 6.5%
+   未分类卡片与切片卡片无 .has-cat，保持纯净中性外观；选中态走 .selected 不被覆盖。
    -------------------------------------------------------------------------- */
-html[data-iconset="lucide"] .card:not(.selected) {
+
+/* 5A · 四周光晕（默认模式；作用域避开选中/抽牌/拖拽/键盘焦点态，并兼容 lucide/legacy 图标集） */
+html:not([data-card-cat-style="stripe"]) .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+  background: color-mix(in srgb, var(--cat-color) 6.5%, var(--card-bg, var(--bg-elev)));
+}
+html:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--cat-color) 44%, var(--border));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--cat-color) 85%, transparent),
+    inset 0 0 20px 0 color-mix(in srgb, var(--cat-color) 26%, transparent);
+}
+html:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+  border-color: color-mix(in srgb, var(--cat-color) 99%, var(--border));
+  box-shadow:
+    0 0 3px 3px color-mix(in srgb, var(--cat-color) 100%, transparent),
+    inset 0 0 24px 0 color-mix(in srgb, var(--cat-color) 35.1%, transparent);
+}
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--cat-color) 100%, transparent),
+    inset 0 0 20px 0 color-mix(in srgb, var(--cat-color) 38%, transparent);
+}
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+  border-color: color-mix(in srgb, var(--cat-color) 99%, var(--border));
+  box-shadow:
+    0 0 3px 3px color-mix(in srgb, var(--cat-color) 100%, transparent),
+    inset 0 0 24px 0 color-mix(in srgb, var(--cat-color) 48%, transparent);
+}
+html:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+  border-color: color-mix(in srgb, var(--cat-color) 44%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--cat-color) 76%, transparent),
+    inset 0 0 12px 0 color-mix(in srgb, var(--cat-color) 20%, transparent);
+}
+html:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+  background: color-mix(in srgb, var(--cat-color) 12%, var(--card-bg, var(--bg-elev)));
+  border-color: color-mix(in srgb, var(--cat-color) 95%, var(--border));
+  box-shadow:
+    0 0 2px 1.5px color-mix(in srgb, var(--cat-color) 94%, transparent),
+    inset 0 0 16px 0 color-mix(in srgb, var(--cat-color) 30%, transparent);
+}
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--cat-color) 92%, transparent),
+    inset 0 0 12px 0 color-mix(in srgb, var(--cat-color) 34%, transparent);
+}
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+  background: color-mix(in srgb, var(--cat-color) 16%, var(--card-bg, var(--bg-elev)));
+  box-shadow:
+    0 0 2px 1.5px color-mix(in srgb, var(--cat-color) 100%, transparent),
+    inset 0 0 16px 0 color-mix(in srgb, var(--cat-color) 46%, transparent);
+}
+
+/* 5B · 左侧 3px 色条（经典回退选项，设置 → 外观 → 卡片分类装饰切换） */
+html[data-card-cat-style="stripe"] .card:not(.selected) {
   background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 3%), var(--card-bg, var(--bg-elev)));
 }
-html[data-iconset="lucide"] .card:not(.selected)::after {
+html[data-card-cat-style="stripe"] .card:not(.selected)::after {
   content: "";
   position: absolute;
   left: 0;
@@ -215,25 +268,25 @@ html[data-iconset="lucide"] .card:not(.selected)::after {
   background: var(--cat-color, transparent);
   pointer-events: none;
 }
-html[data-iconset="lucide"] .content-grid .card:not(.selected) {
+html[data-card-cat-style="stripe"] .content-grid .card:not(.selected) {
   border-color: color-mix(in srgb, var(--cat-color, var(--border)) 14%, var(--border));
 }
-html[data-iconset="lucide"] .content-grid .card:not(.selected):hover {
+html[data-card-cat-style="stripe"] .content-grid .card:not(.selected):hover {
   border-color: color-mix(in srgb, var(--cat-color, var(--border-strong)) 26%, var(--border-strong));
 }
-html[data-iconset="lucide"] .content-list .card:not(.selected) {
+html[data-card-cat-style="stripe"] .content-list .card:not(.selected) {
   background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 3%), var(--card-bg, var(--bg-elev)));
 }
-html[data-iconset="lucide"] .content-list .card:not(.selected):hover {
+html[data-card-cat-style="stripe"] .content-list .card:not(.selected):hover {
   background: color-mix(in srgb, var(--cat-color, var(--hover)) 12%, var(--card-bg, var(--bg-elev)));
 }
-html[data-theme="dark"][data-iconset="lucide"] .card:not(.selected) {
+html[data-theme="dark"][data-card-cat-style="stripe"] .card:not(.selected) {
   background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 6%), var(--card-bg, var(--bg-elev)));
 }
-html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected) {
+html[data-theme="dark"][data-card-cat-style="stripe"] .content-list .card:not(.selected) {
   background: color-mix(in srgb, var(--cat-color, var(--card-bg, var(--bg-elev))) var(--cat-mix, 6%), var(--card-bg, var(--bg-elev)));
 }
-html[data-theme="dark"][data-iconset="lucide"] .content-list .card:not(.selected):hover {
+html[data-theme="dark"][data-card-cat-style="stripe"] .content-list .card:not(.selected):hover {
   background: color-mix(in srgb, var(--cat-color, var(--hover)) 16%, var(--card-bg, var(--bg-elev)));
 }
 
@@ -480,17 +533,10 @@ html[data-motion-effective="full"] .qpop-item:hover {
   transform: translateX(2px);
 }
 
-/* 7.4 筛选面板 / 批量浮条 / 弹窗：指数丝滑进出（#detail 由 10.7 统一控制，避免规则叠加） */
+/* 7.4 筛选面板 / 弹窗：指数丝滑进出（#bulkbar 由 10.2、#detail 由 10.7 统一控制，避免规则叠加） */
 html[data-motion-effective="full"] #filter-panel:not([hidden]) {
   transform-origin: top right;
   animation: qpop-down var(--dur-enter) var(--ease-out-expo) both;
-}
-html[data-motion-effective="full"] #bulkbar:not([hidden]) {
-  animation: bulkbar-rise var(--dur-spring) var(--ease-spring) both;
-}
-@keyframes bulkbar-rise {
-  from { opacity: 0; transform: translate(-50%, 14px) scale(.96); }
-  to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 html[data-motion-effective="full"] .modal,
 html[data-motion-effective="full"] .settings-window {
@@ -564,11 +610,17 @@ html[data-motion-effective="full"] .nav-item:hover,
 html[data-motion-effective="full"] .settings-nav-item:hover {
   padding-left: 14px;
 }
+html[data-motion-effective="full"] .nav-item.nav-folder-sub:hover {
+  padding-left: 26px;
+}
 html[data-motion-effective="full"] .nav-item:active,
 html[data-motion-effective="full"] .settings-nav-item:active {
   padding-left: 12px;
   transition-duration: 80ms;
   transition-timing-function: var(--ease-press);
+}
+html[data-motion-effective="full"] .nav-item.nav-folder-sub:active {
+  padding-left: 24px;
 }
 html[data-motion-effective="full"] .nav-item .ico,
 html[data-motion-effective="full"] .nav-item > svg,
@@ -665,14 +717,16 @@ html[data-motion-effective="full"] .switch-track::before {
   transition: transform 240ms var(--ease-tactile), background-color var(--t-fast) var(--ease-ui);
 }
 html[data-motion-effective="full"] .menu-item,
-html[data-motion-effective="full"] .ctx-item,
 html[data-motion-effective="full"] .app-more-item {
-  transition: padding-left 180ms var(--ease-tactile), background-color var(--t-fast) var(--ease-ui);
+  transition: transform var(--dur-tap) var(--ease-ui), background-color var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui);
 }
-html[data-motion-effective="full"] .menu-item:hover,
-html[data-motion-effective="full"] .ctx-item:hover,
-html[data-motion-effective="full"] .app-more-item:hover {
-  padding-left: 14px;
+html[data-motion-effective="full"] .menu-item > .ico,
+html[data-motion-effective="full"] .app-more-item > .ico {
+  transition: transform 180ms var(--ease-tactile);
+}
+html[data-motion-effective="full"] .menu-item:hover > .ico,
+html[data-motion-effective="full"] .app-more-item:hover > .ico {
+  transform: translateX(2px);
 }
 html[data-motion-effective="full"] .dh-card,
 html[data-motion-effective="full"] .fleet-card,
@@ -815,10 +869,10 @@ html[data-motion-effective="reduced"] #lightbox:not([hidden]) {
   @starting-style { opacity: 0; }
 }
 
-/* 10.2 底部批量操作条 #bulkbar：从底部柔和滑入 */
+/* 10.2 底部批量操作条 #bulkbar：从底部柔和滑入（保留 translateX(-50%) 水平居中） */
 html[data-motion-effective="full"] #bulkbar:not([hidden]) {
   transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), opacity 180ms ease-out;
-  @starting-style { opacity: 0; transform: translateY(14px) scale(0.97); }
+  @starting-style { opacity: 0; transform: translate(-50%, 14px) scale(0.97); }
 }
 html[data-motion-effective="reduced"] #bulkbar:not([hidden]) {
   transition: opacity 160ms ease-out;
@@ -827,12 +881,12 @@ html[data-motion-effective="reduced"] #bulkbar:not([hidden]) {
 
 /* 10.3 右键菜单 / 顶栏更多菜单：≤150ms 轻快缩放弹出 */
 html[data-motion-effective="full"] .context-menu:not([hidden]),
-html[data-motion-effective="full"] #app-more-menu:not([hidden]) {
+html[data-motion-effective="full"] #app-more-panel:not([hidden]) {
   transform-origin: top left;
   transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 120ms ease-out;
   @starting-style { opacity: 0; transform: scale(0.96); }
 }
-html[data-motion-effective="full"] #app-more-menu:not([hidden]) {
+html[data-motion-effective="full"] #app-more-panel:not([hidden]) {
   transform-origin: top right;
 }
 

@@ -109,17 +109,52 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.ok(!keys.includes('wall_loops'), '默认 2 层墙未改不应出现');
     });
 
-    const realModel = 'c:\\Users\\10104\\Desktop\\咸鱼模型\\模型测试.3mf';
-    if (fs.existsSync(realModel)) {
-      await test('真实样本 模型测试.3mf 提取：精准抽出「手办」27 项改动参数与 petg240 耗材', () => {
-        const res = extractFrom3mf(realModel);
-        assert.strictEqual(res.processPreset.name, '手办');
-        assert.strictEqual(res.processPreset.diffParams.length, 27);
-        assert.strictEqual(res.filaments[0].name, 'petg240');
-        assert.strictEqual(res.filaments[0].nozzleTemp, '240');
-        assert.ok(res.cover && res.cover.data.length > 1000);
-      });
-    }
+    await test('多参数 3MF 提取：精准抽出多槽耗材与 20+ 改动项及内嵌封面图', () => {
+      const f = path.join(tmp, 'multi-param.3mf');
+      const z = new AdmZip();
+      z.addFile('[Content_Types].xml', Buffer.from('<Types/>', 'utf8'));
+      z.addFile('_rels/.rels', Buffer.from('<Relationships/>', 'utf8'));
+      z.addFile('3D/3dmodel.model', Buffer.from('<model/>', 'utf8'));
+      const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+      z.addFile('Metadata/plate_1.png', png1x1);
+      const diffKeys = [
+        'layer_height', 'wall_loops', 'sparse_infill_density', 'sparse_infill_pattern',
+        'outer_wall_speed', 'inner_wall_speed', 'enable_support', 'support_type',
+        'support_style', 'seam_position', 'wall_generator', 'ironing_type',
+      ];
+      z.addFile('Metadata/project_settings.config', Buffer.from(JSON.stringify({
+        print_settings_id: '手办高精测试',
+        printer_model: 'Bambu Lab A1 mini',
+        nozzle_diameter: '0.4',
+        layer_height: '0.12',
+        wall_loops: '3',
+        sparse_infill_density: '10%',
+        sparse_infill_pattern: 'gyroid',
+        outer_wall_speed: '120',
+        inner_wall_speed: '180',
+        enable_support: '1',
+        support_type: 'tree(auto)',
+        support_style: 'organic',
+        seam_position: 'back',
+        wall_generator: 'arachne',
+        ironing_type: 'top',
+        filament_settings_id: ['petg220', 'pla_matte'],
+        filament_type: ['PETG', 'PLA'],
+        filament_colour: ['#112233', '#FFFFFF'],
+        nozzle_temperature: ['220', '210'],
+        textured_plate_temp: ['70', '55'],
+        different_settings_to_system: [diffKeys.join(';'), 'nozzle_temperature', ''],
+      }), 'utf8'));
+      z.writeZip(f);
+
+      const res = extractFrom3mf(f);
+      assert.strictEqual(res.processPreset.name, '手办高精测试');
+      assert.strictEqual(res.processPreset.diffParams.length, diffKeys.length);
+      assert.strictEqual(res.filaments.length, 2);
+      assert.strictEqual(res.filaments[0].name, 'petg220');
+      assert.strictEqual(res.filaments[0].nozzleTemp, '220');
+      assert.ok(res.cover && res.cover.data.length > 20);
+    });
 
     await test('白名单卡片样式校验：非法版式/色值/XSS 自动回退安全值', () => {
       const st = normalizeCardStyle({
@@ -361,6 +396,24 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
         if (u.includes('/rpc/admin_manage_card')) {
           return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, affected: 1, action: 'delete' }) };
         }
+        if (u.includes('/rpc/list_my_workshop_cards')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify([
+              { id: uuidNew, kind: 'preset', name: '我的手办参数', author: '大明3D', tags: ['手办精细'], payload: {}, likes: 2, dislikes: 0, downloads: 7, status: 'published', created_at: '2026-12-29T00:00:00Z' },
+            ]),
+          };
+        }
+        if (u.includes('/rpc/delete_own_workshop_card')) {
+          const b = JSON.parse(String(opts.body || '{}'));
+          const allowed = b.p_card_id === uuidNew && b.p_device_token === ws.getAuthorProfile().deviceToken;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify(allowed ? { ok: true, deleted: true, affected: 1 } : { ok: false, deleted: false, error: '只能删除你自己上传的卡片' }),
+          };
+        }
         if (u.includes('/rpc/increment_workshop_counter')) {
           return { ok: true, status: 200, text: async () => 'null' };
         }
@@ -382,8 +435,8 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
 
       // 4) 未设置工坊 ID 时：禁止上传和下载
       const localCard = await ws.create({ kind: 'preset', name: '我的手办参数', tags: [] });
-      await assert.rejects(() => cloud.publish(localCard, ws), /工坊 ID/);
-      await assert.rejects(() => cloud.download(listRes.items[0], ws), /工坊 ID/);
+      await assert.rejects(() => cloud.publish(localCard, ws), /工匠ID/);
+      await assert.rejects(() => cloud.download(listRes.items[0], ws), /工匠ID/);
 
       // 5) 设置中文+数字工坊 ID 后：无 TAG 仍拦截；有 TAG 后发布走 publish_workshop_card RPC
       await ws.setAuthorNickname('大明3D');
@@ -397,7 +450,7 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       const pub2 = await cloud.publish(ws.get(localCard.id), ws);
       assert.strictEqual(pub2.updated, true);
 
-      // 6) 点赞 / 点踩 / 管理员口令校验与删卡
+      // 6) 点赞 / 点踩 / 管理员口令校验与删卡 / 「我的上传」查询与普通玩家仅可删自己卡片
       const vUp = await cloud.vote(uuid1, 1, 'tok_1234567890');
       assert.strictEqual(vUp.likes, 4);
       const vDown = await cloud.vote(uuid1, -1, 'tok_1234567890');
@@ -405,6 +458,13 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.strictEqual((await cloud.adminVerify('wrong')).ok, false);
       assert.strictEqual((await cloud.adminVerify('dev-secret-999')).ok, true);
       assert.strictEqual((await cloud.adminManage(uuid1, 'delete', 'dev-secret-999')).ok, true);
+
+      const mineRes = await cloud.listMine(ws.getAuthorProfile().deviceToken);
+      assert.strictEqual(mineRes.items.length, 1);
+      assert.strictEqual(mineRes.items[0].isMine, true);
+      await assert.rejects(() => cloud.deleteOwn(uuid1, ws.getAuthorProfile().deviceToken), /只能删除你自己/);
+      const delOwnRes = await cloud.deleteOwn(uuidNew, ws.getAuthorProfile().deviceToken);
+      assert.strictEqual(delOwnRes.deleted, true);
 
       // 7) 下载去重：二次下载同一 cloudId 直接返回已有卡
       const dl1 = await cloud.download(listRes.items[0], ws);
@@ -521,8 +581,14 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.strictEqual(cfg1.filament_flow_ratio[0], '0.97');
       assert.strictEqual(cfg1.filament_max_volumetric_speed[0], '6');
       assert.strictEqual(cfg1.filament_retraction_length[0], '0.8');
+      assert.strictEqual(cfg1.filament_retraction_length[1], 'nil', '仅换 1 号槽时缺失回抽键不得把 0.8 污染到 2 号槽');
       assert.strictEqual(cfg1.filament_retraction_speed[0], '30');
+      assert.strictEqual(cfg1.filament_retraction_speed[1], 'nil', '仅换 1 号槽时缺失回抽速度不得污染到 2 号槽');
+      assert.strictEqual(cfg1.nozzle_temperature_initial_layer[0], '245');
+      assert.strictEqual(cfg1.nozzle_temperature_initial_layer[1], '260', '仅换 1 号槽时 2 号槽首层喷嘴温应沿用原 2 号槽 260℃');
+      assert.strictEqual(cfg1.hot_plate_temp[1], '90', '仅换 1 号槽时 2 号槽热床温必须保持原 90℃');
       assert.strictEqual(cfg1.filament_cost[0], '25');
+      assert.strictEqual(cfg1.filament_cost[1], '0');
       assert.ok(String(cfg1.different_settings_to_system[1]).includes('nozzle_temperature'));
 
       const rAll = await ws.applyFilamentTo3mf(fCard.id, src2, { slotScope: 'all' });
@@ -531,10 +597,135 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.deepStrictEqual(cfgAll.filament_settings_id, ['Bambu PETG Translucent', 'Bambu PETG Translucent']);
       assert.deepStrictEqual(cfgAll.filament_type, ['PETG', 'PETG']);
     });
+
+    await test('回归：工坊 ID 可自由修改且本机 deviceToken 永不变（不影响历史归属），禁止清空', async () => {
+      const ws = new WorkshopService({ dataDir: path.join(tmp, 'id-free') });
+      await ws.init();
+      const tok0 = ws.getAuthorProfile().deviceToken;
+      assert.ok(tok0 && tok0.startsWith('ps_'));
+
+      const p1 = await ws.setAuthorNickname('胶佬一号');
+      assert.strictEqual(p1.nickname, '胶佬一号');
+      assert.strictEqual(p1.deviceToken, tok0);
+
+      await assert.rejects(() => ws.setAuthorNickname(''), /不能清空/);
+
+      const p2 = await ws.setAuthorNickname('胶佬二号');
+      assert.strictEqual(p2.nickname, '胶佬二号');
+      assert.strictEqual(p2.deviceToken, tok0);
+
+      const p3 = await ws.setAuthorNickname('胶佬三号');
+      assert.strictEqual(p3.nickname, '胶佬三号');
+      assert.strictEqual(p3.deviceToken, tok0);
+    });
+
+    await test('安全与稳健性回归：WebP 保存、3MF 白名单扩展名、损坏抢救 deviceToken、SSRF/416/sb_publishable 头与载荷预检', async () => {
+      // 1) WebP 真实魔数放行，SVG 拒绝
+      const wsDir = path.join(tmp, 'data-hardening');
+      const ws = new WorkshopService({ dataDir: wsDir });
+      await ws.init();
+      const fakeWebp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x18, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(16)]);
+      const webpName = await ws.saveImageBuffer(fakeWebp);
+      assert.ok(webpName.endsWith('.webp'));
+      await assert.rejects(() => ws.saveImageBuffer(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), /仅支持/);
+
+      // 2) list({ kind: 'all', testType }) 严格只返回匹配的 benchmark
+      await ws.create({ kind: 'preset', name: '普通参数卡' });
+      await ws.create({ kind: 'benchmark', name: '小船测试', testType: 'benchy' });
+      const onlyBenchy = ws.list({ kind: 'all', testType: 'benchy' });
+      assert.strictEqual(onlyBenchy.length, 1);
+      assert.strictEqual(onlyBenchy[0].kind, 'benchmark');
+
+      // 3) 损坏 workshop.json 时自动备份并抢救原 deviceToken & 工匠ID
+      const origProfile = await ws.setAuthorNickname('抢救测试号');
+      await ws.flush();
+      const wsFile = path.join(wsDir, 'workshop.json');
+      const brokenJson = fs.readFileSync(wsFile, 'utf8').slice(0, 240) + '{broken!!!';
+      fs.writeFileSync(wsFile, brokenJson, 'utf8');
+      const wsRecovered = new WorkshopService({ dataDir: wsDir });
+      await wsRecovered.init();
+      assert.strictEqual(wsRecovered.getAuthorProfile().deviceToken, origProfile.deviceToken, '损坏恢复应保住 deviceToken');
+      assert.strictEqual(wsRecovered.getAuthorProfile().nickname, '抢救测试号', '损坏恢复应保住工匠ID');
+      assert.ok(fs.readdirSync(wsDir).some((f) => f.startsWith('workshop.json.corrupt-')), '应保留损坏文件备份');
+
+      // 4) 3MF 白名单拦截 .svg / .html / 路径穿越
+      const svgZip = new AdmZip();
+      svgZip.addFile('[Content_Types].xml', Buffer.from('<Types/>', 'utf8'));
+      svgZip.addFile('3D/3dmodel.model', Buffer.from('<model/>', 'utf8'));
+      svgZip.addFile('Metadata/xss.svg', Buffer.from('<svg/>', 'utf8'));
+      assert.strictEqual(inspect3mfSecurity(svgZip.toBuffer()).ok, false);
+
+      // 5) CloudClient：sb_publishable_ 不带 Authorization 头、limit/offset 分页、SSRF 拦截、payload 清洗与 32KB 预检
+      let lastHeaders = null;
+      let lastUrl = '';
+      let uploadCalls = 0;
+      const cloudPub = new WorkshopCloudClient({
+        getConfig: () => ({ cloudUrl: 'https://demo.supabase.co', cloudAnonKey: 'sb_publishable_test123' }),
+        fetchImpl: async (url, opts = {}) => {
+          lastUrl = String(url);
+          lastHeaders = opts.headers || {};
+          if (lastUrl.includes('/storage/v1/object/')) uploadCalls++;
+          if (lastUrl.includes('/rest/v1/workshop_cards?')) {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify([{
+                id: '22222222-3333-4444-8555-666666666666',
+                kind: 'preset',
+                name: '云卡安全测试',
+                author: 'Tester',
+                tags: ['PLA'],
+                cover_url: 'https://evil.attacker.com/storage/v1/object/public/workshop-img/ssrf.jpg',
+                model_url: 'workshop-3mf/../../etc/passwd',
+                payload: {
+                  image: '../../secret.png',
+                  isMine: true,
+                  color: 'red;background:url(x)',
+                  diffParams: [null, 'bad', { key: 'layer_height', value: '0.16', displayValue: '0.16 mm' }],
+                },
+                likes: 1,
+                dislikes: 0,
+                downloads: 2,
+                created_at: '2026-12-29T00:00:00Z',
+              }]),
+            };
+          }
+          return { ok: true, status: 200, text: async () => '{}' };
+        },
+      });
+      const resList = await cloudPub.list({ page: 2, pageSize: 12 });
+      assert.strictEqual(lastHeaders.Authorization, undefined, 'sb_publishable_ key 不应携带 Authorization 头');
+      assert.strictEqual(lastHeaders.Range, undefined, '应使用 limit/offset 代替 Range 头以避开 416');
+      assert.ok(lastUrl.includes('limit=12') && lastUrl.includes('offset=12'), '应包含 limit & offset 参数');
+      const mapped = resList.items[0];
+      assert.strictEqual(mapped.coverUrl, '', '第三方域名的 coverUrl 必须被清空拦截');
+      assert.strictEqual(mapped.modelUrl, '', '含 .. 的 modelUrl 必须被清空拦截');
+      assert.strictEqual(mapped.image, undefined, '云端 payload 不得注入本地 image 路径');
+      assert.strictEqual(mapped.isMine, undefined, '云端 payload 不得伪造 isMine');
+      assert.strictEqual(mapped.color, '#64748B', '非法 color 应回退安全十六进制');
+      assert.strictEqual(mapped.diffParams.length, 1, '畸形 diffParams 项应被过滤');
+
+      // 超过 32KB 载荷在上传 Storage 附件前即被拦截（0 次 Storage 上传请求）
+      const hugeCard = await wsRecovered.create({
+        kind: 'preset',
+        name: '超大载荷',
+        tags: ['PLA'],
+        image: webpName,
+        note: '备'.repeat(1800),
+        diffParams: Array.from({ length: 120 }, (_, idx) => ({
+          key: 'param_key_' + idx,
+          label: '超长参数标签名称测试_' + idx,
+          value: 'v'.repeat(110),
+        })),
+        rawDiffMap: Object.fromEntries(Array.from({ length: 160 }, (_, idx) => ['k_' + idx, 'x'.repeat(155)])),
+      });
+      await assert.rejects(() => cloudPub.publish(hugeCard, wsRecovered), /32KB/);
+      assert.strictEqual(uploadCalls, 0, '超限载荷应在上传 Storage 前就被拦截');
+    });
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   }
 
-  console.log(`\n创意工坊测试：${passed} 通过 / ${failed} 失败`);
+  console.log(`\n打印工坊测试：${passed} 通过 / ${failed} 失败`);
   if (failed > 0) process.exit(1);
 })();

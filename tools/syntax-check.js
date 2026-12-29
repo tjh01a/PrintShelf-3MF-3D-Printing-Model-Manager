@@ -8,12 +8,13 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const DIRS = ['src/core', 'electron', 'src/renderer/js', 'tests', 'tools'];
+const DIRS = ['src/core', 'electron', 'src/renderer/js', 'website', 'tests', 'tools'];
 
-/** 渲染层是原生 ESM（index.html 里 type="module"），其余是 CommonJS */
+/** 渲染层与官网应用脚本是原生 ESM，其余是 CommonJS */
 function isEsm(file) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/');
   if (rel.startsWith('src/renderer/js/')) return true;
+  if (rel === 'website/app.js') return true;
   // 构建期脚本是独立的 Node CJS（用 require/module.exports），按 CJS 检查更准；
   // 其余 tools/*.js 里既有 ESM 工具，也有被注入页面的探针片段。
   // probe-icons.js 是独立 Node CJS 脚本（其余 probe-* 是注入页面的代码片段）

@@ -88,12 +88,13 @@ function place() {
 /** 显示选择层。ids 为本次要打开（可能是多选）的模型，onPick 收到 'bambu' | 'snapmaker' */
 export function showQuickOpen(anchor, ids, onPick, opts = {}) {
   cancelHide();
+  const sameAnchor = anchorEl === anchor;
   anchorEl = anchor;
   currentIds = Array.isArray(ids) ? ids.slice() : [];
   currentPick = onPick;
   if (!pop || !pop.isConnected) pop = build();
   // 同一个按钮上鼠标划过内部子元素会反复触发 mouseover，这里只重算位置，不重放动画
-  if (pop.classList.contains('qpop-in') && anchorEl === anchor) { place(); return; }
+  if (pop.classList.contains('qpop-in') && sameAnchor) { place(); return; }
   // 按设置页的「打开方式显隐开关」过滤菜单项（至少保留 1 项防止空菜单）
   const vis = (state.settings && state.settings.u1 && state.settings.u1.openWithVisible) || {};
   const btns = Array.from(pop.querySelectorAll('[data-pick]'));

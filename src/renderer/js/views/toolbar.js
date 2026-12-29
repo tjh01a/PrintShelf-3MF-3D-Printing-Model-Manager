@@ -464,7 +464,9 @@ export function mountToolbar() {
       document.documentElement.style.setProperty('--card-w', size + 'px');
     }, mo);
     slider.addEventListener('change', () => {
-      api.settingsUpdate({ ui: { cardSize: clamp(slider.value, 140, 340) } }).catch(() => {});
+      const size = clamp(slider.value, 140, 340);
+      if (state.settings && state.settings.ui) state.settings.ui.cardSize = size;
+      api.settingsUpdate({ ui: { cardSize: size } }).catch(() => {});
     }, mo);
   }
 

@@ -40,9 +40,9 @@ const METHODS = [
   'workshopImportBenchmark', 'workshopOpenBenchmark', 'workshopImportToFilaments',
   'workshopExportPresetJson', 'workshopApplyPresetTo3mf', 'workshopApplyFilamentTo3mf', 'workshopExportPackage', 'workshopImportPackage',
   'workshopSetProfile', 'workshopCloudConfig', 'workshopCloudTest',
-  'workshopCloudList', 'workshopCloudPublish', 'workshopCloudDownload', 'workshopCloudImportById',
+  'workshopCloudList', 'workshopCloudListMine', 'workshopCloudDeleteOwn', 'workshopCloudPublish', 'workshopCloudDownload', 'workshopCloudImportById',
   'workshopCloudVote', 'workshopCloudLike', 'workshopCloudReport',
-  'workshopCloudAdminVerify', 'workshopCloudAdminManage',
+  'workshopCloudAdminVerify', 'workshopCloudAdminManage', 'captureRect',
   'stockOverview', 'stockStatus', 'stockLog', 'stockAdjust', 'stockUndo',
   'stockLowList', 'stockShoppingList', 'stockShoppingCsv',
   'modelCost', 'modelPlateThumbs', 'modelsCosts', 'modelSetFilaments',
@@ -80,6 +80,16 @@ ipcRenderer.on('boot:stage', (_event, payload) => {
   list.push(payload);
   if (list.length > 12) list.shift();
   EVENT_HISTORY.set('boot:stage', list);
+});
+
+// 冷启动 printshelf:// 深链可能在渲染层尚未完成订阅前就由主进程发出；
+// 若当前没有业务监听器，则暂存到一次性队列，首次订阅时补发并清空，避免漏单或重复触发。
+const PENDING_DEEPLINKS = [];
+ipcRenderer.on('workshop:deeplink', (_event, payload) => {
+  if (ipcRenderer.listenerCount('workshop:deeplink') <= 1) {
+    PENDING_DEEPLINKS.push(payload);
+    if (PENDING_DEEPLINKS.length > 5) PENDING_DEEPLINKS.shift();
+  }
 });
 
 const shelf = {};
@@ -163,6 +173,10 @@ shelf.on = (channel, cb) => {
   if (EVENT_HISTORY.has(channel)) {
     const history = EVENT_HISTORY.get(channel).slice();
     setTimeout(() => { for (const payload of history) listener(null, payload); }, 0);
+  }
+  if (channel === 'workshop:deeplink' && PENDING_DEEPLINKS.length) {
+    const pending = PENDING_DEEPLINKS.splice(0);
+    setTimeout(() => { for (const payload of pending) listener(null, payload); }, 0);
   }
   return () => ipcRenderer.removeListener(channel, listener);
 };

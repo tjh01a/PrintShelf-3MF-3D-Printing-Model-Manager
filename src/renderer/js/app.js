@@ -8,7 +8,7 @@ import { escapeHtml, clamp, qs, qsa, fmtBytes } from './utils.js';
 import { mountGrid, renderGrid, showSkeleton, unmountGrid } from './views/grid.js';
 import { mountSidebar, renderSidebar, unmountSidebar } from './views/sidebar.js';
 import { applySidebar, toggleSidebar, initNarrowSidebar } from './components/sidebar-state.js';
-import { applyViewClass, invalidateGridCache } from './views/grid.js';
+import { applyViewClass, invalidateGridCache, isStackPopoverOpen, closeStackPopover } from './views/grid.js';
 import { finishBoot, bootFailed, setStage as setBootStage } from './components/boot.js';
 import { applyIconSet } from './components/icon-set.js';
 import { applyMotionPrefs, watchMotionPrefs, withViewTransition, enterView, motionEnabled, startScanVortex, isScanVortexActive, cancelScanVortex, enableGlobalSmoothScroll } from './components/motion.js';
@@ -99,6 +99,21 @@ export function init() {
     mountWorkshop();
     window.addEventListener('shelf:leave-device-hub', () => { closeDeviceHub(); });
     window.addEventListener('shelf:leave-workshop', () => { closeWorkshop(); });
+    window.addEventListener('shelf:leave-overlays', () => {
+      closeAppMore();
+      if (isMenuOpen()) closeMenu();
+      if (isStackPopoverOpen()) closeStackPopover();
+      if (isLightboxOpen()) closeLightbox();
+      if (isBambuAccountOpen()) closeBambuAccount();
+      if (isDevicesOpen()) closeDevices();
+      if (isFilamentsOpen()) closeFilaments();
+      if (isSettingsOpen()) closeSettings();
+      if (isDeviceHubOpen()) closeDeviceHub();
+      if (isFarmMode()) {
+        const brand = document.getElementById('brand-home');
+        if (brand) brand.click();
+      }
+    });
     window.__printshelfDeviceHub = () => deviceHubDiag();
     window.__printshelfOpenDevices = () => openDeviceHub();
     window.__printshelfOpenWorkshop = () => openWorkshop();
@@ -254,6 +269,7 @@ async function bootstrap() {
   applyCardSize(cardSize);
   applyCardDepth(ui.cardDepth != null ? ui.cardDepth : 60);
   applyCardMeta(ui.showCardMeta === true);
+  applyCardCatStyle(ui.cardCatStyle);
   applyMosaic(ui.sizeMosaic === true);
   applySidebar(!!ui.sidebarCollapsed);
   // 窄屏下侧栏是盖在主区上的抽屉：进入窄屏自动收起、回到宽屏恢复原状
@@ -299,6 +315,9 @@ function applyCardDepth(v) {
 }
 function applyCardMeta(on) {
   document.documentElement.dataset.cardMeta = on ? 'on' : 'off';
+}
+function applyCardCatStyle(style) {
+  document.documentElement.dataset.cardCatStyle = style === 'stripe' ? 'stripe' : 'glow';
 }
 /**
  * 42 · 卡片大小拼贴（Beta）：与 settings.js 的 applyMosaic 写同一个 dataset。
@@ -848,20 +867,20 @@ function statFilterActive(key) {
   // 统计按钮的选中态只看「非打印状态」的干扰条件；否则点「未打印」时，
   // printStatuses 自身会让 noFacet 永远为 false，按钮永远不亮。
   const noFacet = !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length)
-    && !q.folderId && !q.favoritesOnly && !q.ratingMin && !(q.statuses && q.statuses.length)
+    && !q.folderId && !q.drive && !q.favoritesOnly && !q.ratingMin && !(q.statuses && q.statuses.length)
     && !q.format;
   const noPrint = noFacet && !(q.printStatuses && q.printStatuses.length);
-  if (key === 'stl') return q.smart === 'all' && q.format === 'stl' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length);
-  if (key === 'glb') return q.smart === 'all' && q.format === 'glb' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length);
+  if (key === 'stl') return q.smart === 'all' && q.format === 'stl' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive;
+  if (key === 'glb') return q.smart === 'all' && q.format === 'glb' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive;
   if (key === 'total') return q.smart === 'all' && noPrint;
   if (key === 'duplicates') return q.smart === 'duplicates' && !q.format;
   if (key === 'favorites') return !q.format && !(q.printStatuses && q.printStatuses.length) && !!q.favoritesOnly
-    && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.ratingMin && !(q.statuses && q.statuses.length);
+    && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive && !q.ratingMin && !(q.statuses && q.statuses.length);
   return noFacet && q.smart === 'all' && (q.printStatuses || []).length === 1
     && q.printStatuses[0] === key;
 }
 
-/** 点统计 = 切换一个全库筛选；清掉分类/标签/关键词，避免「显示 189，列表 0」。 */
+/** 点统计 = 切换一个全库筛选；清掉分类/标签/目录/盘符/关键词，避免「显示 189，列表 0」。 */
 function applyStatFilter(key) {
   if (!key || key === 'size') return;
   const isStlToggleOff = key === 'stl' && state.query && state.query.smart === 'all' && state.query.format === 'stl';
@@ -872,6 +891,7 @@ function applyStatFilter(key) {
     categoryId: null,
     tagIds: [],
     folderId: null,
+    drive: null,
     ratingMin: 0,
     printStatuses: [],
     statuses: [],
@@ -987,7 +1007,7 @@ function renderStats() {
   const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize, s.stlCount, s.glbCount,
     s.byPrintStatus, s.favorites, s.duplicates, s.missing,
     state.query.smart, state.query.keyword, state.query.categoryId,
-    state.query.tagIds, state.query.folderId, state.query.favoritesOnly,
+    state.query.tagIds, state.query.folderId, state.query.drive, state.query.favoritesOnly,
     state.query.ratingMin, state.query.printStatuses, state.query.statuses, state.query.format]);
   if (sig === lastStatsSig) { syncBulkbar(); return; }
   lastStatsSig = sig;
@@ -1255,6 +1275,7 @@ function leaveDeviceHub() {
 
 function onState(_s, reason) {
   if (reason === 'selection') updateStatusBar();
+  if (reason === 'nav') renderSidebar();
   if (reason === 'query' && isDeviceHubOpen()) { closeDeviceHub(); renderSidebar(); }
   if (reason === 'query' && isWorkshopOpen()) { closeWorkshop(); renderSidebar(); }
 }
@@ -1805,6 +1826,7 @@ function handleEsc(e) {
     return;
   }
   if (isMenuOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(); return; }
+  if (isStackPopoverOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeStackPopover(); return; }
   if (isBambuAccountOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeBambuAccount(); return; }
   if (isDevicesOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeDevices(); return; }
   if (isDeviceHubOpen()) { e.preventDefault(); e.stopImmediatePropagation(); leaveDeviceHub(); return; }

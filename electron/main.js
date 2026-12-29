@@ -51,10 +51,10 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
   const cp = require('child_process');
   const cleanEnv = { ...process.env };
   delete cleanEnv.ELECTRON_RUN_AS_NODE;
-  const target = process.argv[1]
-    ? path.resolve(process.argv[1])
-    : path.resolve(__dirname, '..');
-  cp.spawn(process.execPath, [target, ...process.argv.slice(2)], {
+  const restartArgs = process.defaultApp
+    ? [process.argv[1] ? path.resolve(process.argv[1]) : path.resolve(__dirname, '..'), ...process.argv.slice(2)]
+    : process.argv.slice(1);
+  cp.spawn(process.execPath, restartArgs, {
     cwd: path.resolve(__dirname, '..'),
     env: cleanEnv,
     detached: true,
@@ -641,6 +641,7 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.json': 'application/json; charset=utf-8',
   '.ico': 'image/x-icon',
@@ -1134,6 +1135,7 @@ async function runCapture(target) {
   // 那会绕过 ui 快照还原与 shutdown 落盘，留下半截状态。改为打标志并触发
   // 正常退出流程：before-quit 会先还原 ui、再 shutdown（落盘 + 停监视/连接）。
   let captureTimedOut = false;
+  let captureFailed = false;
   const hardTimer = setTimeout(() => {
     captureTimedOut = true;
     process.stdout.write('\n=== PRINTSHELF_CAPTURE_TIMEOUT ===\n');
@@ -1157,7 +1159,6 @@ async function runCapture(target) {
     await new Promise((r) => setTimeout(r, 700));
 
   let buf = null;
-  let captureFailed = false;
   // 优先 CDP（不依赖窗口可见性），但必须带超时：某些环境该命令永不返回
     try {
       const dbg = wc.debugger;
@@ -1230,7 +1231,7 @@ function parseWorkshopDeepLink(raw) {
   try {
     const u = new URL(s);
     const host = String(u.hostname || '').toLowerCase();
-    const seg = String(u.pathname || '').replace(/^\/+/, '').toLowerCase();
+    const seg = String(u.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
     if (host !== 'workshop') return null;
     if (seg === 'upload') return { action: 'upload', raw: s };
     if (seg === 'import') {
@@ -1253,10 +1254,19 @@ function findDeepLinkInArgv(list) {
 
 function dispatchDeepLink(dl) {
   if (!dl) return;
-  if (services && mainWindow && !mainWindow.isDestroyed()) {
+  if (services && readyState === 'ready' && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
     services.emitToRenderer('workshop:deeplink', dl);
   } else {
     pendingDeepLink = dl;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.isLoading()) {
+      mainWindow.webContents.once('did-finish-load', () => {
+        if (pendingDeepLink && readyState === 'ready') {
+          const next = pendingDeepLink;
+          pendingDeepLink = null;
+          dispatchDeepLink(next);
+        }
+      });
+    }
   }
 }
 
@@ -1364,7 +1374,7 @@ if (!gotLock) {
     if (pendingDeepLink) {
       const dl = pendingDeepLink;
       pendingDeepLink = null;
-      setTimeout(() => dispatchDeepLink(dl), 700);
+      dispatchDeepLink(dl);
     }
     // 渲染层拿到 app:ready 后才会挂载 toast 监听，此时再排预设检查提示不会丢
     schedulePresetCheck();

@@ -142,12 +142,32 @@ function modelGroupByKey(key) {
   visibleItems();
   return (visibleCache.grouped && visibleCache.grouped.groupByKey.get(key)) || null;
 }
-/** 同 duplicateGroup 的可见成员数（含代表本身），用于卡片角标「重复 ×N」 */
+/** 同 duplicateGroup 的可见成员数缓存（按 state.items 引用建 Map，避免每卡 O(N) 扫描） */
+let dupCountCache = { source: null, map: new Map() };
 function dupGroupSize(m) {
   if (!m || !m.duplicateGroup) return 0;
-  let n = 0;
-  for (const x of (state.items || [])) if (x && x.duplicateGroup === m.duplicateGroup) n++;
-  return n;
+  const src = state.items || [];
+  if (dupCountCache.source !== src) {
+    const map = new Map();
+    for (const x of src) {
+      if (x && x.duplicateGroup) map.set(x.duplicateGroup, (map.get(x.duplicateGroup) || 0) + 1);
+    }
+    dupCountCache = { source: src, map };
+  }
+  return dupCountCache.map.get(m.duplicateGroup) || 0;
+}
+
+/** 分类 ID → 分类对象 O(1) 查表缓存 */
+let catMapCache = { source: null, map: new Map() };
+function catById(id) {
+  if (!id) return null;
+  const list = state.categories || [];
+  if (catMapCache.source !== list) {
+    const map = new Map();
+    for (const c of list) if (c && c.id) map.set(c.id, c);
+    catMapCache = { source: list, map };
+  }
+  return catMapCache.map.get(id) || null;
 }
 function nextStatus(cur) {
   const i = STATUS_CYCLE.indexOf(cur);
@@ -755,7 +775,7 @@ function cardHtml(m) {
   const metaBits = [fmtBytes(m.size), fmtRelative(m.createdAt)];
   const plateCount = plateCountOf(meta);
   const plateText = plateCount > 1 ? plateCount + ' ' + tr('盘') : '';
-  const cat = (state.categories || []).find((c) => c.id === m.categoryId);
+  const cat = catById(m.categoryId);
   // 卡片底色和分类圆点共用同一个安全色值：圆点必须跟侧栏分类色一致，
   // 不能再用 .chip 默认的主色（否则「摆件装饰」会一直显示紫色）。
   const catColor = (cat && typeof cat.color === 'string' && SAFE_HEX.test(cat.color)) ? cat.color : '';
@@ -795,7 +815,7 @@ function cardHtml(m) {
   }
 
   // 勾选态不写进 HTML：由 syncSelectionDom() 统一刷，这样勾一张卡不会让所有卡片重建
-  return '<article class="card' + (mGroup ? ' is-stacked' : '') + '"' + catStyle + sizeAttrs + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
+  return '<article class="card' + (catColor ? ' has-cat' : '') + (mGroup ? ' is-stacked' : '') + '"' + catStyle + sizeAttrs + ' data-id="' + id + '" tabindex="0" draggable="true" role="group" aria-label="' + title + '">' +
     '<div class="card-media" data-merge-hint="' + escapeHtml(tr('松手合并为同一模型')) + '">' +
       // src 由 IntersectionObserver 在卡片快进入视口时再补（data-src），
       // 1000 张卡片不会同时进解码队列；loading="lazy" 保留给走查探针做结构断言。
@@ -824,7 +844,7 @@ function cardHtml(m) {
 
 /** 卡片 DOM 指纹：只列 cardHtml 真正会读到的字段（含分类名，改名也要重画 chip） */
 function cardSig(m) {
-  const cat = (state.categories || []).find((c) => c.id === m.categoryId);
+  const cat = catById(m.categoryId);
   const meta = m.meta || {};
   // 42 · 拼贴档位也要进指纹：换筛选导致分布变化时这张卡的形状可能变，必须重画
   const ms = activeMosaic ? activeMosaic.get(m.id) : null;
@@ -839,9 +859,12 @@ function cardSig(m) {
       .map((f) => (f && f.color ? f.color + ':' + (f.faces || 0) : '')),
   ].join(',');
   const mGroup = modelGroupOf(m);
+  const mGroupThumbs = mGroup
+    ? mGroup.members.slice(0, 3).map((ver) => (ver && ver.thumbnail) || '').join(',')
+    : '';
   return [m.id, m.title || m.fileName || '', m.format || m.ext || '', m.thumbnail || '', m.size,
     m.printStatus, m.status, m.duplicateGroup || '', m.categoryId || '',
-    mGroup ? (mGroup.key + ':' + mGroup.count) : '', m.versionLabel || '',
+    mGroup ? (mGroup.key + ':' + mGroup.count + ':' + mGroupThumbs) : '', m.versionLabel || '',
     // 分类色也要进指纹：卡片底色读的是 --cat-color，改颜色但不改名字时必须重画这张卡
     cat ? cat.name : '', cat ? (cat.color || '') : '',
     // 来源链接也要进指纹：填了/改了 URL，卡片上的浏览器按钮才会更新 data-url
@@ -1121,6 +1144,7 @@ function restoreScrollTop(content, top) {
 export function renderGrid(opts = {}) {
   const content = qs('#content');
   if (!content) return;
+  closeStackPopover();
   hideColorTip();
   hidePlateTip(true);
   // 上一次飞入还没播完就换视图：立刻收掉，避免两套动画叠加
@@ -1209,6 +1233,8 @@ export function renderGrid(opts = {}) {
   }
   lastRender = { cls, items, sig };
   gridAttached = items.length > 0 && qsa('.card', content).length > 0;
+  // 列表模式按钮常显：从网格缓存复用回来时补齐尚未插入的动作条
+  if (state.view === 'list') ensureAllQuickBars(content);
   // 新插入的卡片补挂懒加载观察；复用回来的卡片只有未加载的那些还带 data-src
   observeThumbs(content);
   syncSelectionDom();
@@ -1408,8 +1434,8 @@ async function extractPresetCardFromModel(m) {
       },
     });
     const nDiff = (created && Array.isArray(created.diffParams)) ? created.diffParams.length : 0;
-    emitToast('success', tr('已提取参数卡「') + (created.name || '') + tr('」（') + nDiff + tr(' 项修改参数），已存入创意工坊'), {
-      actionLabel: tr('去创意工坊查看'),
+    emitToast('success', tr('已提取参数卡「') + (created.name || '') + tr('」（') + nDiff + tr(' 项修改参数），已存入打印工坊'), {
+      actionLabel: tr('去打印工坊查看'),
       action: () => openWorkshop(),
       duration: 6000,
     });
@@ -1429,6 +1455,7 @@ async function createFilamentCardFromSlot(slot, coverImage) {
     flowRatio: slot.flowRatio || '',
     maxVolumetricSpeed: slot.maxVolumetricSpeed || '',
     retraction: slot.retraction || '',
+    printerModel: slot.printerModel || '',
     image: coverImage || null,
     cardStyle: {
       layout: 'classic',
@@ -1438,8 +1465,8 @@ async function createFilamentCardFromSlot(slot, coverImage) {
       pinnedKeys: [],
     },
   });
-  emitToast('success', tr('已提取耗材卡「') + (created.name || '') + tr('」，已存入创意工坊'), {
-    actionLabel: tr('去创意工坊查看'),
+  emitToast('success', tr('已提取耗材卡「') + (created.name || '') + tr('」，已存入打印工坊'), {
+    actionLabel: tr('去打印工坊查看'),
     action: () => openWorkshop(),
     duration: 6000,
   });
@@ -1482,7 +1509,7 @@ async function extractFilamentCardFromModel(m) {
     const pickedIdx = await customDialog({
       title: tr('选择要提取为耗材卡的耗材（共 ') + list.length + tr(' 种）'),
       width: 520,
-      body: '<p class="muted" style="margin:0 0 6px">' + tr('该 3MF 包含多个耗材槽位，点击下方任意一种即可提取为耗材卡存入创意工坊：') + '</p>' +
+      body: '<p class="muted" style="margin:0 0 6px">' + tr('该 3MF 包含多个耗材槽位，点击下方任意一种即可提取为耗材卡存入打印工坊：') + '</p>' +
         '<div class="ws-fil-pick-list">' + rowsHtml + '</div>',
       foot: '<button type="button" class="btn btn-ghost btn-sm" data-modal-cancel>' + tr('取消') + '</button>',
       onMount(modal, close) {
@@ -1500,7 +1527,10 @@ async function extractFilamentCardFromModel(m) {
 
 // ---------- 按模型归组：版本下拉弹层 + 手动合并/拆分 ----------
 let stackPopEl = null;
-function closeStackPopover() {
+export function isStackPopoverOpen() {
+  return !!(stackPopEl && stackPopEl.isConnected);
+}
+export function closeStackPopover() {
   if (stackPopEl) {
     stackPopEl.remove();
     stackPopEl = null;
@@ -1512,13 +1542,27 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target && e.target.closest && e.target.closest('[data-act="stack-pick"]')) return;
   closeStackPopover();
 });
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && stackPopEl) closeStackPopover();
-});
+window.addEventListener('resize', closeStackPopover, { passive: true });
+window.addEventListener('scroll', (e) => {
+  if (stackPopEl && !(e.target && stackPopEl.contains(e.target))) closeStackPopover();
+}, true);
 
 async function mergeIntoModelGroup(ids) {
   if (!Array.isArray(ids) || ids.length < 2) return;
-  const first = findItem(ids[0]);
+  // 若选中的卡片里本身就包含已归组卡片，展开该组全部成员一起合并，避免旧组里未展示的兄弟版本成为孤儿
+  visibleItems();
+  const grouped = visibleCache.grouped;
+  const expanded = new Set();
+  for (const id of ids) {
+    expanded.add(id);
+    const g = grouped && grouped.groupByItemId.get(id);
+    if (g && g.members) {
+      for (const mem of g.members) if (mem && mem.id) expanded.add(mem.id);
+    }
+  }
+  const allIds = Array.from(expanded);
+  if (allIds.length < 2) return;
+  const first = findItem(allIds[0]);
   const defName = (first && (first.modelGroupName || first.title || first.fileName)) || tr('模型组');
   let name;
   try {
@@ -1533,13 +1577,13 @@ async function mergeIntoModelGroup(ids) {
   const gid = 'mg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
   const gName = name.trim() || String(defName);
   try {
-    await api.bulk(ids, { modelGroupId: gid, modelGroupName: gName });
+    await api.bulk(allIds, { modelGroupId: gid, modelGroupName: gName });
     if (!state.groupByModel) {
       setState({ groupByModel: true }, 'groupmode');
       if (state.settings && state.settings.ui) state.settings.ui.groupByModel = true;
       api.settingsUpdate({ ui: { groupByModel: true } }).catch(() => {});
     }
-    emitToast('success', tr('已将 ') + ids.length + tr(' 个文件合并为「') + gName + tr('」的不同版本'));
+    emitToast('success', tr('已将 ') + allIds.length + tr(' 个文件合并为「') + gName + tr('」的不同版本'));
     emitRefresh('model-group');
   } catch (e) {
     emitToast('error', (e && e.message) || tr('合并分组失败'));
@@ -1757,7 +1801,8 @@ function handleAct(act, el, card, e) {
     case 'open': {
       // 只通过悬停气泡菜单选择切片软件打开 3MF，不弹中间的「用哪个切片软件打开」大弹窗
       const ids = (state.selection.has(id) && state.selection.size > 1) ? Array.from(state.selection) : [id];
-      if (el) showQuickOpen(el, ids, (pick) => { openModels(ids, pick); });
+      const bambuOnly = ids.some((x) => isGlbItem(findItem(x)));
+      if (el) showQuickOpen(el, ids, (pick) => { openModels(ids, pick); }, { bambuOnly });
       break;
     }
     case 'open-bambu': openModels([id], 'bambu'); break;
@@ -2257,6 +2302,7 @@ export function unmountGrid() {
   cancelPress();
   if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
   clearDragMarks();
+  closeStackPopover();
   closeQuickOpen();
   hideColorTip();
   hidePlateTip(true);

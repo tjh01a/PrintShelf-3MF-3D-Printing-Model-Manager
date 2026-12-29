@@ -25,16 +25,19 @@ const {
 const DEFAULT_TIMEOUT_MS = 12000;
 const MAX_CLOUD_IMAGE_BYTES = 950 * 1024;          // 950 KB 客户端硬上限（服务端桶限 1 MB）
 const MAX_CLOUD_MODEL_BYTES = 15 * 1024 * 1024;    // 15 MB 服务端桶硬上限
+const MAX_CLOUD_PAYLOAD_BYTES = 32768;             // 32 KB 载荷硬上限（对齐 RPC）
 const BUCKET_IMG = 'workshop-img';
 const BUCKET_3MF = 'workshop-3mf';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function cleanBaseUrl(url) {
   const s = String(url || '').trim().replace(/\/+$/, '');
   if (!s) return '';
   try {
     const u = new URL(s);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) return '';
     return u.origin + u.pathname.replace(/\/+$/, '');
   } catch (_) {
     return '';
@@ -55,22 +58,49 @@ async function fetchJson(fetchFn, url, opts = {}, timeoutMs = DEFAULT_TIMEOUT_MS
     }
     return json;
   } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error('连接云端创意工坊超时，请检查网络');
+    if (e && e.name === 'AbortError') throw new Error('连接云端打印工坊超时，请检查网络');
     throw e;
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchBuffer(fetchFn, url, timeoutMs = 30000) {
+async function fetchBuffer(fetchFn, url, { timeoutMs = 30000, maxBytes = MAX_CLOUD_MODEL_BYTES } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let overflowed = false;
   try {
-    const res = await fetchFn(url, { signal: ctrl.signal });
+    const res = await fetchFn(url, { signal: ctrl.signal, redirect: 'error' });
     if (!res.ok) throw new Error('下载云端附件失败（HTTP ' + res.status + '）');
+    const cl = res.headers && typeof res.headers.get === 'function' ? Number(res.headers.get('content-length')) : NaN;
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      throw new Error('云端附件体积超出安全上限');
+    }
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const part = Buffer.from(value);
+        total += part.length;
+        if (total > maxBytes) {
+          overflowed = true;
+          try { await reader.cancel(); } catch (_) { /* ignore */ }
+          ctrl.abort();
+          throw new Error('云端附件体积超出安全上限');
+        }
+        chunks.push(part);
+      }
+      return Buffer.concat(chunks, total);
+    }
     const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
+    const buf = Buffer.from(ab);
+    if (buf.length > maxBytes) throw new Error('云端附件体积超出安全上限');
+    return buf;
   } catch (e) {
+    if (overflowed) throw new Error('云端附件体积超出安全上限');
     if (e && e.name === 'AbortError') throw new Error('下载云端附件超时');
     throw e;
   } finally {
@@ -85,6 +115,8 @@ class WorkshopCloudClient {
     this._fetch = typeof fetchImpl === 'function' ? fetchImpl : (...args) => globalThis.fetch(...args);
     // 可选注入 Electron nativeImage 压缩器：(buf) => { buf, ext, mime }
     this._compressImage = typeof compressImage === 'function' ? compressImage : null;
+    this._inFlightPublish = new Map();
+    this._inFlightDownload = new Map();
   }
 
   _cfg() {
@@ -141,11 +173,29 @@ class WorkshopCloudClient {
 
   _publicAssetUrl(baseUrl, bucket, storagePath) {
     if (!storagePath) return '';
-    if (/^https?:\/\//i.test(storagePath)) return storagePath;
-    const clean = String(storagePath).replace(/^\/+/, '');
-    // 兼容已带桶前缀的路径（如 workshop-img/xxx.jpg）
-    if (clean.startsWith(BUCKET_IMG + '/') || clean.startsWith(BUCKET_3MF + '/')) {
+    const raw = String(storagePath).trim();
+    if (!raw || raw.includes('..') || raw.includes('\\') || /[?#\s]/.test(raw)) return '';
+    let baseOrigin = '';
+    try { baseOrigin = new URL(baseUrl).origin; } catch (_) { return ''; }
+    const expectedPrefix = `/storage/v1/object/public/${bucket}/`;
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const u = new URL(raw);
+        if (u.origin !== baseOrigin) return '';
+        if (!u.pathname.startsWith(expectedPrefix) || u.pathname.length <= expectedPrefix.length) return '';
+        return u.origin + u.pathname;
+      } catch (_) {
+        return '';
+      }
+    }
+    const clean = raw.replace(/^\/+/, '');
+    if (!/^[A-Za-z0-9._/-]+$/.test(clean)) return '';
+    if (clean.startsWith(bucket + '/')) {
       return `${baseUrl}/storage/v1/object/public/${clean}`;
+    }
+    // 若传入了其他桶前缀则拒绝（防止越桶）
+    if (clean.startsWith(BUCKET_IMG + '/') || clean.startsWith(BUCKET_3MF + '/')) {
+      return '';
     }
     return `${baseUrl}/storage/v1/object/public/${bucket}/${clean}`;
   }
@@ -209,7 +259,49 @@ class WorkshopCloudClient {
 
   _mapRow(url, row) {
     if (!row || typeof row !== 'object') return null;
-    const payload = (row.payload && typeof row.payload === 'object') ? row.payload : {};
+    const rawPayload = (row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)) ? row.payload : {};
+    // 清洗云端不可信 payload，剔除任何本地附件路径或内部状态字段，防止覆盖
+    const payload = { ...rawPayload };
+    delete payload.id;
+    delete payload.cloudId;
+    delete payload.source;
+    delete payload.image;
+    delete payload.compareImage;
+    delete payload.modelFile;
+    delete payload.coverUrl;
+    delete payload.compareUrl;
+    delete payload.modelUrl;
+    delete payload.isMine;
+    delete payload.cloudStatus;
+    delete payload.deviceToken;
+    delete payload.device_token;
+
+    if (Array.isArray(payload.diffParams)) {
+      payload.diffParams = payload.diffParams
+        .filter((p) => p && typeof p === 'object' && !Array.isArray(p) && typeof p.key === 'string' && p.key.trim())
+        .slice(0, 120)
+        .map((p) => ({
+          ...p,
+          key: String(p.key).trim().slice(0, 80),
+          label: p.label != null ? String(p.label).slice(0, 60) : String(p.key).slice(0, 60),
+          value: p.value != null ? String(p.value).slice(0, 120) : '',
+          displayValue: p.displayValue != null ? String(p.displayValue).slice(0, 120) : (p.value != null ? String(p.value).slice(0, 120) : ''),
+        }));
+    } else if (payload.diffParams != null) {
+      payload.diffParams = [];
+    }
+    if (payload.color != null) {
+      const c = String(payload.color).trim();
+      payload.color = HEX_COLOR_RE.test(c) ? c.toUpperCase() : '#64748B';
+    }
+    if (payload.cardStyle && typeof payload.cardStyle === 'object' && !Array.isArray(payload.cardStyle)) {
+      const acc = String(payload.cardStyle.accent || '').trim();
+      payload.cardStyle = {
+        ...payload.cardStyle,
+        accent: HEX_COLOR_RE.test(acc) ? acc.toUpperCase() : '#4F46E5',
+      };
+    }
+
     const tags = Array.isArray(row.tags) && row.tags.length
       ? row.tags
       : (Array.isArray(payload.tags) ? payload.tags : []);
@@ -219,8 +311,8 @@ class WorkshopCloudClient {
       cloudId: String(row.id),
       kind: row.kind,
       name: row.name,
-      author: row.author || '社区玩家',
-      tags,
+      author: row.author || '社区工匠',
+      tags: tags.map((t) => String(t == null ? '' : t).trim().slice(0, 24)).filter(Boolean).slice(0, 8),
       source: 'cloud',
       coverUrl: row.cover_url ? this._publicAssetUrl(url, BUCKET_IMG, row.cover_url) : '',
       compareUrl: row.compare_url ? this._publicAssetUrl(url, BUCKET_IMG, row.compare_url) : '',
@@ -235,7 +327,7 @@ class WorkshopCloudClient {
   /** 测试云端连接 */
   async testConnection() {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
     await fetchJson(this._fetch, `${url}/rest/v1/workshop_cards?select=id&limit=1`, {
       headers: this._headers(anonKey),
     });
@@ -259,7 +351,7 @@ class WorkshopCloudClient {
       }),
     });
     if (!res || res.ok !== true) {
-      throw new Error((res && res.error) || '工坊 ID 认领失败，请换一个 ID 重试');
+      throw new Error((res && res.error) || '工匠ID 认领失败，请换一个 ID 重试');
     }
     return { ok: true, playerId: res.player_id || v.id };
   }
@@ -272,8 +364,7 @@ class WorkshopCloudClient {
     }
     const p = Math.max(1, Number(page) || 1);
     const sz = Math.max(1, Math.min(60, Number(pageSize) || 24));
-    const from = (p - 1) * sz;
-    const to = from + sz - 1;
+    const offset = (p - 1) * sz;
 
     const params = new URLSearchParams();
     params.set('select', 'id,kind,name,author,tags,payload,cover_url,compare_url,model_url,likes,dislikes,downloads,created_at');
@@ -291,9 +382,12 @@ class WorkshopCloudClient {
     if (sort === 'downloads') params.set('order', 'downloads.desc,created_at.desc');
     else if (sort === 'likes') params.set('order', 'likes.desc,created_at.desc');
     else params.set('order', 'created_at.desc');
+    // 使用 limit/offset 代替 Range 头，避免空页/越界页触发 PostgREST HTTP 416
+    params.set('limit', String(sz));
+    params.set('offset', String(offset));
 
     const rows = await fetchJson(this._fetch, `${url}/rest/v1/workshop_cards?${params.toString()}`, {
-      headers: this._headers(anonKey, { Range: `${from}-${to}` }),
+      headers: this._headers(anonKey),
     });
     const items = (Array.isArray(rows) ? rows : []).map((row) => this._mapRow(url, row)).filter(Boolean);
     return { configured: true, items, page: p, pageSize: sz, hasMore: items.length === sz };
@@ -304,7 +398,7 @@ class WorkshopCloudClient {
     const cid = String(cloudId || '').trim();
     if (!UUID_RE.test(cid)) throw new Error('无效的云端卡片 ID');
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
     const params = new URLSearchParams();
     params.set('select', 'id,kind,name,author,tags,payload,cover_url,compare_url,model_url,likes,dislikes,downloads,created_at');
     params.set('id', 'eq.' + cid);
@@ -318,16 +412,32 @@ class WorkshopCloudClient {
     return this._mapRow(url, row);
   }
 
-  /** 上传本地卡片到云端广场（强制工坊 ID + 至少 1 个 TAG + 图片压缩 + 3MF 防病毒校验） */
+  /** 上传本地卡片到云端广场（强制工匠ID + 至少 1 个 TAG + 载荷预检 + 图片压缩 + 3MF 防病毒校验） */
   async publish(card, workshopService) {
+    const dedupKey = card && card.id ? String(card.id) : '';
+    if (dedupKey && this._inFlightPublish.has(dedupKey)) {
+      return this._inFlightPublish.get(dedupKey);
+    }
+    const job = this._doPublish(card, workshopService);
+    if (dedupKey) {
+      this._inFlightPublish.set(dedupKey, job);
+      const cleanup = () => {
+        if (this._inFlightPublish.get(dedupKey) === job) this._inFlightPublish.delete(dedupKey);
+      };
+      job.then(cleanup, cleanup);
+    }
+    return job;
+  }
+
+  async _doPublish(card, workshopService) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址，请联系开发者发布配置');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址，请联系开发者发布配置');
     if (!card || !card.name) throw new Error('卡片数据不完整');
 
     const profile = workshopService.getAuthorProfile();
     const idCheck = validatePlayerId(profile && profile.nickname);
     if (!idCheck.ok) {
-      throw new Error('请先设置你的工坊 ID（支持中文/英文/数字），再上传卡片');
+      throw new Error('请先设置你的工匠ID（支持中文/英文/数字），再上传卡片');
     }
     const author = idCheck.id;
 
@@ -336,6 +446,17 @@ class WorkshopCloudClient {
       : [];
     if (!tags.length) {
       throw new Error('请至少为卡片选择 1 个 TAG 标签再上传');
+    }
+
+    const payload = { ...card, author, tags };
+    delete payload.id;
+    delete payload.image;
+    delete payload.compareImage;
+    delete payload.modelFile;
+
+    // 上传附件前先校验载荷体积，避免超限后在 Storage 留下孤儿文件
+    if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_CLOUD_PAYLOAD_BYTES) {
+      throw new Error('卡片参数数据超过 32KB 安全上限，请精简备注或改动项后再上传');
     }
 
     const uid = crypto.randomBytes(6).toString('hex');
@@ -379,12 +500,6 @@ class WorkshopCloudClient {
       }
     }
 
-    const payload = { ...card, author, tags };
-    delete payload.id;
-    delete payload.image;
-    delete payload.compareImage;
-    delete payload.modelFile;
-
     const searchText = [
       card.name, author, card.brand, card.filamentType, card.channelName,
       card.printerModel, card.basePreset, card.testType, card.note, card.guide,
@@ -392,7 +507,7 @@ class WorkshopCloudClient {
       ...((card.diffParams || []).map((p) => p.label + ' ' + p.displayValue)),
     ].filter(Boolean).join(' ').slice(0, 1200);
 
-    const res = await fetchJson(this._fetch, `${url}/rest/v1/rpc/publish_workshop_card`, {
+    const callPublishRpc = (existingCardId) => fetchJson(this._fetch, `${url}/rest/v1/rpc/publish_workshop_card`, {
       method: 'POST',
       headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -407,26 +522,57 @@ class WorkshopCloudClient {
         p_cover_url: coverUrl || null,
         p_compare_url: compareUrl || null,
         p_model_url: modelUrl || null,
-        p_card_id: card.cloudId && UUID_RE.test(String(card.cloudId)) ? String(card.cloudId) : null,
+        p_card_id: existingCardId,
       }),
     });
 
-    const cloudId = res && res.cloud_id ? String(res.cloud_id) : (card.cloudId ? String(card.cloudId) : null);
+    const targetCardId = card.cloudId && UUID_RE.test(String(card.cloudId)) ? String(card.cloudId) : null;
+    let res;
+    try {
+      res = await callPublishRpc(targetCardId);
+    } catch (e) {
+      // 若原云端卡片已在「我的上传」或管理端被删，自动退回新建发布，复用已上传附件
+      if (targetCardId && /未找到本人名下的云端卡片/.test(String((e && e.message) || ''))) {
+        res = await callPublishRpc(null);
+      } else {
+        throw e;
+      }
+    }
+
+    const cloudId = res && res.cloud_id ? String(res.cloud_id) : (targetCardId || null);
     if (cloudId && card.id) {
       await workshopService.update(card.id, { cloudId, author, tags });
     }
     return { ok: true, cloudId, updated: !!(res && res.updated) };
   }
 
-  /** 下载云端卡片到本地创意工坊（强制校验玩家已设置工坊 ID + 下载附件安全体检） */
+  /** 下载云端卡片到本地打印工坊（强制校验工匠ID + 同源校验 + 流式上限下载 + 3MF 安全体检） */
   async download(cloudCardOrId, workshopService) {
+    const rawCid = typeof cloudCardOrId === 'string'
+      ? String(cloudCardOrId).trim()
+      : String((cloudCardOrId && (cloudCardOrId.cloudId || cloudCardOrId.id)) || '').trim();
+    if (rawCid && this._inFlightDownload.has(rawCid)) {
+      return this._inFlightDownload.get(rawCid);
+    }
+    const job = this._doDownload(cloudCardOrId, workshopService);
+    if (rawCid) {
+      this._inFlightDownload.set(rawCid, job);
+      const cleanup = () => {
+        if (this._inFlightDownload.get(rawCid) === job) this._inFlightDownload.delete(rawCid);
+      };
+      job.then(cleanup, cleanup);
+    }
+    return job;
+  }
+
+  async _doDownload(cloudCardOrId, workshopService) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
 
     const profile = workshopService.getAuthorProfile();
     const idCheck = validatePlayerId(profile && profile.nickname);
     if (!idCheck.ok) {
-      throw new Error('请先设置你的工坊 ID（支持中文/英文/数字），再下载云端卡片');
+      throw new Error('请先设置你的工匠ID（支持中文/英文/数字），再下载云端卡片');
     }
 
     let cloudCard = cloudCardOrId;
@@ -454,25 +600,37 @@ class WorkshopCloudClient {
       modelFile: null,
     };
 
-    if (cloudCard.coverUrl) {
+    const trustedCoverUrl = cloudCard.coverUrl ? this._publicAssetUrl(url, BUCKET_IMG, cloudCard.coverUrl) : '';
+    if (trustedCoverUrl) {
       try {
-        const buf = await fetchBuffer(this._fetch, cloudCard.coverUrl);
-        if (buf.length <= MAX_CLOUD_IMAGE_BYTES * 2 && sniffSafeImageMime(buf)) {
+        const buf = await fetchBuffer(this._fetch, trustedCoverUrl, {
+          timeoutMs: 30000,
+          maxBytes: MAX_CLOUD_IMAGE_BYTES * 2,
+        });
+        if (sniffSafeImageMime(buf)) {
           localInput.image = await workshopService.saveImageBuffer(buf);
         }
       } catch (_) { /* 封面拉取失败仍可落库 */ }
     }
-    if (cloudCard.compareUrl) {
+    const trustedCompareUrl = cloudCard.compareUrl ? this._publicAssetUrl(url, BUCKET_IMG, cloudCard.compareUrl) : '';
+    if (trustedCompareUrl) {
       try {
-        const buf = await fetchBuffer(this._fetch, cloudCard.compareUrl);
-        if (buf.length <= MAX_CLOUD_IMAGE_BYTES * 2 && sniffSafeImageMime(buf)) {
+        const buf = await fetchBuffer(this._fetch, trustedCompareUrl, {
+          timeoutMs: 30000,
+          maxBytes: MAX_CLOUD_IMAGE_BYTES * 2,
+        });
+        if (sniffSafeImageMime(buf)) {
           localInput.compareImage = await workshopService.saveImageBuffer(buf);
         }
       } catch (_) { /* 忽略 */ }
     }
     if (cloudCard.kind === 'benchmark' && cloudCard.modelUrl) {
-      const buf = await fetchBuffer(this._fetch, cloudCard.modelUrl, 60000);
-      if (buf.length > MAX_CLOUD_MODEL_BYTES) throw new Error('云端测试件超过 15MB 安全上限');
+      const trustedModelUrl = this._publicAssetUrl(url, BUCKET_3MF, cloudCard.modelUrl);
+      if (!trustedModelUrl) throw new Error('测试件下载地址不在允许的官方存储桶内，已拦截');
+      const buf = await fetchBuffer(this._fetch, trustedModelUrl, {
+        timeoutMs: 60000,
+        maxBytes: MAX_CLOUD_MODEL_BYTES,
+      });
       const sec = inspect3mfSecurity(buf);
       if (!sec.ok) throw new Error(sec.error);
       const tmp = path.join(workshopService._filesDir(), 'dl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '.3mf');
@@ -488,7 +646,7 @@ class WorkshopCloudClient {
     }
 
     const saved = await workshopService.create(localInput);
-    if (localInput.cloudId) {
+    if (localInput.cloudId && UUID_RE.test(localInput.cloudId)) {
       fetchJson(this._fetch, `${url}/rest/v1/rpc/increment_workshop_counter`, {
         method: 'POST',
         headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
@@ -501,14 +659,16 @@ class WorkshopCloudClient {
   /** 点赞 / 点踩 / 取消投票（vote: 1 | -1 | 0） */
   async vote(cloudId, vote, voterToken) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
+    const cid = String(cloudId || '').trim();
+    if (!UUID_RE.test(cid)) throw new Error('无效的云端卡片 ID');
     const v = Number(vote);
     if (![-1, 0, 1].includes(v)) throw new Error('无效的投票类型');
     const res = await fetchJson(this._fetch, `${url}/rest/v1/rpc/vote_workshop_card`, {
       method: 'POST',
       headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        p_card_id: String(cloudId),
+        p_card_id: cid,
         p_voter_token: String(voterToken || ''),
         p_vote: v,
       }),
@@ -522,25 +682,20 @@ class WorkshopCloudClient {
   }
 
   async like(cloudId, voterToken) {
-    if (voterToken) return this.vote(cloudId, 1, voterToken);
-    const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
-    await fetchJson(this._fetch, `${url}/rest/v1/rpc/increment_workshop_counter`, {
-      method: 'POST',
-      headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ card_id: String(cloudId), field_name: 'likes' }),
-    });
-    return { ok: true };
+    if (!voterToken) throw new Error('缺少投票凭证，请使用最新版 PrintShelf');
+    return this.vote(cloudId, 1, voterToken);
   }
 
   async report(cloudId, reason, deviceToken) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
+    const cid = String(cloudId || '').trim();
+    if (!UUID_RE.test(cid)) throw new Error('无效的云端卡片 ID');
     await fetchJson(this._fetch, `${url}/rest/v1/workshop_reports`, {
       method: 'POST',
       headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        card_id: String(cloudId),
+        card_id: cid,
         reason: String(reason || '').trim().slice(0, 300),
         reporter_token: String(deviceToken || ''),
       }),
@@ -548,10 +703,62 @@ class WorkshopCloudClient {
     return { ok: true };
   }
 
+  /** 查询当前设备上传到云端的全部卡片（「我的上传」模块） */
+  async listMine(deviceToken) {
+    const { url, anonKey, configured } = this._cfg();
+    if (!configured) return { configured: false, items: [] };
+    const tok = String(deviceToken || '').trim();
+    if (tok.length < 16) return { configured: true, items: [] };
+    let rows;
+    try {
+      rows = await fetchJson(this._fetch, `${url}/rest/v1/rpc/list_my_workshop_cards`, {
+        method: 'POST',
+        headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ p_device_token: tok }),
+      });
+    } catch (e) {
+      const msg = String((e && e.message) || '');
+      if (/Could not find the function|PGRST202|404/i.test(msg)) {
+        return { configured: true, items: [], needsSqlUpgrade: true };
+      }
+      throw e;
+    }
+    const items = (Array.isArray(rows) ? rows : [])
+      .map((row) => {
+        const mapped = this._mapRow(url, row);
+        if (mapped) {
+          mapped.isMine = true;
+          mapped.cloudStatus = row.status || 'published';
+        }
+        return mapped;
+      })
+      .filter(Boolean);
+    return { configured: true, items, needsSqlUpgrade: false };
+  }
+
+  /** 普通玩家删除自己上传到云端的卡片（按 device_token 严格鉴权，无法删他人卡片） */
+  async deleteOwn(cloudId, deviceToken) {
+    const { url, anonKey, configured } = this._cfg();
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
+    const cid = String(cloudId || '').trim();
+    if (!UUID_RE.test(cid)) throw new Error('无效的云端卡片 ID');
+    const tok = String(deviceToken || '').trim();
+    if (tok.length < 16) throw new Error('设备凭证无效，无法删除云端卡片');
+    const res = await fetchJson(this._fetch, `${url}/rest/v1/rpc/delete_own_workshop_card`, {
+      method: 'POST',
+      headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ p_card_id: cid, p_device_token: tok }),
+    });
+    if (!res || res.ok !== true) {
+      throw new Error((res && res.error) || '只能删除你自己上传的卡片');
+    }
+    return { ok: true, deleted: true, cloudId: cid };
+  }
+
   /** 开发者管理员口令校验（口令绝不落盘） */
   async adminVerify(secret) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
     const ok = await fetchJson(this._fetch, `${url}/rest/v1/rpc/admin_verify`, {
       method: 'POST',
       headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
@@ -563,13 +770,15 @@ class WorkshopCloudClient {
   /** 开发者管理员删卡 / 下架 / 恢复 */
   async adminManage(cloudId, action, secret) {
     const { url, anonKey, configured } = this._cfg();
-    if (!configured) throw new Error('云端创意工坊尚未配置上线地址');
+    if (!configured) throw new Error('云端打印工坊尚未配置上线地址');
+    const cid = String(cloudId || '').trim();
+    if (!UUID_RE.test(cid)) throw new Error('无效的云端卡片 ID');
     if (!['delete', 'hide', 'publish'].includes(action)) throw new Error('不支持的管理操作');
     const res = await fetchJson(this._fetch, `${url}/rest/v1/rpc/admin_manage_card`, {
       method: 'POST',
       headers: this._headers(anonKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        p_card_id: String(cloudId),
+        p_card_id: cid,
         p_action: action,
         p_secret: String(secret || ''),
       }),

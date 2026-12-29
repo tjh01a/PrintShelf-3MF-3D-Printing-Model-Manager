@@ -15,6 +15,9 @@ const AdmZip = require('adm-zip');
 
 const MAX_CONFIG_BYTES = 16 * 1024 * 1024;
 const MAX_THUMB_BYTES = 16 * 1024 * 1024;
+const MAX_3MF_FILE_BYTES = 400 * 1024 * 1024;
+const SAFE_CONFIG_KEY_RE = /^[A-Za-z0-9_]{1,80}$/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const GROUP_LABELS = {
   quality: '质量',
@@ -401,7 +404,9 @@ function readZipEntrySafe(entries, nameLower, maxBytes) {
   if (!e) return null;
   const sz = Number(e.header && e.header.size) || 0;
   if (sz > maxBytes) return null;
-  return e.getData();
+  const data = e.getData();
+  if (!Buffer.isBuffer(data) || data.length > maxBytes) return null;
+  return data;
 }
 
 function extractCoverFromEntries(entries) {
@@ -432,6 +437,9 @@ function extractFrom3mf(filePath) {
   if (!filePath || !fs.existsSync(filePath)) {
     throw new Error('找不到指定的 3MF 文件');
   }
+  const st = fs.statSync(filePath);
+  if (!st.isFile() || st.size === 0) throw new Error('指定的 3MF 文件为空');
+  if (st.size > MAX_3MF_FILE_BYTES) throw new Error('3MF 文件超过 400 MB 安全上限，暂不支持解析');
   let zip;
   try { zip = new AdmZip(filePath); }
   catch (_) { zip = new AdmZip(fs.readFileSync(filePath)); }
@@ -559,6 +567,7 @@ function extractFrom3mf(filePath) {
       maxVolumetricSpeed: mvs != null ? String(mvs) : '',
       retraction: retParts.join(' / '),
       pricePerKg: Number.isFinite(Number(cost)) && Number(cost) > 0 ? Number(cost) : 0,
+      printerModel: String(cfg.printer_model || cfg.printer_settings_id || '').trim(),
       modifiedKeys: slotDiffKeys,
     });
   }
@@ -573,7 +582,7 @@ function extractFrom3mf(filePath) {
     processPreset: {
       name: presetName,
       basePreset,
-      printerModel: String(cfg.printer_model || '').trim(),
+      printerModel: String(cfg.printer_model || cfg.printer_settings_id || '').trim(),
       nozzleDiameter: nozzleDia,
       layerHeight: cfg.layer_height != null ? String(cfg.layer_height) : '0.2',
       filamentType: (filaments[0] && filaments[0].filamentType) || 'PLA',
@@ -638,17 +647,18 @@ function applyPresetTo3mf(card, src3mfPath, out3mfPath) {
   if (!src3mfPath || !fs.existsSync(src3mfPath)) throw new Error('找不到目标 3MF 文件');
   if (!out3mfPath) throw new Error('未指定输出 3MF 路径');
 
-  const updates = {};
+  const updates = Object.create(null);
+  const canApplyKey = (k) => typeof k === 'string' && SAFE_CONFIG_KEY_RE.test(k) && !FORBIDDEN_KEYS.has(k) && !IGNORE_DIFF_KEYS.has(k);
   if (card.rawDiffMap && typeof card.rawDiffMap === 'object') {
     for (const [k, v] of Object.entries(card.rawDiffMap)) {
-      if (!IGNORE_DIFF_KEYS.has(k) && v !== undefined && v !== null && String(v).trim() !== '') {
+      if (canApplyKey(k) && v !== undefined && v !== null && String(v).trim() !== '') {
         updates[k] = String(v).trim();
       }
     }
   }
   if (Array.isArray(card.diffParams)) {
     for (const p of card.diffParams) {
-      if (!p || !p.key || IGNORE_DIFF_KEYS.has(p.key)) continue;
+      if (!p || !canApplyKey(p.key)) continue;
       if (p.value !== undefined && p.value !== null && String(p.value).trim() !== '') {
         updates[p.key] = String(p.value).trim();
       }
@@ -673,7 +683,11 @@ function applyPresetTo3mf(card, src3mfPath, out3mfPath) {
     entryName = cfgEntry.entryName;
     const declSize = Number(cfgEntry.header && cfgEntry.header.size) || 0;
     if (declSize > MAX_CONFIG_BYTES) throw new Error('目标 3MF 配置文件体积异常，已拒绝写入');
-    const txt = cfgEntry.getData().toString('utf8');
+    const rawBuf = cfgEntry.getData();
+    if (!Buffer.isBuffer(rawBuf) || rawBuf.length > MAX_CONFIG_BYTES) {
+      throw new Error('目标 3MF 配置文件解压体积超限，已拒绝写入');
+    }
+    const txt = rawBuf.toString('utf8');
     try {
       cfg = JSON.parse(txt.charCodeAt(0) === 0xfeff ? txt.slice(1) : txt);
       hadProjectConfig = !!(cfg && typeof cfg === 'object' && !Array.isArray(cfg));
@@ -690,7 +704,12 @@ function applyPresetTo3mf(card, src3mfPath, out3mfPath) {
   }
 
   for (const [k, v] of Object.entries(updates)) {
-    cfg[k] = v;
+    // 若原 3MF 中该键为数组形态，保持数组结构仅覆写首项，避免切片器解析类型不匹配
+    if (Array.isArray(cfg[k])) {
+      cfg[k] = cfg[k].length ? [v, ...cfg[k].slice(1)] : [v];
+    } else {
+      cfg[k] = v;
+    }
   }
   const presetName = String(card.name || 'PrintShelf_Preset').trim();
   if (presetName) cfg.print_settings_id = presetName;
@@ -745,26 +764,33 @@ function applyPresetTo3mf(card, src3mfPath, out3mfPath) {
 function parseTempSpec(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return null;
-  const range = /(-?\d+(?:\.\d+)?)\s*[-~～至到]\s*(-?\d+(?:\.\d+)?)/.exec(s);
+  const clampTemp = (n) => Math.max(0, Math.min(450, Math.round(n)));
+  const range = /(\d+(?:\.\d+)?)\s*[-~～至到]\s*(\d+(?:\.\d+)?)/.exec(s);
   if (range) {
     const a = Number(range[1]);
     const b = Number(range[2]);
-    if (Number.isFinite(a) && Number.isFinite(b)) {
-      const lo = Math.min(a, b);
-      const hi = Math.max(a, b);
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0) {
+      const lo = clampTemp(Math.min(a, b));
+      const hi = clampTemp(Math.max(a, b));
       return { value: String(Math.round((lo + hi) / 2)), low: String(lo), high: String(hi) };
     }
   }
   const single = /(-?\d+(?:\.\d+)?)/.exec(s);
-  if (single && Number.isFinite(Number(single[1]))) {
-    return { value: String(Number(single[1])), low: null, high: null };
+  if (single) {
+    const v = Number(single[1]);
+    if (Number.isFinite(v) && v >= 0 && v <= 450) {
+      return { value: String(Math.round(v)), low: null, high: null };
+    }
   }
   return null;
 }
 
-function parseNumStr(raw) {
+function parseNumStr(raw, { min = 0, max = 100000 } = {}) {
   const m = /(-?\d+(?:\.\d+)?)/.exec(String(raw == null ? '' : raw).trim());
-  return (m && Number.isFinite(Number(m[1]))) ? String(Number(m[1])) : '';
+  if (!m) return '';
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n < min || n > max) return '';
+  return String(n);
 }
 
 function parseRetractionSpec(raw) {
@@ -774,21 +800,37 @@ function parseRetractionSpec(raw) {
   let length = '';
   let speed = '';
   for (const p of parts) {
-    const n = parseNumStr(p);
-    if (!n) continue;
-    if (/mm\/s|速度|speed/i.test(p)) speed = n;
-    else if (!length) length = n;
-    else if (!speed) speed = n;
+    if (/mm\/s|速度|speed/i.test(p)) {
+      const n = parseNumStr(p, { min: 0, max: 500 });
+      if (n) speed = n;
+    } else if (!length) {
+      const n = parseNumStr(p, { min: 0, max: 30 });
+      if (n) length = n;
+    } else if (!speed) {
+      const n = parseNumStr(p, { min: 0, max: 500 });
+      if (n) speed = n;
+    }
   }
   return { length, speed };
 }
 
-function setSlotArray(cfg, key, targetSlots, totalSlots, val, fallback = '') {
+/**
+ * 写入多槽位耗材数组：
+ * - 已有数组时，未触及槽位保持原值（长度不足时用最后一个已有值补齐）；
+ * - 原 3MF 缺失该键时，未触及槽位填充中性默认 untouchedFallback（可为函数 (slotIdx) => str），
+ *   绝不把 1 号槽的新耗材参数污染到 2~N 号槽。
+ */
+function setSlotArray(cfg, key, targetSlots, totalSlots, val, untouchedFallback = '') {
+  const hadArr = Array.isArray(cfg[key]) && cfg[key].length > 0;
   const cur = Array.isArray(cfg[key])
     ? cfg[key].map((x) => (x == null ? '' : String(x)))
     : (cfg[key] != null ? [String(cfg[key])] : []);
-  const seed = cur[0] !== undefined ? cur[0] : String(fallback);
-  while (cur.length < totalSlots) cur.push(seed);
+  const padFor = (idx) => {
+    if (hadArr) return cur[cur.length - 1];
+    if (typeof untouchedFallback === 'function') return String(untouchedFallback(idx));
+    return String(untouchedFallback);
+  };
+  while (cur.length < totalSlots) cur.push(padFor(cur.length));
   for (const idx of targetSlots) {
     if (idx >= 0 && idx < cur.length) cur[idx] = String(val);
   }
@@ -820,7 +862,11 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
     entryName = cfgEntry.entryName;
     const declSize = Number(cfgEntry.header && cfgEntry.header.size) || 0;
     if (declSize > MAX_CONFIG_BYTES) throw new Error('目标 3MF 配置文件体积异常，已拒绝写入');
-    const txt = cfgEntry.getData().toString('utf8');
+    const rawBuf = cfgEntry.getData();
+    if (!Buffer.isBuffer(rawBuf) || rawBuf.length > MAX_CONFIG_BYTES) {
+      throw new Error('目标 3MF 配置文件解压体积超限，已拒绝写入');
+    }
+    const txt = rawBuf.toString('utf8');
     try {
       cfg = JSON.parse(txt.charCodeAt(0) === 0xfeff ? txt.slice(1) : txt);
       hadProjectConfig = !!(cfg && typeof cfg === 'object' && !Array.isArray(cfg));
@@ -844,31 +890,36 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
   const targetSlots = slotScope === 'all'
     ? Array.from({ length: totalSlots }, (_, i) => i)
     : [0];
+  // 保留原槽位温度作为缺失衍生键（首层温/区间温/其他热床板）的未修改槽兜底，避免污染 2~N 号槽
+  const origNozzleAt = (idx) => String(pickAt(cfg.nozzle_temperature, idx) || '220');
+  const origBedAt = (idx) => String(
+    pickAt(cfg.textured_plate_temp, idx) || pickAt(cfg.hot_plate_temp, idx) || pickAt(cfg.cool_plate_temp, idx) || '55'
+  );
 
   const modifiedKeys = [];
   const filName = String(card.name || '').trim();
   if (filName) {
-    setSlotArray(cfg, 'filament_settings_id', targetSlots, totalSlots, filName, filName);
+    setSlotArray(cfg, 'filament_settings_id', targetSlots, totalSlots, filName, 'Generic PLA');
   }
   const filType = String(card.filamentType || '').trim();
   if (filType) {
-    setSlotArray(cfg, 'filament_type', targetSlots, totalSlots, filType, filType);
+    setSlotArray(cfg, 'filament_type', targetSlots, totalSlots, filType, 'PLA');
     modifiedKeys.push('filament_type');
   }
   const brand = String(card.brand || '').trim();
   if (brand && brand !== '其他 / 自定义') {
-    setSlotArray(cfg, 'filament_vendor', targetSlots, totalSlots, brand, brand);
+    setSlotArray(cfg, 'filament_vendor', targetSlots, totalSlots, brand, 'Generic');
     modifiedKeys.push('filament_vendor');
   }
 
   const nozzle = parseTempSpec(card.nozzleTemp);
   if (nozzle) {
-    setSlotArray(cfg, 'nozzle_temperature', targetSlots, totalSlots, nozzle.value, nozzle.value);
-    setSlotArray(cfg, 'nozzle_temperature_initial_layer', targetSlots, totalSlots, nozzle.value, nozzle.value);
+    setSlotArray(cfg, 'nozzle_temperature', targetSlots, totalSlots, nozzle.value, origNozzleAt);
+    setSlotArray(cfg, 'nozzle_temperature_initial_layer', targetSlots, totalSlots, nozzle.value, origNozzleAt);
     modifiedKeys.push('nozzle_temperature', 'nozzle_temperature_initial_layer');
     if (nozzle.low && nozzle.high) {
-      setSlotArray(cfg, 'nozzle_temperature_range_low', targetSlots, totalSlots, nozzle.low, nozzle.low);
-      setSlotArray(cfg, 'nozzle_temperature_range_high', targetSlots, totalSlots, nozzle.high, nozzle.high);
+      setSlotArray(cfg, 'nozzle_temperature_range_low', targetSlots, totalSlots, nozzle.low, origNozzleAt);
+      setSlotArray(cfg, 'nozzle_temperature_range_high', targetSlots, totalSlots, nozzle.high, origNozzleAt);
       modifiedKeys.push('nozzle_temperature_range_low', 'nozzle_temperature_range_high');
     }
   }
@@ -886,7 +937,7 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
     ];
     for (const bk of bedKeys) {
       if (Object.prototype.hasOwnProperty.call(cfg, bk) || bk.startsWith('textured_plate_') || bk.startsWith('hot_plate_')) {
-        setSlotArray(cfg, bk, targetSlots, totalSlots, bed.value, bed.value);
+        setSlotArray(cfg, bk, targetSlots, totalSlots, bed.value, origBedAt);
         modifiedKeys.push(bk);
       }
     }
@@ -896,7 +947,7 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
   const GENERIC_FIL_IDS = { PLA: 'GFL99', PETG: 'GFG99', ABS: 'GFB99', ASA: 'GFB98', TPU: 'GFU99', PC: 'GFC99', PA: 'GFN99' };
   const genId = GENERIC_FIL_IDS[filType.toUpperCase()];
   if (genId && Array.isArray(cfg.filament_ids)) {
-    setSlotArray(cfg, 'filament_ids', targetSlots, totalSlots, genId, genId);
+    setSlotArray(cfg, 'filament_ids', targetSlots, totalSlots, genId, 'GFL99');
   }
   if (Array.isArray(cfg.inherits_group)) {
     const ig = cfg.inherits_group.slice();
@@ -905,31 +956,31 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
     cfg.inherits_group = ig;
   }
 
-  const flow = parseNumStr(card.flowRatio);
+  const flow = parseNumStr(card.flowRatio, { min: 0.1, max: 3 });
   if (flow) {
-    setSlotArray(cfg, 'filament_flow_ratio', targetSlots, totalSlots, flow, flow);
+    setSlotArray(cfg, 'filament_flow_ratio', targetSlots, totalSlots, flow, '0.98');
     modifiedKeys.push('filament_flow_ratio');
   }
 
-  const mvs = parseNumStr(card.maxVolumetricSpeed);
+  const mvs = parseNumStr(card.maxVolumetricSpeed, { min: 0.5, max: 200 });
   if (mvs) {
-    setSlotArray(cfg, 'filament_max_volumetric_speed', targetSlots, totalSlots, mvs, mvs);
+    setSlotArray(cfg, 'filament_max_volumetric_speed', targetSlots, totalSlots, mvs, '12');
     modifiedKeys.push('filament_max_volumetric_speed');
   }
 
   const ret = parseRetractionSpec(card.retraction);
   if (ret.length) {
-    setSlotArray(cfg, 'filament_retraction_length', targetSlots, totalSlots, ret.length, ret.length);
+    setSlotArray(cfg, 'filament_retraction_length', targetSlots, totalSlots, ret.length, 'nil');
     modifiedKeys.push('filament_retraction_length');
   }
   if (ret.speed) {
-    setSlotArray(cfg, 'filament_retraction_speed', targetSlots, totalSlots, ret.speed, ret.speed);
+    setSlotArray(cfg, 'filament_retraction_speed', targetSlots, totalSlots, ret.speed, 'nil');
     modifiedKeys.push('filament_retraction_speed');
   }
 
   if (Number.isFinite(Number(card.pricePerKg)) && Number(card.pricePerKg) > 0) {
     const costStr = String(Number(card.pricePerKg));
-    setSlotArray(cfg, 'filament_cost', targetSlots, totalSlots, costStr, costStr);
+    setSlotArray(cfg, 'filament_cost', targetSlots, totalSlots, costStr, '0');
     modifiedKeys.push('filament_cost');
   }
 

@@ -3,7 +3,7 @@
 const CFG = Object.assign({
   cloudUrl: '',
   cloudAnonKey: '',
-  siteName: 'PrintShelf 创意工坊',
+  siteName: 'PrintShelf 打印工坊',
   githubRepo: 'tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',
   githubUrl: 'https://github.com/tjh01a/PrintShelf-3MF-3D-Printing-Model-Manager',
   protocolScheme: 'printshelf',
@@ -66,7 +66,7 @@ const DEMO_CARDS = [
     id: 'demo-benchmark-1',
     kind: 'benchmark',
     name: '15 分钟快速拉丝 + 悬垂综合测试塔',
-    author: '创想玩家07',
+    author: '创想工匠07',
     tags: ['拉丝回抽', '悬垂桥接', '15分钟快测'],
     testType: 'stringing',
     modelFileName: 'fast_stringing_overhang_test.3mf',
@@ -89,15 +89,39 @@ function esc(s) {
     .replace(/'/g, '&#39;');
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function safeHexColor(v, fallback = '#4f46e5') {
+  const s = String(v == null ? '' : v).trim();
+  return HEX_COLOR_RE.test(s) ? s : fallback;
+}
+
+function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const extSig = opts.signal;
+  const onExtAbort = () => ctrl.abort();
+  if (extSig) {
+    if (extSig.aborted) ctrl.abort();
+    else extSig.addEventListener('abort', onExtAbort, { once: true });
+  }
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  return fetch(url, Object.assign({}, opts, { signal: ctrl.signal }))
+    .finally(() => {
+      clearTimeout(timer);
+      if (extSig) extSig.removeEventListener('abort', onExtAbort);
+    });
+}
+
 function makePlaceholderSvg(card) {
-  const accent = (card.cardStyle && card.cardStyle.accent) || KIND_ACCENTS[card.kind] || '#4f46e5';
-  const title = KIND_LABELS[card.kind] || '卡片';
+  const accent = safeHexColor(card.cardStyle && card.cardStyle.accent, KIND_ACCENTS[card.kind] || '#4f46e5');
+  const title = esc(KIND_LABELS[card.kind] || '卡片');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420">` +
     `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.22"/><stop offset="100%" stop-color="${accent}" stop-opacity="0.05"/></linearGradient></defs>` +
     `<rect width="640" height="420" fill="url(#g)"/>` +
     `<circle cx="320" cy="185" r="56" fill="${accent}" fill-opacity="0.16"/>` +
     `<text x="320" y="196" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="700" fill="${accent}">${title}</text>` +
-    `<text x="320" y="255" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#64748b">PrintShelf 创意工坊</text>` +
+    `<text x="320" y="255" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#64748b">PrintShelf 打印工坊</text>` +
     `</svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
@@ -159,9 +183,14 @@ function sbHeaders(extra = {}) {
 
 function publicAsset(bucket, rawPath) {
   if (!rawPath) return '';
-  if (/^https?:\/\//i.test(rawPath)) return rawPath;
   const base = cleanBaseUrl(CFG.cloudUrl);
-  const p = String(rawPath).replace(/^\/+/, '');
+  const s = String(rawPath).trim();
+  if (/^https?:\/\//i.test(s)) {
+    // 仅放行本站 Supabase Storage 路径，阻止第三方外链追踪像素
+    if (base && s.startsWith(base + '/storage/v1/object/public/')) return s;
+    return '';
+  }
+  const p = s.replace(/^\/+/, '');
   if (p.startsWith('workshop-img/') || p.startsWith('workshop-3mf/')) {
     return `${base}/storage/v1/object/public/${p}`;
   }
@@ -170,13 +199,25 @@ function publicAsset(bucket, rawPath) {
 
 function mapCardRow(row) {
   const payload = (row.payload && typeof row.payload === 'object') ? row.payload : {};
-  const tags = Array.isArray(row.tags) && row.tags.length ? row.tags : (Array.isArray(payload.tags) ? payload.tags : []);
+  const rawTags = Array.isArray(row.tags) && row.tags.length ? row.tags : (Array.isArray(payload.tags) ? payload.tags : []);
+  const tags = rawTags.map((t) => String(t == null ? '' : t).trim()).filter(Boolean).slice(0, 6);
+  const diffParams = Array.isArray(payload.diffParams)
+    ? payload.diffParams.filter((p) => p && typeof p === 'object')
+    : [];
+  const rawStyle = (payload.cardStyle && typeof payload.cardStyle === 'object') ? payload.cardStyle : {};
+  const cardStyle = {
+    accent: safeHexColor(rawStyle.accent, KIND_ACCENTS[row.kind] || '#4f46e5'),
+    badge: String(rawStyle.badge || '').slice(0, 20),
+  };
   return Object.assign({}, payload, {
     id: String(row.id),
     kind: row.kind,
-    name: row.name,
-    author: row.author || '社区玩家',
+    name: String(row.name || '未命名卡片'),
+    author: String(row.author || '社区工匠'),
     tags,
+    diffParams,
+    color: safeHexColor(payload.color, '#64748b'),
+    cardStyle,
     coverUrl: row.cover_url ? publicAsset('workshop-img', row.cover_url) : '',
     compareUrl: row.compare_url ? publicAsset('workshop-img', row.compare_url) : '',
     modelUrl: row.model_url ? publicAsset('workshop-3mf', row.model_url) : '',
@@ -208,11 +249,19 @@ function tagsForCurrentKind() {
 
 /* ==================== 数据拉取（Supabase 只读 + GitHub Releases） ==================== */
 
+let fetchSeq = 0;
+let fetchCtrl = null;
+const votingIds = new Set();
+
 async function fetchCards({ append = false } = {}) {
+  const seq = ++fetchSeq;
+  if (fetchCtrl) { try { fetchCtrl.abort(); } catch (_) {} }
+  fetchCtrl = new AbortController();
+  const signal = fetchCtrl.signal;
+
   const pageNo = append ? state.pageNo + 1 : 1;
   state.loading = true;
-  state.error = '';
-  if (!append) { state.pageNo = 1; state.hasMore = false; }
+  if (!append) { state.error = ''; state.pageNo = 1; state.hasMore = false; }
   renderPage();
 
   if (!isConfigured()) {
@@ -236,16 +285,17 @@ async function fetchCards({ append = false } = {}) {
   state.isDemo = false;
   const pageSize = 24;
   const from = (pageNo - 1) * pageSize;
-  const to = from + pageSize - 1;
   const params = new URLSearchParams();
   params.set('select', 'id,kind,name,author,tags,payload,cover_url,compare_url,model_url,likes,dislikes,downloads,created_at');
   params.set('status', 'eq.published');
+  params.set('limit', String(pageSize));
+  params.set('offset', String(from));
   if (state.kind !== 'all') params.set('kind', 'eq.' + state.kind);
   if (state.tag) {
     const cleanTag = state.tag.replace(/[{}",\\]/g, '').slice(0, 24);
     params.set('tags', `cs.{"${cleanTag}"}`);
   }
-  const kw = state.keyword.trim().replace(/["(),*%\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  const kw = state.keyword.trim().replace(/["(),*%\\]/g, ' ').replace(/_/g, '\\_').replace(/\s+/g, ' ').trim();
   if (kw) {
     const q = `"*${kw}*"`;
     params.set('or', `(name.ilike.${q},author.ilike.${q},search_text.ilike.${q})`);
@@ -255,21 +305,37 @@ async function fetchCards({ append = false } = {}) {
   else params.set('order', 'created_at.desc');
 
   try {
-    const res = await fetch(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/workshop_cards?${params.toString()}`, {
-      headers: sbHeaders({ Range: `${from}-${to}` }),
-    });
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/workshop_cards?${params.toString()}`, {
+      headers: sbHeaders(),
+      signal,
+    }, 12000);
+    if (seq !== fetchSeq) return;
+    if (res.status === 416) {
+      state.hasMore = false;
+      return;
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();
+    if (seq !== fetchSeq) return;
     const mapped = (Array.isArray(rows) ? rows : []).map(mapCardRow);
     state.items = append ? state.items.concat(mapped) : mapped;
     state.pageNo = pageNo;
     state.hasMore = mapped.length === pageSize;
+    state.error = '';
   } catch (e) {
-    state.error = '加载云端创意工坊失败：' + ((e && e.message) || '网络异常');
-    if (!append) state.items = [];
+    if (seq !== fetchSeq || (e && e.name === 'AbortError')) return;
+    const msg = '加载云端打印工坊失败：' + ((e && e.message) || '网络异常');
+    if (append && state.items.length) {
+      showToast(msg, 'err');
+    } else {
+      state.error = msg;
+      state.items = [];
+    }
   } finally {
-    state.loading = false;
-    renderAll();
+    if (seq === fetchSeq) {
+      state.loading = false;
+      renderAll();
+    }
   }
 }
 
@@ -277,22 +343,28 @@ async function fetchCardById(id) {
   if (!isConfigured()) {
     return DEMO_CARDS.find((c) => c.id === id) || null;
   }
+  if (!UUID_RE.test(String(id || ''))) return null;
   const params = new URLSearchParams();
   params.set('select', 'id,kind,name,author,tags,payload,cover_url,compare_url,model_url,likes,dislikes,downloads,created_at');
   params.set('id', 'eq.' + id);
   params.set('status', 'eq.published');
   params.set('limit', '1');
-  const res = await fetch(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/workshop_cards?${params.toString()}`, {
-    headers: sbHeaders(),
-  });
-  if (!res.ok) return null;
-  const rows = await res.json();
-  return Array.isArray(rows) && rows[0] ? mapCardRow(rows[0]) : null;
+  try {
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/workshop_cards?${params.toString()}`, {
+      headers: sbHeaders(),
+    }, 10000);
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows[0] ? mapCardRow(rows[0]) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function fetchLatestRelease() {
-  if (state.release) return state.release;
+  if (state.release && state.release._loaded) return state.release;
   const fallback = {
+    _loaded: false,
     version: '最新版',
     publishedAt: '',
     setupUrl: CFG.githubUrl + '/releases/latest',
@@ -302,16 +374,17 @@ async function fetchLatestRelease() {
     notes: '',
   };
   try {
-    const res = await fetch(`https://api.github.com/repos/${CFG.githubRepo}/releases/latest`, {
+    const res = await fetchWithTimeout(`https://api.github.com/repos/${CFG.githubRepo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (!res.ok) { state.release = fallback; return fallback; }
+    }, 10000);
+    if (!res.ok) return fallback;
     const data = await res.json();
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const setup = assets.find((a) => /-setup\.exe$/i.test(a.name || '')) || assets.find((a) => /\.exe$/i.test(a.name || ''));
     const portable = assets.find((a) => /-portable\.zip$/i.test(a.name || ''));
     const fmtSize = (b) => b ? ((b / 1024 / 1024).toFixed(1) + ' MB') : '';
     state.release = {
+      _loaded: true,
       version: data.tag_name || data.name || '最新版',
       publishedAt: data.published_at ? data.published_at.slice(0, 10) : '',
       setupUrl: (setup && setup.browser_download_url) || data.html_url || fallback.setupUrl,
@@ -321,7 +394,7 @@ async function fetchLatestRelease() {
       notes: String(data.body || '').slice(0, 600),
     };
   } catch (_) {
-    state.release = fallback;
+    return fallback;
   }
   if (state.page === 'about') renderPage();
   return state.release;
@@ -329,25 +402,49 @@ async function fetchLatestRelease() {
 
 /* ==================== 互动（点赞/点踩、唤起客户端、管理员删卡） ==================== */
 
+function syncCardVoteUi(cardId, likes, dislikes, myVote) {
+  const inList = state.items.find((x) => x.id === cardId);
+  if (inList) { inList.likes = likes; inList.dislikes = dislikes; }
+  if (state.modal && state.modal.type === 'detail' && state.modal.card && state.modal.card.id === cardId) {
+    state.modal.card.likes = likes;
+    state.modal.card.dislikes = dislikes;
+  }
+  // 局部增量刷票数与按钮状态，避免整页重绘导致图片闪烁与弹窗滚回顶部
+  document.querySelectorAll(`.mini-vote[data-cid="${CSS.escape(cardId)}"]`).forEach((btn) => {
+    const v = Number(btn.dataset.vote);
+    btn.classList.toggle('is-up', v === 1 && myVote === 1);
+    btn.classList.toggle('is-down', v === -1 && myVote === -1);
+    btn.textContent = v === 1 ? `👍 ${likes}` : `👎 ${dislikes}`;
+  });
+  if (state.modal && state.modal.type === 'detail' && state.modal.card && state.modal.card.id === cardId) {
+    const upBtn = document.querySelector('[data-modal-vote="1"]');
+    const dnBtn = document.querySelector('[data-modal-vote="-1"]');
+    if (upBtn) { upBtn.classList.toggle('is-up', myVote === 1); upBtn.textContent = `👍 ${myVote === 1 ? '已赞' : '赞'} (${likes})`; }
+    if (dnBtn) { dnBtn.classList.toggle('is-down', myVote === -1); dnBtn.textContent = `👎 ${myVote === -1 ? '已踩' : '踩'} (${dislikes})`; }
+  }
+}
+
 async function voteCard(card, want) {
+  if (!card || votingIds.has(card.id)) return;
   const cur = Number(state.votes[card.id] || 0);
   const next = cur === want ? 0 : want;
 
   if (state.isDemo || !isConfigured()) {
-    if (cur === 1) card.likes = Math.max(0, (card.likes || 0) - 1);
-    if (cur === -1) card.dislikes = Math.max(0, (card.dislikes || 0) - 1);
-    if (next === 1) card.likes = (card.likes || 0) + 1;
-    if (next === -1) card.dislikes = (card.dislikes || 0) + 1;
+    let likes = Number(card.likes) || 0;
+    let dislikes = Number(card.dislikes) || 0;
+    if (cur === 1) likes = Math.max(0, likes - 1);
+    if (cur === -1) dislikes = Math.max(0, dislikes - 1);
+    if (next === 1) likes += 1;
+    if (next === -1) dislikes += 1;
     if (next) state.votes[card.id] = next; else delete state.votes[card.id];
-    saveVotes(state.votes);
-    renderPage();
-    renderModal();
+    syncCardVoteUi(card.id, likes, dislikes, next);
     showToast(next === 1 ? '已点赞（演示模式）' : (next === -1 ? '已点踩（演示模式）' : '已取消表态'));
     return;
   }
 
+  votingIds.add(card.id);
   try {
-    const res = await fetch(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/vote_workshop_card`, {
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/vote_workshop_card`, {
       method: 'POST',
       headers: sbHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -355,28 +452,42 @@ async function voteCard(card, want) {
         p_voter_token: state.voterToken,
         p_vote: next,
       }),
-    });
+    }, 10000);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    card.likes = Number(data && data.likes) || 0;
-    card.dislikes = Number(data && data.dislikes) || 0;
-    if (data && data.my_vote) state.votes[card.id] = data.my_vote;
+    const likes = Number(data && data.likes) || 0;
+    const dislikes = Number(data && data.dislikes) || 0;
+    const myVote = Number(data && data.my_vote) || 0;
+    if (myVote) state.votes[card.id] = myVote;
     else delete state.votes[card.id];
     saveVotes(state.votes);
-    renderPage();
-    renderModal();
-  } catch (e) {
+    syncCardVoteUi(card.id, likes, dislikes, myVote);
+  } catch (_) {
     showToast('投票失败，请稍后重试', 'err');
+  } finally {
+    votingIds.delete(card.id);
   }
 }
 
-function triggerClientProtocol(path) {
+function triggerClientProtocol(path, onFallback) {
   const url = `${CFG.protocolScheme}://${path}`;
-  const iframe = document.createElement('iframe');
-  iframe.style.display = 'none';
-  iframe.src = url;
-  document.body.appendChild(iframe);
-  setTimeout(() => iframe.remove(), 1800);
+  let leftPage = false;
+  const markLeft = () => { leftPage = true; };
+  window.addEventListener('blur', markLeft, { once: true });
+  document.addEventListener('visibilitychange', markLeft, { once: true });
+  // 使用同步用户手势点击 <a> 唤起自定义协议，避免现代浏览器拦截隐藏 iframe
+  const a = document.createElement('a');
+  a.href = url;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 300);
+  setTimeout(() => {
+    window.removeEventListener('blur', markLeft);
+    document.removeEventListener('visibilitychange', markLeft);
+    if (!leftPage && typeof onFallback === 'function') onFallback(url);
+  }, 1600);
+  return url;
 }
 
 function openClientDownloadCard(card) {
@@ -384,17 +495,26 @@ function openClientDownloadCard(card) {
     showToast('当前为演示预览数据，上线 Supabase 后点击即可一键唤起 PrintShelf 下载！');
     return;
   }
-  triggerClientProtocol(`workshop/import?id=${encodeURIComponent(card.id)}`);
+  const url = triggerClientProtocol(`workshop/import?id=${encodeURIComponent(card.id)}`, () => {
+    showToast('未检测到已安装的 PrintShelf 客户端，可点击底部链接下载安装包', '');
+  });
   if (state.modal && state.modal.type === 'detail') {
     state.modal.launched = true;
-    renderModal();
+    state.modal.launchUrl = url;
+    const tip = document.getElementById('modal-launch-tip');
+    if (tip) {
+      tip.hidden = false;
+      tip.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      renderModal();
+    }
   }
   showToast('正在唤起 PrintShelf 客户端下载该卡片…', 'ok');
 }
 
 function openClientUploadGuide() {
-  triggerClientProtocol('workshop/upload');
-  state.modal = { type: 'upload-guide' };
+  const url = triggerClientProtocol('workshop/upload');
+  state.modal = { type: 'upload-guide', launchUrl: url };
   renderModal();
 }
 
@@ -404,11 +524,12 @@ async function verifyAdmin(secret) {
     return;
   }
   try {
-    const res = await fetch(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/admin_verify`, {
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/admin_verify`, {
       method: 'POST',
       headers: sbHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ p_secret: secret }),
-    });
+    }, 10000);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     const ok = await res.json();
     if (ok === true) {
       state.adminSecret = secret;
@@ -432,7 +553,7 @@ async function adminManageCard(card, action) {
   const label = action === 'delete' ? '彻底删除' : '下架隐藏';
   if (!window.confirm(`确定要${label}卡片「${card.name}」吗？`)) return;
   try {
-    const res = await fetch(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/admin_manage_card`, {
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/rpc/admin_manage_card`, {
       method: 'POST',
       headers: sbHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -440,8 +561,10 @@ async function adminManageCard(card, action) {
         p_action: action,
         p_secret: state.adminSecret,
       }),
-    });
-    if (!res.ok) throw new Error('操作失败');
+    }, 10000);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!data || data.ok !== true) throw new Error('口令无效或卡片不存在');
     state.modal = null;
     showToast(`已${label}「${card.name}」`, 'ok');
     await fetchCards({ append: false });
@@ -479,7 +602,7 @@ function renderSidebarState() {
   if (titleEl) {
     titleEl.textContent = state.page === 'about'
       ? '介绍与下载 PrintShelf'
-      : (state.kind === 'all' ? '创意工坊首页' : KIND_LABELS[state.kind]);
+      : (state.kind === 'all' ? '打印工坊首页' : KIND_LABELS[state.kind]);
   }
   const searchWrap = document.getElementById('topbar-search-wrap');
   if (searchWrap) searchWrap.style.display = state.page === 'workshop' ? '' : 'none';
@@ -487,7 +610,8 @@ function renderSidebarState() {
 
 function cardChips(card) {
   if (card.kind === 'preset') {
-    return (card.diffParams || []).slice(0, 3).map((p) => `${p.label} ${p.displayValue || p.value || ''}`);
+    const arr = Array.isArray(card.diffParams) ? card.diffParams.filter((p) => p && typeof p === 'object') : [];
+    return arr.slice(0, 3).map((p) => `${p.label || ''} ${p.displayValue || p.value || ''}`.trim()).filter(Boolean);
   }
   if (card.kind === 'filament') {
     const out = [];
@@ -503,18 +627,19 @@ function cardChips(card) {
 }
 
 function renderCard(card) {
-  const accent = (card.cardStyle && card.cardStyle.accent) || KIND_ACCENTS[card.kind] || '#4f46e5';
+  const accent = safeHexColor(card.cardStyle && card.cardStyle.accent, KIND_ACCENTS[card.kind] || '#4f46e5');
   const cover = card.coverUrl || makePlaceholderSvg(card);
   const myVote = Number(state.votes[card.id] || 0);
   const chips = cardChips(card);
-  const tags = (card.tags || []).slice(0, 3);
+  const tags = (Array.isArray(card.tags) ? card.tags : []).slice(0, 3);
   const badge = card.cardStyle && card.cardStyle.badge
     ? `<span class="wcard-badge">${esc(card.cardStyle.badge)}</span>` : '';
 
   let sub = '';
   if (card.kind === 'filament') {
     const price = Number(card.pricePerKg) > 0 ? `¥${Number(card.pricePerKg).toFixed(0)}/kg` : '';
-    sub = `<span class="fil-dot" style="background:${esc(card.color || '#64748b')}"></span>` +
+    const dotCol = safeHexColor(card.color, '#64748b');
+    sub = `<span class="fil-dot" style="background:${dotCol}"></span>` +
       `<span>${esc(card.filamentType || 'PLA')}</span>` +
       (card.brand ? `<span>· ${esc(card.brand)}</span>` : '') +
       (price ? `<span>· <b>${esc(price)}</b></span>` : '');
@@ -552,15 +677,15 @@ function renderWorkshopPage() {
   const tags = tagsForCurrentKind();
   const demoBar = state.isDemo
     ? `<div class="demo-notice">
-        <span>✨ 当前为 <b>界面演示预览</b>（开发者在 <code>website/config.js</code> 填入免费 Supabase 地址后立即展示全网玩家真实卡片）</span>
+        <span>✨ 当前为 <b>界面演示预览</b>（开发者在 <code>website/config.js</code> 填入免费 Supabase 地址后立即展示全网工匠真实卡片）</span>
         <button type="button" class="btn btn-sm" data-goto-about="1">查看客户端下载</button>
       </div>`
     : '';
 
   let listHtml = '';
   if (state.loading && !state.items.length) {
-    listHtml = `<div class="empty-box"><h3>正在加载创意工坊卡片…</h3><p>请稍候片刻</p></div>`;
-  } else if (state.error) {
+    listHtml = `<div class="empty-box"><h3>正在加载打印工坊卡片…</h3><p>请稍候片刻</p></div>`;
+  } else if (state.error && !state.items.length) {
     listHtml = `<div class="empty-box"><h3>加载失败</h3><p>${esc(state.error)}</p><button type="button" class="btn-primary" id="btn-retry">重新加载</button></div>`;
   } else if (!state.items.length) {
     listHtml = `<div class="empty-box"><h3>暂时没有匹配的卡片</h3><p>换个关键词或 TAG 试试，也可以打开 PrintShelf 客户端分享你的第一张调参卡。</p><button type="button" class="btn-primary" id="btn-reset-filters">清除筛选</button></div>`;
@@ -572,8 +697,8 @@ function renderWorkshopPage() {
   return `
     <section class="hero-banner">
       <div>
-        <h1>PrintShelf 3D 打印创意工坊</h1>
-        <p>浏览玩家实测的 <b>工艺参数卡</b>、<b>耗材温度卡</b> 与 <b>标准测试件</b>。点击任意卡片即可一键唤起 PrintShelf 客户端导入到你的 3MF 模型；为防恶意文件，上传请使用 PrintShelf 客户端。</p>
+        <h1>PrintShelf 打印工坊</h1>
+        <p>浏览工匠实测的 <b>工艺参数卡</b>、<b>耗材温度卡</b> 与 <b>标准测试件</b>。点击任意卡片即可一键唤起 PrintShelf 客户端导入到你的 3MF 模型；为防恶意文件，上传请使用 PrintShelf 客户端。</p>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn-primary" id="hero-upload">📤 用客户端上传卡片</button>
@@ -612,9 +737,9 @@ function renderAboutPage() {
   };
   return `
     <section class="about-hero">
-      <div class="about-pill">✨ 免费开源 · 本地 3D 打印模型库 & 创意工坊</div>
+      <div class="about-pill">✨ 免费开源 · 本地 3D 打印模型库 & 打印工坊</div>
       <h1>PrintShelf · 让你的 3MF 模型库井井有条</h1>
-      <p>专为 3D 打印玩家打造的本地桌面神器：极速索引 3MF / STL / GLB、悬停分盘预览、多版本按模型归组、拓竹 / Orca / 创想三维 / 快造 U1 一键转换直开、打印机实时监控与回执成本统计，以及与本官网打通的创意工坊。</p>
+      <p>专为 3D 打印工匠打造的本地桌面神器：极速索引 3MF / STL / GLB、悬停分盘预览、多版本按模型归组、拓竹 / Orca / 创想三维 / 快造 U1 一键转换直开、打印机实时监控与回执成本统计，以及与本官网打通的打印工坊。</p>
       <div class="dl-row">
         <a class="btn-dl-big" href="${esc(rel.setupUrl)}" target="_blank" rel="noopener noreferrer">
           <span>⬇ 一键下载 PrintShelf 最新版 (.exe)</span>
@@ -632,7 +757,7 @@ function renderAboutPage() {
       </div>
     </section>
 
-    <h2 class="section-title">为什么 3D 打印玩家都在用 PrintShelf？</h2>
+    <h2 class="section-title">为什么 3D 打印工匠都在用 PrintShelf？</h2>
     <div class="feat-grid">
       <div class="feat-card">
         <div class="feat-ico">🗂</div>
@@ -666,7 +791,7 @@ function renderAboutPage() {
       </div>
     </div>
 
-    <h2 class="section-title">三步玩转 PrintShelf 创意工坊</h2>
+    <h2 class="section-title">三步玩转 PrintShelf 打印工坊</h2>
     <div class="steps-grid">
       <div class="step-card">
         <div class="step-num">1</div>
@@ -680,8 +805,8 @@ function renderAboutPage() {
       </div>
       <div class="step-card">
         <div class="step-num">3</div>
-        <h4>设置你的工坊 ID 分享心得</h4>
-        <p>在客户端设置中文/英文/数字工坊 ID，右键 3MF 提取卡片、勾选 TAG 即可安全发布到官网给全国玩家用。</p>
+        <h4>设置你的工匠ID 分享心得</h4>
+        <p>在客户端设置中文/英文/数字工匠ID，右键 3MF 提取卡片、勾选 TAG 即可安全发布到官网给全国工匠用。</p>
       </div>
     </div>
   `;
@@ -721,24 +846,28 @@ function renderModal() {
       kv.push(['预估耗时', c.printTimeMin ? `${c.printTimeMin} 分钟` : '—']);
     }
 
-    const paramsHtml = c.kind === 'preset' && Array.isArray(c.diffParams) && c.diffParams.length
+    const safeDiffs = Array.isArray(c.diffParams) ? c.diffParams.filter((p) => p && typeof p === 'object') : [];
+    const paramsHtml = c.kind === 'preset' && safeDiffs.length
       ? `<h4 style="margin:12px 0 8px;font-size:13.5px">已修改工艺参数（仅展示改动项）</h4>
-         <div class="param-table">${c.diffParams.map((p) =>
+         <div class="param-table">${safeDiffs.map((p) =>
            `<div class="param-row"><span>${esc(p.label)}</span><span class="v">${esc(p.displayValue || p.value)}</span></div>`
          ).join('')}</div>` : '';
 
-    const launchTip = state.modal.launched
-      ? `<div class="launch-tip">⚡ 已向本机发送 <code>printshelf://</code> 唤起指令！如果你的电脑还没有安装 PrintShelf，请先 <a href="#/about" id="modal-go-dl" style="color:var(--accent);font-weight:700;text-decoration:underline">下载并安装最新版 PrintShelf (.exe)</a>。</div>`
-      : '';
+    const launchUrl = state.modal.launchUrl || `${CFG.protocolScheme}://workshop/import?id=${encodeURIComponent(c.id)}`;
+    const launchTip = `<div class="launch-tip" id="modal-launch-tip"${state.modal.launched ? '' : ' hidden'}>⚡ 已向本机发送 <code>printshelf://</code> 唤起指令！未弹出请 <a href="${esc(launchUrl)}" style="color:var(--accent);font-weight:700;text-decoration:underline">重试唤起</a>，若尚未安装请先 <a href="#/about" id="modal-go-dl" style="color:var(--accent);font-weight:700;text-decoration:underline">下载最新版 PrintShelf (.exe)</a>。</div>`;
 
-    host.innerHTML = `<div class="modal-bg" data-close-bg="1"><div class="modal">
+    const coverHtml = c.compareUrl
+      ? `<div class="detail-cover" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px"><img src="${esc(cover)}" alt="${esc(c.name)}"><img src="${esc(c.compareUrl)}" alt="对比图"></div>`
+      : `<div class="detail-cover"><img src="${esc(cover)}" alt="${esc(c.name)}"></div>`;
+
+    host.innerHTML = `<div class="modal-bg" data-close-bg="1" role="dialog" aria-modal="true"><div class="modal">
       <div class="modal-head">
         <h2>${esc(c.name)}</h2>
         <button type="button" class="btn btn-sm" data-close-modal="1">✕</button>
       </div>
       <div class="modal-body">
         <div class="detail-top">
-          <div class="detail-cover"><img src="${esc(cover)}" alt="${esc(c.name)}"></div>
+          ${coverHtml}
           <div>
             <div class="wcard-sub" style="margin-bottom:8px">
               <span class="wcard-chip">${esc(KIND_LABELS[c.kind] || '卡片')}</span>
@@ -771,10 +900,10 @@ function renderModal() {
     host.innerHTML = `<div class="modal-bg" data-close-bg="1"><div class="modal is-narrow">
       <div class="modal-head"><h2>📤 通过 PrintShelf 客户端上传卡片</h2><button type="button" class="btn btn-sm" data-close-modal="1">✕</button></div>
       <div class="modal-body">
-        <div class="note-box">为了防止恶意脚本、病毒与超大图片，创意工坊仅允许通过 <b>PrintShelf 桌面客户端</b> 安全上传卡片（自动压缩图片 ≤ 950KB，自动对 3MF 做防病毒体检）。
+        <div class="note-box">为了防止恶意脚本、病毒与超大图片，打印工坊仅允许通过 <b>PrintShelf 桌面客户端</b> 安全上传卡片（自动压缩图片 ≤ 950KB，自动对 3MF 做防病毒体检）。
 
 已尝试唤起你电脑上的 PrintShelf 客户端：
-1. 若已安装：客户端将自动切到「我的工坊」，选择卡片点击上传并填好工坊 ID 即可发布；
+1. 若已安装：客户端将自动切到「我的工坊」，选择卡片点击上传并填好工匠ID 即可发布；
 2. 若尚未安装：点击下方按钮免费下载安装最新版客户端。</div>
       </div>
       <div class="modal-foot">
@@ -786,23 +915,23 @@ function renderModal() {
   }
 
   if (state.modal.type === 'admin') {
-    host.innerHTML = `<div class="modal-bg" data-close-bg="1"><div class="modal is-narrow">
+    host.innerHTML = `<div class="modal-bg" data-close-bg="1" role="dialog" aria-modal="true"><form class="modal is-narrow" id="admin-verify-form">
       <div class="modal-head"><h2>🛡 开发者管理员入口</h2><button type="button" class="btn btn-sm" data-close-modal="1">✕</button></div>
       <div class="modal-body">
         ${state.adminSecret
           ? `<div class="note-box">管理员模式当前已激活（仅保留在本页面内存，刷新或关闭即失效）。现在你可以直接在卡片或详情页删除/下架违规卡片。</div>`
           : `<div class="field-col">
               <label>管理员私密口令（仅开发者在 Supabase SQL 中设置，不存前端代码）</label>
-              <input type="password" id="admin-secret-input" placeholder="输入你的管理员口令">
+              <input type="password" id="admin-secret-input" placeholder="输入你的管理员口令" autofocus>
             </div>`}
       </div>
       <div class="modal-foot">
         <button type="button" class="btn" data-close-modal="1">取消</button>
         ${state.adminSecret
           ? `<button type="button" class="btn-danger" id="btn-admin-logout">退出管理员模式</button>`
-          : `<button type="button" class="btn-primary" id="btn-admin-submit">验证解锁</button>`}
+          : `<button type="submit" class="btn-primary" id="btn-admin-submit">验证解锁</button>`}
       </div>
-    </div></div>`;
+    </form></div>`;
   }
 }
 
@@ -813,6 +942,14 @@ function renderAll() {
 }
 
 /* ==================== 路由与事件绑定 ==================== */
+
+function closeWebsiteModal() {
+  state.modal = null;
+  renderModal();
+  if (/^#\/card\//.test(String(window.location.hash || ''))) {
+    try { history.replaceState(null, '', '#/workshop'); } catch (_) {}
+  }
+}
 
 async function syncFromHash() {
   const h = String(window.location.hash || '#/workshop');
@@ -825,7 +962,7 @@ async function syncFromHash() {
   }
   state.page = 'workshop';
   const cardMatch = /^#\/card\/([0-9a-zA-Z_-]+)$/.exec(h);
-  if (!state.items.length) await fetchCards({ append: false });
+  if (!state.items.length && !state.loading) await fetchCards({ append: false });
   if (cardMatch) {
     const id = cardMatch[1];
     let card = state.items.find((c) => c.id === id);
@@ -835,6 +972,7 @@ async function syncFromHash() {
       renderAll();
       return;
     }
+    showToast('未找到该卡片，可能已被作者删除或下架', 'err');
   }
   renderAll();
 }
@@ -849,11 +987,20 @@ function initEvents() {
   const gh = document.getElementById('nav-github');
   if (gh) gh.href = CFG.githubUrl;
 
-  document.getElementById('brand-home')?.addEventListener('click', () => {
-    state.kind = 'all'; state.tag = ''; state.page = 'workshop';
-    window.location.hash = '#/workshop';
+  const goHome = () => {
+    state.kind = 'all'; state.tag = ''; state.keyword = ''; state.page = 'workshop';
+    const inp = document.getElementById('search-input');
+    if (inp) inp.value = '';
+    if (window.location.hash !== '#/workshop') {
+      try { history.replaceState(null, '', '#/workshop'); } catch (_) {}
+    }
     closeMobileSidebar();
     fetchCards({ append: false });
+  };
+  const brandHome = document.getElementById('brand-home');
+  brandHome?.addEventListener('click', goHome);
+  brandHome?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goHome(); }
   });
 
   document.getElementById('mobile-menu-btn')?.addEventListener('click', () => {
@@ -982,15 +1129,15 @@ function initEvents() {
       return;
     }
 
-    if (t.dataset && t.dataset.closeBg === '1') { state.modal = null; renderModal(); return; }
-    if (t.closest('[data-close-modal]')) { state.modal = null; renderModal(); return; }
+    if (t.dataset && t.dataset.closeBg === '1') { closeWebsiteModal(); return; }
+    if (t.closest('[data-close-modal]')) { closeWebsiteModal(); return; }
 
     if (t.id === 'btn-open-in-app' && state.modal && state.modal.type === 'detail') {
       openClientDownloadCard(state.modal.card);
       return;
     }
     if (t.id === 'btn-copy-link' && state.modal && state.modal.type === 'detail') {
-      const shareUrl = `${window.location.origin}${window.location.pathname}#/card/${encodeURIComponent(state.modal.card.id)}`;
+      const shareUrl = new URL(`#/card/${encodeURIComponent(state.modal.card.id)}`, window.location.href).href;
       navigator.clipboard?.writeText(shareUrl)
         .then(() => showToast('已复制卡片分享链接', 'ok'))
         .catch(() => showToast('复制失败，请手动复制地址栏', 'err'));
@@ -1006,16 +1153,19 @@ function initEvents() {
       adminManageCard(state.modal.card, mAdm.dataset.adminAct);
       return;
     }
-    if (t.id === 'btn-admin-submit') {
-      const inp = document.getElementById('admin-secret-input');
-      if (inp && inp.value.trim()) verifyAdmin(inp.value.trim());
-      return;
-    }
     if (t.id === 'btn-admin-logout') {
       state.adminSecret = '';
       state.modal = null;
       renderAll();
       showToast('已退出管理员模式');
+    }
+  });
+
+  document.addEventListener('submit', (e) => {
+    if (e.target && e.target.id === 'admin-verify-form') {
+      e.preventDefault();
+      const inp = document.getElementById('admin-secret-input');
+      if (inp && inp.value.trim()) verifyAdmin(inp.value.trim());
     }
   });
 
