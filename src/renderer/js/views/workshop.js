@@ -1147,9 +1147,38 @@ function renderEditorModal(draft, isEdit) {
             '<span class="ws-dot" style="background:' + safeAccent(f.color) + '"></span>' + esc(f.name) + '</button>'
           ).join('') + '</div>'
       : '';
+    const slicerList = (ws.modal && Array.isArray(ws.modal.slicerFilaments)) ? ws.modal.slicerFilaments : null;
+    const slicerBar = slicerList
+      ? '<div class="ws-slicer-fil-box">' +
+          '<div class="ws-slicer-fil-head">' +
+            '<span>本机切片软件耗材预设（共 ' + slicerList.length + ' 个，点击直接完整导入并绑定整槽替换）</span>' +
+            '<button type="button" class="ws-btn ws-btn-sm" data-ws-draft-act="close-slicer-fil">收起</button>' +
+          '</div>' +
+          (slicerList.length
+            ? '<div class="ws-slicer-fil-list">' + slicerList.map((sf, idx) => {
+                const active = ws.modal.selectedSlicerFil === idx;
+                const specs = [sf.filamentType, sf.nozzleTemp ? (sf.nozzleTemp + '℃') : '', sf.bedTemp ? ('热床' + sf.bedTemp + '℃') : '', sf.flowRatio ? ('流量' + sf.flowRatio) : ''].filter(Boolean).join(' · ');
+                return '<button type="button" class="ws-slicer-fil-item' + (active ? ' active' : '') + '" data-ws-slicer-fil="' + idx + '">' +
+                  '<span class="ws-slicer-fil-name">' + esc(sf.name) + '</span>' +
+                  '<span class="ws-slicer-fil-meta"><em class="ws-slicer-badge">' + esc(sf.slicer) + '</em>' + esc(specs) + '</span>' +
+                '</button>';
+              }).join('') + '</div>'
+            : '<div style="font-size:11.5px;color:var(--text-dim);padding:6px 2px">未在本机 Bambu Studio / OrcaSlicer / Creality Print 用户目录下发现自定义耗材预设。</div>') +
+        '</div>'
+      : '';
+    const boundBadge = draft.slicerPresetName
+      ? '<div class="ws-slicer-bound-tip">✓ 已关联本机切片预设 <b>' + esc(draft.slicerPresetName) + '</b>' +
+          (draft.slicerPresetInherits ? ('（继承 ' + esc(draft.slicerPresetInherits) + '）') : '') +
+          ' · 导入 3MF 时将整槽完整替换全部底层参数</div>'
+      : '';
     specificHtml =
-      '<div class="ws-extract-bar"><span>直接从软件模型库选 <b>.3mf</b> 一键读取耗材温度、流量比例、回抽与品牌</span>' +
-        '<button type="button" class="ws-btn ws-btn-sm" data-ws-draft-act="extract-3mf-fil">从 3MF 提取</button></div>' +
+      '<div class="ws-extract-bar"><span>直接从 <b>.3mf</b> 或 <b>拓竹 / Orca 切片软件预设</b> 一键读取完整耗材丝参数</span>' +
+        '<div style="display:flex;gap:6px;flex-shrink:0">' +
+          '<button type="button" class="ws-btn ws-btn-primary ws-btn-sm" data-ws-draft-act="pick-slicer-fil">从切片预设导入</button>' +
+          '<button type="button" class="ws-btn ws-btn-sm" data-ws-draft-act="extract-3mf-fil">从 3MF 提取</button>' +
+        '</div></div>' +
+      slicerBar +
+      boundBadge +
       slotBar +
       '<div class="ws-row-3">' +
         '<div class="ws-field"><label>耗材种类</label><select data-f="filamentType">' +
@@ -1561,7 +1590,12 @@ async function applySelected3mfPath(filePath) {
         const slotTxt = (r.replacedSlots && r.replacedSlots.length > 1)
           ? ('全部 ' + r.replacedSlots.length + ' 个槽位')
           : ('1 号槽位');
-        emitToast('success', '已替换 ' + slotTxt + ' 耗材预设并生成副本：' + r.fileName + (openAfter ? '（正在用切片软件打开）' : ''));
+        const modeTxt = r.rebasedCrossPrinter
+          ? ('检测到跨机型（' + (r.sourceModelTag || '源机型') + ' → ' + (r.targetModelTag || '目标机型') + '），已自动切换「' + (r.matchedPresetName || card.name) + '」原生底座并叠加 ' + (r.diffKeys ? r.diffKeys.length : 0) + ' 项自定义温度/参数替换 ' + slotTxt)
+          : (r.exactPresetMatch
+              ? ('已匹配本机 ' + (r.matchedSlicer || '切片软件') + ' 预设「' + (r.matchedPresetName || card.name) + '」整槽替换 ' + slotTxt)
+              : ('已按 ' + (r.materialFamily || card.filamentType || '耗材') + ' 完整基准整槽替换 ' + slotTxt));
+        emitToast('success', modeTxt + ' → ' + r.fileName + (openAfter ? '（正在用切片软件打开）' : ''), { duration: 5500 });
       }
     });
   }
@@ -1730,13 +1764,23 @@ function applyFilamentSlotToDraft(d, f, forceOverwriteName = false) {
   if (forceOverwriteName || !d.name) d.name = f.name || d.name;
   d.brand = f.brand || d.brand;
   d.filamentType = f.filamentType || d.filamentType;
-  d.color = f.color || d.color;
+  if (f.color) d.color = f.color;
   d.nozzleTemp = f.nozzleTemp || '';
   d.bedTemp = f.bedTemp || '';
   d.flowRatio = f.flowRatio || '';
   d.maxVolumetricSpeed = f.maxVolumetricSpeed || '';
   d.retraction = f.retraction || '';
   if (f.pricePerKg > 0) d.pricePerKg = f.pricePerKg;
+  if (f.slicerPresetName || f.name) d.slicerPresetName = f.slicerPresetName || f.name;
+  if (f.slicerPresetInherits != null || f.inherits != null) {
+    d.slicerPresetInherits = f.slicerPresetInherits || f.inherits || '';
+  }
+  if (f.slicerFilamentId != null || f.filamentId != null) {
+    d.slicerFilamentId = f.slicerFilamentId || f.filamentId || '';
+  }
+  if (f.rawFilamentProfile && typeof f.rawFilamentProfile === 'object') {
+    d.rawFilamentProfile = { ...f.rawFilamentProfile };
+  }
 }
 
 function openCreateModal(kind) {
@@ -1802,6 +1846,21 @@ async function handleDraftAction(act) {
   }
   if (act === 'extract-3mf-fil') {
     openLibrary3mfPicker('extract-filament');
+    return;
+  }
+  if (act === 'pick-slicer-fil') {
+    const list = await api.workshopListSlicerFilaments().catch(() => []);
+    if (!ws.modal || ws.modal.type !== 'edit') return;
+    ws.modal.slicerFilaments = Array.isArray(list) ? list : [];
+    ws.modal.selectedSlicerFil = -1;
+    renderModal();
+    return;
+  }
+  if (act === 'close-slicer-fil') {
+    if (ws.modal && ws.modal.type === 'edit') {
+      ws.modal.slicerFilaments = null;
+      renderModal();
+    }
     return;
   }
   if (act === 'pick-benchmark') {
@@ -2601,6 +2660,19 @@ function onRootClick(e) {
     ws.modal.draft = fresh;
     ws.modal.extractedFilaments = null;
     renderModal();
+    return;
+  }
+
+  const slicerFilBtn = t.closest('[data-ws-slicer-fil]');
+  if (slicerFilBtn && ws.modal && ws.modal.type === 'edit' && Array.isArray(ws.modal.slicerFilaments)) {
+    const idx = Number(slicerFilBtn.dataset.wsSlicerFil);
+    const sf = ws.modal.slicerFilaments[idx];
+    if (sf) {
+      ws.modal.selectedSlicerFil = idx;
+      applyFilamentSlotToDraft(ws.modal.draft, sf, true);
+      emitToast('success', '已导入 ' + sf.slicer + ' 预设「' + sf.name + '」（含完整底层参数）');
+      renderModal();
+    }
     return;
   }
 

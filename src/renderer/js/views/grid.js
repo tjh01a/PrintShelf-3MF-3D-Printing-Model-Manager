@@ -1462,6 +1462,10 @@ async function createFilamentCardFromSlot(slot, coverImage) {
     maxVolumetricSpeed: slot.maxVolumetricSpeed || '',
     retraction: slot.retraction || '',
     printerModel: slot.printerModel || '',
+    slicerPresetName: slot.slicerPresetName || slot.name || '',
+    slicerPresetInherits: slot.slicerPresetInherits || '',
+    slicerFilamentId: slot.slicerFilamentId || '',
+    rawFilamentProfile: (slot.rawFilamentProfile && typeof slot.rawFilamentProfile === 'object') ? slot.rawFilamentProfile : {},
     image: coverImage || null,
     cardStyle: {
       layout: 'classic',

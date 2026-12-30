@@ -563,7 +563,7 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       }), 'utf8'));
       z2.writeZip(src2);
 
-      const r1 = await ws.applyFilamentTo3mf(fCard.id, src2, { slotScope: 'first' });
+      const r1 = await ws.applyFilamentTo3mf(fCard.id, src2, { slotScope: 'first', slicerRoots: [] });
       assert.deepStrictEqual(r1.replacedSlots, [1]);
       assert.notStrictEqual(path.resolve(r1.outPath), path.resolve(src2));
       const cfg1 = JSON.parse(new AdmZip(r1.outPath).readAsText('Metadata/project_settings.config'));
@@ -591,7 +591,7 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.strictEqual(cfg1.filament_cost[1], '0');
       assert.ok(String(cfg1.different_settings_to_system[1]).includes('nozzle_temperature'));
 
-      const rAll = await ws.applyFilamentTo3mf(fCard.id, src2, { slotScope: 'all' });
+      const rAll = await ws.applyFilamentTo3mf(fCard.id, src2, { slotScope: 'all', slicerRoots: [] });
       assert.deepStrictEqual(rAll.replacedSlots, [1, 2]);
       const cfgAll = JSON.parse(new AdmZip(rAll.outPath).readAsText('Metadata/project_settings.config'));
       assert.deepStrictEqual(cfgAll.filament_settings_id, ['Bambu PETG Translucent', 'Bambu PETG Translucent']);
@@ -721,6 +721,232 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       });
       await assert.rejects(() => cloudPub.publish(hugeCard, wsRecovered), /32KB/);
       assert.strictEqual(uploadCalls, 0, '超限载荷应在上传 Storage 前就被拦截');
+    });
+
+    await test('回归：耗材卡整槽替换彻底清除原 PLA 残留，并支持 1:1 匹配本机 Bambu 预设继承链与快照还原', async () => {
+      const ws = new WorkshopService({ dataDir: path.join(tmp, 'data-slicer-fil') });
+      await ws.init();
+
+      // 构造模拟本机 Bambu Studio 目录（含 system 继承链 + user/petg225测试.json）
+      const mockBambu = path.join(tmp, 'mock-bambu');
+      const sysFil = path.join(mockBambu, 'system', 'BBL', 'filament');
+      const usrFil = path.join(mockBambu, 'user', '10001', 'filament');
+      fs.mkdirSync(sysFil, { recursive: true });
+      fs.mkdirSync(usrFil, { recursive: true });
+      fs.writeFileSync(path.join(sysFil, 'fdm_filament_common.json'), JSON.stringify({
+        type: 'filament', name: 'fdm_filament_common', from: 'system', instantiation: 'false',
+        filament_diameter: ['1.75'], filament_shrink: ['100%'], required_nozzle_HRC: ['3'],
+        filament_adhesiveness_category: ['100'], filament_metal_stickiness: ['None'],
+        fan_min_speed: ['100'], fan_max_speed: ['100'], impact_strength_z: ['13.8'],
+        filament_density: ['1.24'], temperature_vitrification: ['45'],
+      }));
+      fs.writeFileSync(path.join(sysFil, 'fdm_filament_pet.json'), JSON.stringify({
+        type: 'filament', name: 'fdm_filament_pet', inherits: 'fdm_filament_common', from: 'system', instantiation: 'false',
+        filament_type: ['PETG'], filament_adhesiveness_category: ['300'], filament_metal_stickiness: ['High'],
+        filament_density: ['1.27'], temperature_vitrification: ['60'], cool_plate_temp: ['0'], cool_plate_temp_initial_layer: ['0'],
+      }));
+      fs.writeFileSync(path.join(sysFil, 'Bambu PETG Basic @base.json'), JSON.stringify({
+        type: 'filament', name: 'Bambu PETG Basic @base', inherits: 'fdm_filament_pet', from: 'system',
+        filament_id: 'GFG00', instantiation: 'false',
+        filament_vendor: ['Bambu Lab'], filament_density: ['1.25'], impact_strength_z: ['13.6'],
+        temperature_vitrification: ['55'], filament_cost: ['13.99'], fins_extrude_safe_temp: ['71'],
+        filament_flow_ratio: ['0.95'],
+        hot_plate_temp: ['70'], hot_plate_temp_initial_layer: ['70'],
+        textured_plate_temp: ['70'], textured_plate_temp_initial_layer: ['70'],
+        fan_min_speed: ['10'], fan_max_speed: ['40'],
+      }));
+      fs.writeFileSync(path.join(sysFil, 'Bambu PETG Basic @BBL A2L 0.4 nozzle.json'), JSON.stringify({
+        type: 'filament', name: 'Bambu PETG Basic @BBL A2L 0.4 nozzle', inherits: 'Bambu PETG Basic @base',
+        from: 'system', instantiation: 'true',
+        filament_flow_ratio: ['0.94'], filament_max_volumetric_speed: ['13'],
+        fan_min_speed: ['30'], fan_max_speed: ['50'],
+        nozzle_temperature: ['245'], nozzle_temperature_initial_layer: ['245'],
+        filament_retraction_length: ['0.4'], filament_z_hop_types: ['Spiral Lift'],
+        filament_retraction_distances_when_cut: ['18'], filament_flush_temp_fast: ['245'],
+      }));
+      fs.writeFileSync(path.join(sysFil, 'Bambu PETG Basic @BBL P2S 0.4 nozzle.json'), JSON.stringify({
+        type: 'filament', name: 'Bambu PETG Basic @BBL P2S 0.4 nozzle', inherits: 'Bambu PETG Basic @base',
+        from: 'system', instantiation: 'true',
+        filament_max_volumetric_speed: ['15'],
+        fan_min_speed: ['30'], fan_max_speed: ['60'],
+        nozzle_temperature: ['250'], nozzle_temperature_initial_layer: ['245'],
+        filament_retraction_length: ['0.4'], filament_z_hop_types: ['Spiral Lift'],
+        filament_retraction_distances_when_cut: ['10'], filament_flush_temp_fast: ['0'],
+      }));
+      fs.writeFileSync(path.join(usrFil, 'petg225测试.json'), JSON.stringify({
+        from: 'User', name: 'petg225测试', inherits: 'Bambu PETG Basic @BBL A2L 0.4 nozzle',
+        filament_settings_id: ['petg225测试'],
+        nozzle_temperature: ['220'], nozzle_temperature_initial_layer: ['220'],
+        nozzle_temperature_range_low: ['210'],
+        textured_plate_temp: ['75'], textured_plate_temp_initial_layer: ['75'],
+      }));
+
+      const roots = [{ id: 'bambu', label: 'Bambu Studio', dir: mockBambu }];
+
+      // 1) 列出本机用户预设并验证完整继承展开
+      const userPresets = ws.listSlicerFilamentPresets({ roots });
+      assert.strictEqual(userPresets.length, 1);
+      assert.strictEqual(userPresets[0].name, 'petg225测试');
+      assert.strictEqual(userPresets[0].filamentType, 'PETG');
+      assert.strictEqual(userPresets[0].nozzleTemp, '220');
+      assert.strictEqual(userPresets[0].bedTemp, '75');
+      assert.strictEqual(userPresets[0].flowRatio, '0.94');
+      assert.strictEqual(userPresets[0].filamentId, 'GFG00');
+      assert.strictEqual(userPresets[0].rawFilamentProfile.impact_strength_z, '13.6');
+      assert.strictEqual(userPresets[0].rawFilamentProfile.filament_adhesiveness_category, '300');
+      assert.strictEqual(userPresets[0].rawFilamentProfile.filament_metal_stickiness, 'High');
+      assert.strictEqual(userPresets[0].rawFilamentProfile.filament_density, '1.25');
+
+      // 构造同机型（A2L）与跨机型（P2S）两份原 2 槽 PLA 3MF
+      const makePla3mf = (filename, printerModel, settingsId) => {
+        const p = path.join(tmp, filename);
+        const zp = new AdmZip();
+        zp.addFile('[Content_Types].xml', Buffer.from('<Types/>', 'utf8'));
+        zp.addFile('3D/3dmodel.model', Buffer.from('<model/>', 'utf8'));
+        zp.addFile('Metadata/project_settings.config', Buffer.from(JSON.stringify({
+          printer_model: printerModel,
+          nozzle_diameter: ['0.4'],
+          print_settings_id: '0.20mm Standard',
+          filament_settings_id: [settingsId, settingsId],
+          filament_ids: ['GFA00', 'GFA00'],
+          inherits_group: ['', '', ''],
+          filament_type: ['PLA', 'PLA'],
+          filament_vendor: ['Bambu Lab', 'Bambu Lab'],
+          filament_colour: ['#FFFFFF', '#000000'],
+          impact_strength_z: ['13.8', '13.8'],
+          filament_adhesiveness_category: ['100', '100'],
+          filament_metal_stickiness: ['None', 'None'],
+          filament_density: ['1.26', '1.26'],
+          temperature_vitrification: ['45', '45'],
+          filament_flow_ratio: ['0.98', '0.98'],
+          filament_max_volumetric_speed: ['21', '21'],
+          nozzle_temperature: ['220', '220'],
+          nozzle_temperature_initial_layer: ['220', '220'],
+          cool_plate_temp: ['35', '35'],
+          hot_plate_temp: ['55', '55'],
+          textured_plate_temp: ['55', '55'],
+          fan_min_speed: ['100', '100'],
+          fan_max_speed: ['100', '100'],
+          counter_coef_2: ['0.0025', '0.0025'],
+          different_settings_to_system: ['', 'filament_flow_ratio', ''],
+        }), 'utf8'));
+        zp.writeZip(p);
+        return p;
+      };
+      const plaA2l = makePla3mf('file-a2l-pla.3mf', 'Bambu Lab A2L', 'Bambu PLA Basic @BBL A2L 0.4 nozzle');
+      const plaP2s = makePla3mf('file-p2s-pla.3mf', 'Bambu Lab P2S', 'Bambu PLA Basic @BBL P2S');
+
+      const matchedCard = await ws.create({
+        kind: 'filament',
+        name: 'petg225测试',
+        brand: 'Bambu Lab',
+        filamentType: 'PETG',
+        nozzleTemp: '220',
+        bedTemp: '75',
+        flowRatio: '0.94',
+        maxVolumetricSpeed: '13',
+        pricePerKg: 13.99,
+      });
+
+      // 场景 1A：同机型（A2L 预设 -> A2L 模型）1:1 完整替换，0 橙色残留、无 * 号、补全 fins_extrude_safe_temp 等非核心键
+      const rExact = await ws.applyFilamentTo3mf(matchedCard.id, plaA2l, { slotScope: 'first', slicerRoots: roots });
+      assert.strictEqual(rExact.matchSource, 'slicer-user');
+      assert.strictEqual(rExact.exactPresetMatch, true);
+      assert.strictEqual(rExact.rebasedCrossPrinter, false);
+      const cfgExact = JSON.parse(new AdmZip(rExact.outPath).readAsText('Metadata/project_settings.config'));
+      assert.strictEqual(cfgExact.filament_settings_id[0], 'petg225测试');
+      assert.strictEqual(cfgExact.filament_ids[0], 'GFG00', '应替换为 PETG 真实 filament_id');
+      assert.strictEqual(cfgExact.inherits_group[1], 'Bambu PETG Basic @BBL A2L 0.4 nozzle');
+      assert.strictEqual(cfgExact.filament_type[0], 'PETG');
+      assert.strictEqual(cfgExact.impact_strength_z[0], '13.6');
+      assert.strictEqual(cfgExact.filament_adhesiveness_category[0], '300');
+      assert.strictEqual(cfgExact.filament_metal_stickiness[0], 'High');
+      assert.strictEqual(cfgExact.filament_density[0], '1.25');
+      assert.strictEqual(cfgExact.fins_extrude_safe_temp[0], '71', '必须全量写入 fins_extrude_safe_temp，绝不退回 0 标橙');
+      assert.strictEqual(cfgExact.filament_flush_temp_fast[0], '245', '同机型必须保留 A2L 冲刷快速温度');
+      assert.strictEqual(cfgExact.fan_min_speed[0], '30');
+      assert.strictEqual(cfgExact.fan_max_speed[0], '50');
+      assert.strictEqual(cfgExact.cool_plate_temp[0], '0');
+      assert.strictEqual(cfgExact.textured_plate_temp[0], '75');
+      assert.strictEqual(cfgExact.hot_plate_temp[0], '70');
+      assert.strictEqual(cfgExact.different_settings_to_system[1], '', '同机型与本机预设一致时 diff 必须为空（无 * 号）');
+      // 校验 2 号槽原 PLA 完好无损
+      assert.strictEqual(cfgExact.filament_type[1], 'PLA');
+      assert.strictEqual(cfgExact.impact_strength_z[1], '13.8');
+      assert.strictEqual(cfgExact.filament_density[1], '1.26');
+      assert.strictEqual(cfgExact.filament_ids[1], 'GFA00');
+
+      // 场景 1B：跨机型（A2L 预设 -> P2S 模型）自动换用 P2S 原生 PETG 底座 + 仅叠加用户亲自改过的温度项
+      const rRebase = await ws.applyFilamentTo3mf(matchedCard.id, plaP2s, { slotScope: 'first', slicerRoots: roots });
+      assert.strictEqual(rRebase.matchSource, 'slicer-rebased');
+      assert.strictEqual(rRebase.rebasedCrossPrinter, true);
+      assert.strictEqual(rRebase.sourceModelTag, 'A2L');
+      assert.strictEqual(rRebase.targetModelTag, 'P2S');
+      const cfgRebase = JSON.parse(new AdmZip(rRebase.outPath).readAsText('Metadata/project_settings.config'));
+      assert.strictEqual(cfgRebase.filament_settings_id[0], 'Bambu PETG Basic @BBL P2S 0.4 nozzle');
+      assert.strictEqual(cfgRebase.inherits_group[1], '');
+      assert.strictEqual(cfgRebase.filament_ids[0], 'GFG00');
+      assert.strictEqual(cfgRebase.fins_extrude_safe_temp[0], '71', '跨机型必须补全 fins_extrude_safe_temp=71');
+      assert.strictEqual(cfgRebase.filament_retraction_distances_when_cut[0], '10', '跨机型应保持 P2S 原生切料回抽 10mm 而非硬塞 A2L 18mm');
+      assert.strictEqual(cfgRebase.filament_flush_temp_fast[0], '0', '跨机型应保持 P2S 原生快速冲刷 0');
+      assert.strictEqual(cfgRebase.filament_max_volumetric_speed[0], '15', '用户未改体积速时应保留 P2S 原生 15');
+      assert.strictEqual(cfgRebase.filament_flow_ratio[0], '0.95', '用户未改流量时应保留 P2S 原生 0.95');
+      assert.strictEqual(cfgRebase.nozzle_temperature[0], '220', '用户手改喷嘴温度 220 必须生效');
+      assert.strictEqual(cfgRebase.nozzle_temperature_range_low[0], '210', '用户手改最低温 210 必须生效');
+      assert.strictEqual(cfgRebase.textured_plate_temp[0], '75', '用户手改纹理热床 75 必须生效');
+      assert.strictEqual(cfgRebase.hot_plate_temp[0], '70', '光面热床未改应保持 70');
+      assert.deepStrictEqual(
+        rRebase.diffKeys.slice().sort(),
+        ['nozzle_temperature', 'nozzle_temperature_initial_layer', 'nozzle_temperature_range_low', 'textured_plate_temp', 'textured_plate_temp_initial_layer'],
+        '跨机型 diff 列表必须只有用户改动的温度项，0 多余标橙'
+      );
+
+      const plaSrc = plaP2s;
+
+      // 场景 2：从 3MF 提取耗材卡应自动带出 rawFilamentProfile 快照，并在无本机切片软件的机器上仍完整替换（无 PLA 残留）
+      const extracted = extractFrom3mf(rExact.outPath);
+      assert.strictEqual(extracted.filaments[0].rawFilamentProfile.impact_strength_z, '13.6');
+      assert.strictEqual(extracted.filaments[0].rawFilamentProfile.filament_adhesiveness_category, '300');
+      const cloudCard = await ws.create({
+        kind: 'filament',
+        name: '云端分享PETG卡',
+        brand: 'Bambu Lab',
+        filamentType: 'PETG',
+        nozzleTemp: '220',
+        bedTemp: '75',
+        flowRatio: '0.94',
+        maxVolumetricSpeed: '13',
+        rawFilamentProfile: extracted.filaments[0].rawFilamentProfile,
+      });
+      const rNoSlicer = await ws.applyFilamentTo3mf(cloudCard.id, plaSrc, { slotScope: 'first', slicerRoots: [] });
+      assert.strictEqual(rNoSlicer.matchSource, 'builtin-material');
+      const cfgCloud = JSON.parse(new AdmZip(rNoSlicer.outPath).readAsText('Metadata/project_settings.config'));
+      assert.strictEqual(cfgCloud.filament_type[0], 'PETG');
+      assert.strictEqual(cfgCloud.impact_strength_z[0], '13.6');
+      assert.strictEqual(cfgCloud.filament_adhesiveness_category[0], '300');
+      assert.strictEqual(cfgCloud.filament_metal_stickiness[0], 'High');
+      assert.strictEqual(cfgCloud.filament_density[0], '1.25');
+      assert.strictEqual(cfgCloud.fan_max_speed[0], '50');
+      assert.strictEqual(cfgCloud.cool_plate_temp[0], '0');
+
+      // 场景 3：纯手写无快照 PETG 耗材卡在无本机切片软件时，仍由内置 PETG 基准彻底洗掉 PLA 参数
+      const handCard = await ws.create({
+        kind: 'filament',
+        name: '手写国产PETG',
+        filamentType: 'PETG',
+        nozzleTemp: '235',
+        bedTemp: '75',
+      });
+      const rBuiltin = await ws.applyFilamentTo3mf(handCard.id, plaSrc, { slotScope: 'first', slicerRoots: [] });
+      const cfgBuilt = JSON.parse(new AdmZip(rBuiltin.outPath).readAsText('Metadata/project_settings.config'));
+      assert.strictEqual(cfgBuilt.filament_type[0], 'PETG');
+      assert.strictEqual(cfgBuilt.impact_strength_z[0], '13.6');
+      assert.strictEqual(cfgBuilt.filament_adhesiveness_category[0], '300');
+      assert.strictEqual(cfgBuilt.filament_metal_stickiness[0], 'High');
+      assert.strictEqual(cfgBuilt.fan_max_speed[0], '60');
+      assert.strictEqual(cfgBuilt.cool_plate_temp[0], '0');
+      assert.strictEqual(cfgBuilt.nozzle_temperature[0], '235');
+      assert.strictEqual(cfgBuilt.textured_plate_temp[0], '75');
     });
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

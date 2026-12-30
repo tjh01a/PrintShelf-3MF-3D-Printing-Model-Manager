@@ -644,6 +644,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       slotScope: (opts && opts.slotScope === 'all') ? 'all' : 'first',
       openAfter: !!(opts && opts.openAfter),
     }),
+    workshopListSlicerFilaments: () => services.workshopListSlicerFilaments(),
     workshopExportPackage: async (id) => {
       const card = services.workshop.get(id);
       const base = U.safeFileName((card && card.name) || 'workshop-card');

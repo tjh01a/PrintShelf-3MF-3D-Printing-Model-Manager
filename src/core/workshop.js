@@ -24,6 +24,7 @@ const { safeWebUrl } = require('./safe-url');
 const model3mf = require('./model3mf');
 const { extractFrom3mf, exportSlicerPresetJson, applyPresetTo3mf, applyFilamentTo3mf, makeParamEntry, formatParamValue } = require('./preset-extract');
 const { PRESET_TAGS, validatePlayerId, inspect3mfSecurity, sniffSafeImageMime } = require('./workshop-cloud-defaults');
+const { sanitizeFilamentProfile, listUserFilamentPresets } = require('./slicer-presets');
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const KINDS = new Set(['filament', 'preset', 'benchmark']);
@@ -150,6 +151,10 @@ function normalizeCard(raw) {
       dryingTip: safeStr(r.dryingTip, 60),
       channelName: safeStr(r.channelName, 60),
       channelUrl: rawUrl ? (safeWebUrl(rawUrl) || '') : '',
+      slicerPresetName: safeStr(r.slicerPresetName, 100),
+      slicerPresetInherits: safeStr(r.slicerPresetInherits, 120),
+      slicerFilamentId: safeStr(r.slicerFilamentId, 24),
+      rawFilamentProfile: sanitizeFilamentProfile(r.rawFilamentProfile),
     };
   }
 
@@ -687,8 +692,13 @@ class WorkshopService {
     return applyPresetTo3mf(card, src3mfPath, target);
   }
 
+  /** 列出本机切片软件（Bambu Studio / OrcaSlicer / Creality Print）中用户创建的耗材预设 */
+  listSlicerFilamentPresets(opts = {}) {
+    return listUserFilamentPresets(opts);
+  }
+
   /** 将耗材卡的耗材丝预设写入指定 3MF（同目录生成不覆盖原文件的新副本） */
-  async applyFilamentTo3mf(cardId, src3mfPath, { outPath, slotScope = 'first' } = {}) {
+  async applyFilamentTo3mf(cardId, src3mfPath, { outPath, slotScope = 'first', slicerRoots } = {}) {
     const card = this.get(cardId);
     if (!card || card.kind !== 'filament') throw new Error('仅耗材卡支持替换 3MF 耗材预设');
     if (!src3mfPath || !fs.existsSync(src3mfPath)) throw new Error('找不到目标 3MF 文件');
@@ -715,7 +725,7 @@ class WorkshopService {
         n++;
       }
     }
-    return applyFilamentTo3mf(card, src3mfPath, target, { slotScope });
+    return applyFilamentTo3mf(card, src3mfPath, target, { slotScope, slicerRoots });
   }
 
   /** 打包导出单文件 .pscard.zip（支持跨设备/群聊离线分享） */

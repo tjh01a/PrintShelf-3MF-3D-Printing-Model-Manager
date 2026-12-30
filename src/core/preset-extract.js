@@ -12,6 +12,13 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
+const {
+  FILAMENT_SLOT_KEYS,
+  normalizeMaterialFamily,
+  getBuiltinMaterialBaseline,
+  resolveFilamentBaseForCard,
+  sanitizeFilamentProfile,
+} = require('./slicer-presets');
 
 const MAX_CONFIG_BYTES = 16 * 1024 * 1024;
 const MAX_THUMB_BYTES = 16 * 1024 * 1024;
@@ -577,6 +584,22 @@ function extractFrom3mf(filePath) {
     const cost = pickAt(cfg.filament_cost, i);
     const slotDiffStr = typeof diffArr[i + 1] === 'string' ? diffArr[i + 1] : '';
     const slotDiffKeys = slotDiffStr ? slotDiffStr.split(';').map((s) => s.trim()).filter(Boolean) : [];
+    const slotFilId = String(pickAt(cfg.filament_ids, i) || '').trim();
+    const inheritsGroup = Array.isArray(cfg.inherits_group) ? cfg.inherits_group : [];
+    const slotInherits = typeof inheritsGroup[i + 1] === 'string' ? inheritsGroup[i + 1].trim() : '';
+
+    // 完整捕获该槽位全部底层耗材参数（密度/粘接性/冲击强度/冷却风扇/软化温度/起止 G-code 等），
+    // 确保跨 3MF 导入或云端分享后仍能 1:1 完整还原，绝不残留目标文件原本的 PLA 底层参数
+    const rawFilamentProfile = {};
+    for (const fk of FILAMENT_SLOT_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(cfg, fk)) continue;
+      const v = pickAt(cfg[fk], i);
+      if (v === undefined || v === null) continue;
+      const s = String(v);
+      if (s !== '' || fk === 'filament_start_gcode' || fk === 'filament_end_gcode') {
+        rawFilamentProfile[fk] = s;
+      }
+    }
 
     filaments.push({
       slot: i + 1,
@@ -593,6 +616,10 @@ function extractFrom3mf(filePath) {
       pricePerKg: Number.isFinite(Number(cost)) && Number(cost) > 0 ? Number(cost) : 0,
       printerModel: String(cfg.printer_model || cfg.printer_settings_id || '').trim(),
       modifiedKeys: slotDiffKeys,
+      slicerPresetName: name,
+      slicerPresetInherits: slotInherits,
+      slicerFilamentId: slotFilId,
+      rawFilamentProfile: sanitizeFilamentProfile(rawFilamentProfile),
     });
   }
 
@@ -862,10 +889,15 @@ function setSlotArray(cfg, key, targetSlots, totalSlots, val, untouchedFallback 
 }
 
 /**
- * 将耗材卡的耗材丝预设写入目标 .3mf 的 Metadata/project_settings.config（输出到 out3mfPath，不覆盖原文件）。
- * 保留原模型网格、分盘、多色涂色与工艺参数，仅替换目标槽位（1 号槽或全部槽）的耗材丝配置。
+ * 将耗材卡的耗材丝预设完整整槽替换写入目标 .3mf 的 Metadata/project_settings.config（不覆盖原文件）。
+ *
+ * 三层完整整槽替换策略（彻底清除原 3MF 的 PLA 等旧材质底层参数残留）：
+ *   1. 若本机切片软件（Bambu Studio / OrcaSlicer / Creality Print）存在同名预设，展开其完整 inherits/include
+ *      继承链做 1:1 整槽替换（未改参数时清空 diff，切片软件直接识别为干净无 `*` 号的原预设）；
+ *   2. 否则匹配本机对应材质与机型的系统基准预设，再叠加卡片携带的 rawFilamentProfile 完整快照；
+ *   3. 最终兜底使用内置各材质（PLA/PETG/ABS/ASA/TPU/PC/PA）完整物理与冷却基准表。
  */
-function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' } = {}) {
+function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first', slicerRoots } = {}) {
   if (!card || card.kind !== 'filament') throw new Error('仅耗材卡支持替换 3MF 耗材预设');
   if (!src3mfPath || !fs.existsSync(src3mfPath)) throw new Error('找不到目标 3MF 文件');
   if (!out3mfPath) throw new Error('未指定输出 3MF 路径');
@@ -914,98 +946,220 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
   const targetSlots = slotScope === 'all'
     ? Array.from({ length: totalSlots }, (_, i) => i)
     : [0];
-  // 保留原槽位温度作为缺失衍生键（首层温/区间温/其他热床板）的未修改槽兜底，避免污染 2~N 号槽
+
+  // 记录未替换槽位的原始材质基准，确保新增缺失键时绝不把目标槽的新耗材参数污染到 2~N 号槽
+  const origSlotBaselines = [];
+  for (let i = 0; i < totalSlots; i++) {
+    const origT = String(pickAt(cfg.filament_type, i) || 'PLA');
+    const origN = String(pickAt(cfg.filament_settings_id, i) || '');
+    origSlotBaselines.push(getBuiltinMaterialBaseline(origT, origN).profile);
+  }
   const origNozzleAt = (idx) => String(pickAt(cfg.nozzle_temperature, idx) || '220');
   const origBedAt = (idx) => String(
     pickAt(cfg.textured_plate_temp, idx) || pickAt(cfg.hot_plate_temp, idx) || pickAt(cfg.cool_plate_temp, idx) || '55'
   );
 
-  const modifiedKeys = [];
-  const filName = String(card.name || '').trim();
-  if (filName) {
-    setSlotArray(cfg, 'filament_settings_id', targetSlots, totalSlots, filName, 'Generic PLA');
+  // 第 1 步：解析完整底层耗材参数集（本机同名预设 > 本机材质系统预设 > 内置材质完整基准）
+  const targetPrinterModel = String(cfg.printer_model || cfg.printer_settings_id || '').trim();
+  const targetNozzle = String(pickAt(cfg.nozzle_diameter, 0) || '0.4').trim();
+  const resolvedBase = resolveFilamentBaseForCard(card, {
+    targetPrinterModel,
+    targetNozzle,
+    roots: slicerRoots,
+  });
+
+  // 组装最终完整槽位参数对象
+  const finalProfile = { ...resolvedBase.profile };
+  const cardSnapshot = sanitizeFilamentProfile(card.rawFilamentProfile);
+  const hasSnapshot = Object.keys(cardSnapshot).length > 0;
+  const isRebased = !!resolvedBase.rebasedCrossPrinter;
+  const explicitOverrides = [];
+
+  if (isRebased && resolvedBase.userOwnOverrides) {
+    // 跨机型换底座模式：以目标机型原生系统底座为底盘，仅叠加用户原预设 JSON 里亲自改动过的项（如温度）
+    for (const [k, v] of Object.entries(resolvedBase.userOwnOverrides)) {
+      if (!FILAMENT_SLOT_KEYS.has(k)) continue;
+      finalProfile[k] = v;
+      explicitOverrides.push(k);
+    }
+  } else if (!resolvedBase.exactPresetMatch && hasSnapshot) {
+    // 未命中本机同名预设、但卡片自带提取快照（如云端下载的耗材卡），完整叠加快照覆盖默认基准
+    Object.assign(finalProfile, cardSnapshot);
   }
+
+  // 第 2 步：叠加耗材卡表单字段（跨机型换底座时，若表单值与源预设原继承默认值一致说明用户未在卡片里额外改动，
+  // 不把源机型 A2L 的默认流量 0.94 / 体积速 13 强行覆写到目标机型 P2S 的 0.95 / 15）
+  const formRefProfile = (isRebased && resolvedBase.sourceResolvedProfile)
+    ? resolvedBase.sourceResolvedProfile
+    : (resolvedBase.exactPresetMatch ? finalProfile : null);
+  const sameAsFormRef = (key, val) => !!(formRefProfile && formRefProfile[key] != null && normNumStr(formRefProfile[key]) === normNumStr(val));
+
   const filType = String(card.filamentType || '').trim();
   if (filType) {
-    setSlotArray(cfg, 'filament_type', targetSlots, totalSlots, filType, 'PLA');
-    modifiedKeys.push('filament_type');
+    if (!sameAsFormRef('filament_type', filType) && normNumStr(finalProfile.filament_type) !== normNumStr(filType)) {
+      finalProfile.filament_type = filType;
+      explicitOverrides.push('filament_type');
+    }
   }
   const brand = String(card.brand || '').trim();
   if (brand && brand !== '其他 / 自定义') {
-    setSlotArray(cfg, 'filament_vendor', targetSlots, totalSlots, brand, 'Generic');
-    modifiedKeys.push('filament_vendor');
+    const refBrand = formRefProfile ? String(formRefProfile.filament_vendor || '').trim() : '';
+    if ((!formRefProfile || refBrand !== brand) && String(finalProfile.filament_vendor || '').trim() !== brand) {
+      finalProfile.filament_vendor = brand;
+      explicitOverrides.push('filament_vendor');
+    }
   }
 
   const nozzle = parseTempSpec(card.nozzleTemp);
   if (nozzle) {
-    setSlotArray(cfg, 'nozzle_temperature', targetSlots, totalSlots, nozzle.value, origNozzleAt);
-    setSlotArray(cfg, 'nozzle_temperature_initial_layer', targetSlots, totalSlots, nozzle.value, origNozzleAt);
-    modifiedKeys.push('nozzle_temperature', 'nozzle_temperature_initial_layer');
-    if (nozzle.low && nozzle.high) {
-      setSlotArray(cfg, 'nozzle_temperature_range_low', targetSlots, totalSlots, nozzle.low, origNozzleAt);
-      setSlotArray(cfg, 'nozzle_temperature_range_high', targetSlots, totalSlots, nozzle.high, origNozzleAt);
-      modifiedKeys.push('nozzle_temperature_range_low', 'nozzle_temperature_range_high');
+    if (!sameAsFormRef('nozzle_temperature', nozzle.value)) {
+      finalProfile.nozzle_temperature = nozzle.value;
+      finalProfile.nozzle_temperature_initial_layer = nozzle.value;
+      explicitOverrides.push('nozzle_temperature', 'nozzle_temperature_initial_layer');
     }
-  }
-
-  const bed = parseTempSpec(card.bedTemp);
-  if (bed) {
-    // 兼容纹理 PEI / 光面 PEI (hot_plate) / 低温板 / 工程板 / 效应板 / SuperTack，保证切任意热床板都生效
-    const bedKeys = [
-      'textured_plate_temp', 'textured_plate_temp_initial_layer',
-      'hot_plate_temp', 'hot_plate_temp_initial_layer',
-      'cool_plate_temp', 'cool_plate_temp_initial_layer',
-      'eng_plate_temp', 'eng_plate_temp_initial_layer',
-      'effect_plate_temp', 'effect_plate_temp_initial_layer',
-      'supertack_plate_temp', 'supertack_plate_temp_initial_layer',
-    ];
-    for (const bk of bedKeys) {
-      if (Object.prototype.hasOwnProperty.call(cfg, bk) || bk.startsWith('textured_plate_') || bk.startsWith('hot_plate_')) {
-        setSlotArray(cfg, bk, targetSlots, totalSlots, bed.value, origBedAt);
-        modifiedKeys.push(bk);
+    if (nozzle.low && nozzle.high) {
+      if (!sameAsFormRef('nozzle_temperature_range_low', nozzle.low)) {
+        finalProfile.nozzle_temperature_range_low = nozzle.low;
+        explicitOverrides.push('nozzle_temperature_range_low');
+      }
+      if (!sameAsFormRef('nozzle_temperature_range_high', nozzle.high)) {
+        finalProfile.nozzle_temperature_range_high = nozzle.high;
+        explicitOverrides.push('nozzle_temperature_range_high');
       }
     }
   }
 
-  // 若更换了耗材种类，同步校正 filament_ids 与 inherits_group，避免 Bambu Studio 仍按旧耗材系统 ID 回退显示
-  const GENERIC_FIL_IDS = { PLA: 'GFL99', PETG: 'GFG99', ABS: 'GFB99', ASA: 'GFB98', TPU: 'GFU99', PC: 'GFC99', PA: 'GFN99' };
-  const genId = GENERIC_FIL_IDS[filType.toUpperCase()];
-  if (genId && Array.isArray(cfg.filament_ids)) {
-    setSlotArray(cfg, 'filament_ids', targetSlots, totalSlots, genId, 'GFL99');
-  }
-  if (Array.isArray(cfg.inherits_group)) {
-    const ig = cfg.inherits_group.slice();
-    while (ig.length < totalSlots + 1) ig.push('');
-    for (const idx of targetSlots) ig[idx + 1] = '';
-    cfg.inherits_group = ig;
+  const bed = parseTempSpec(card.bedTemp);
+  const matFamily = normalizeMaterialFamily(finalProfile.filament_type || filType, card.name);
+  if (bed) {
+    const refPrimaryBed = formRefProfile ? (formRefProfile.textured_plate_temp || formRefProfile.hot_plate_temp || '') : '';
+    const bedChangedFromRef = !formRefProfile || normNumStr(refPrimaryBed) !== normNumStr(bed.value);
+    if (bedChangedFromRef) {
+      const activeBedKeys = [
+        'textured_plate_temp', 'textured_plate_temp_initial_layer',
+        'hot_plate_temp', 'hot_plate_temp_initial_layer',
+        'eng_plate_temp', 'eng_plate_temp_initial_layer',
+        'effect_plate_temp', 'effect_plate_temp_initial_layer',
+        'supertack_plate_temp', 'supertack_plate_temp_initial_layer',
+      ];
+      if (matFamily === 'PLA' || matFamily === 'TPU') {
+        activeBedKeys.push('cool_plate_temp', 'cool_plate_temp_initial_layer');
+      }
+      for (const bk of activeBedKeys) {
+        if (Object.prototype.hasOwnProperty.call(cfg, bk) || Object.prototype.hasOwnProperty.call(finalProfile, bk)
+          || bk.startsWith('textured_plate_') || bk.startsWith('hot_plate_')) {
+          finalProfile[bk] = bed.value;
+          explicitOverrides.push(bk);
+        }
+      }
+    }
   }
 
   const flow = parseNumStr(card.flowRatio, { min: 0.1, max: 3 });
-  if (flow) {
-    setSlotArray(cfg, 'filament_flow_ratio', targetSlots, totalSlots, flow, '0.98');
-    modifiedKeys.push('filament_flow_ratio');
+  if (flow && !sameAsFormRef('filament_flow_ratio', flow)) {
+    finalProfile.filament_flow_ratio = flow;
+    explicitOverrides.push('filament_flow_ratio');
   }
 
   const mvs = parseNumStr(card.maxVolumetricSpeed, { min: 0.5, max: 200 });
-  if (mvs) {
-    setSlotArray(cfg, 'filament_max_volumetric_speed', targetSlots, totalSlots, mvs, '12');
-    modifiedKeys.push('filament_max_volumetric_speed');
+  if (mvs && !sameAsFormRef('filament_max_volumetric_speed', mvs)) {
+    finalProfile.filament_max_volumetric_speed = mvs;
+    explicitOverrides.push('filament_max_volumetric_speed');
   }
 
   const ret = parseRetractionSpec(card.retraction);
-  if (ret.length) {
-    setSlotArray(cfg, 'filament_retraction_length', targetSlots, totalSlots, ret.length, 'nil');
-    modifiedKeys.push('filament_retraction_length');
+  if (ret.length && !sameAsFormRef('filament_retraction_length', ret.length)) {
+    finalProfile.filament_retraction_length = ret.length;
+    explicitOverrides.push('filament_retraction_length');
   }
-  if (ret.speed) {
-    setSlotArray(cfg, 'filament_retraction_speed', targetSlots, totalSlots, ret.speed, 'nil');
-    modifiedKeys.push('filament_retraction_speed');
+  if (ret.speed && !sameAsFormRef('filament_retraction_speed', ret.speed)) {
+    finalProfile.filament_retraction_speed = ret.speed;
+    explicitOverrides.push('filament_retraction_speed');
   }
 
   if (Number.isFinite(Number(card.pricePerKg)) && Number(card.pricePerKg) > 0) {
-    const costStr = String(Number(card.pricePerKg));
-    setSlotArray(cfg, 'filament_cost', targetSlots, totalSlots, costStr, '0');
-    modifiedKeys.push('filament_cost');
+    const refCost = formRefProfile ? Number(formRefProfile.filament_cost) : NaN;
+    const samePrice = Number.isFinite(refCost) && Math.abs(refCost - Number(card.pricePerKg)) < 0.01;
+    if (!samePrice) {
+      finalProfile.filament_cost = String(Number(card.pricePerKg));
+      explicitOverrides.push('filament_cost');
+    }
+  }
+
+  // 第 3 步：整槽全量写入耗材键
+  // - 若目标 3MF 原本存在某耗材键，必须覆写（哪怕重置为 nil 或 ""，彻底清除旧 PLA 的孔洞/轮廓补偿等残留）；
+  // - 若命中本机预设 / 跨机型底座 / 系统材质预设 / 快照，全量补齐所有非 nil 键（含 fins_extrude_safe_temp、
+  //   filament_flush_temp_fast、override_process_overhang_speed 等），杜绝缺失键退回 0 引发标橙。
+  const CORE_ENSURE_KEYS = new Set([
+    'filament_type', 'filament_vendor', 'filament_density', 'impact_strength_z',
+    'filament_adhesiveness_category', 'filament_metal_stickiness', 'temperature_vitrification',
+    'fins_extrude_safe_temp', 'filament_flow_ratio', 'filament_max_volumetric_speed', 'filament_cost',
+    'nozzle_temperature', 'nozzle_temperature_initial_layer',
+    'nozzle_temperature_range_low', 'nozzle_temperature_range_high',
+    'textured_plate_temp', 'textured_plate_temp_initial_layer',
+    'hot_plate_temp', 'hot_plate_temp_initial_layer',
+    'cool_plate_temp', 'cool_plate_temp_initial_layer',
+    'eng_plate_temp', 'eng_plate_temp_initial_layer',
+    'effect_plate_temp', 'effect_plate_temp_initial_layer',
+    'supertack_plate_temp', 'supertack_plate_temp_initial_layer',
+    'fan_min_speed', 'fan_max_speed', 'fan_cooling_layer_time',
+    'slow_down_layer_time', 'overhang_fan_speed', 'overhang_fan_threshold',
+    'close_fan_the_first_x_layers', 'additional_cooling_fan_speed',
+    'filament_retraction_length', 'filament_retraction_speed',
+    'filament_start_gcode', 'filament_end_gcode',
+  ]);
+  const explicitSet = new Set(explicitOverrides);
+  const writeAllResolved = !!(resolvedBase.exactPresetMatch || isRebased
+    || resolvedBase.source === 'slicer-system-material' || hasSnapshot);
+
+  const writtenKeys = [];
+  for (const [k, val] of Object.entries(finalProfile)) {
+    if (!FILAMENT_SLOT_KEYS.has(k)) continue;
+    const existsInCfg = Object.prototype.hasOwnProperty.call(cfg, k);
+    if (!existsInCfg) {
+      if (val === 'nil' && !explicitSet.has(k)) continue;
+      if (!writeAllResolved && !CORE_ENSURE_KEYS.has(k) && !explicitSet.has(k)) continue;
+    }
+    const untouchedFallback = (idx) => {
+      if (k === 'nozzle_temperature' || k === 'nozzle_temperature_initial_layer'
+        || k === 'nozzle_temperature_range_low' || k === 'nozzle_temperature_range_high') {
+        return origNozzleAt(idx);
+      }
+      if (k === 'filament_cost') return '0';
+      if (k.includes('_plate_temp')) return origBedAt(idx);
+      const b = origSlotBaselines[idx];
+      return (b && b[k] != null) ? String(b[k]) : '';
+    };
+    setSlotArray(cfg, k, targetSlots, totalSlots, val, untouchedFallback);
+    writtenKeys.push(k);
+  }
+
+  // 第 4 步：精确对齐 filament_settings_id、filament_ids、inherits_group 与 different_settings_to_system
+  const filName = String(card.name || '').trim();
+  const targetSettingsId = (resolvedBase.exactPresetMatch || isRebased)
+    ? resolvedBase.presetName
+    : (filName || resolvedBase.presetName || ('Generic ' + matFamily));
+  setSlotArray(cfg, 'filament_settings_id', targetSlots, totalSlots, targetSettingsId, 'Generic PLA');
+
+  const targetFilId = resolvedBase.filamentId
+    || String(card.slicerFilamentId || '').trim()
+    || getBuiltinMaterialBaseline(matFamily).filamentId;
+  if (targetFilId && (Array.isArray(cfg.filament_ids) || resolvedBase.exactPresetMatch || isRebased || hadProjectConfig)) {
+    setSlotArray(cfg, 'filament_ids', targetSlots, totalSlots, targetFilId, 'GFL99');
+  }
+
+  if (Array.isArray(cfg.inherits_group)) {
+    const ig = cfg.inherits_group.slice();
+    while (ig.length < totalSlots + 1) ig.push('');
+    const slotInheritsVal = isRebased
+      ? ''
+      : (resolvedBase.exactPresetMatch
+          ? (resolvedBase.source === 'slicer-user' ? (resolvedBase.inherits || '') : '')
+          : (resolvedBase.source === 'slicer-system-material'
+              ? resolvedBase.presetName
+              : String(card.slicerPresetInherits || '')));
+    for (const idx of targetSlots) ig[idx + 1] = slotInheritsVal;
+    cfg.inherits_group = ig;
   }
 
   // 若目标 3MF 原本完全没有颜色数组（纯几何 3MF），补齐耗材卡颜色；已有颜色则保留原模型涂色
@@ -1013,15 +1167,35 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
     setSlotArray(cfg, 'filament_colour', targetSlots, totalSlots, String(card.color).toUpperCase(), '#64748B');
   }
 
-  const uniqueMod = Array.from(new Set(modifiedKeys));
+  // 精确计算 different_settings_to_system[idx + 1]（绝不继承原槽位旧 PLA 的脏 diff 列表！）
+  let slotDiffList = [];
+  if ((resolvedBase.exactPresetMatch || isRebased) && resolvedBase.resolvedExactProfile) {
+    // 与目标基准预设逐项比对：
+    // - 同机型 1:1 匹配且参数一致 → diff 为空（拓竹干净无 * 号）
+    // - 跨机型换底座 → 只标出用户在原预设里改动的温度等少数项，其余全部干净！
+    const ref = resolvedBase.resolvedExactProfile;
+    for (const k of new Set(explicitOverrides)) {
+      if (!Object.prototype.hasOwnProperty.call(finalProfile, k)) continue;
+      if (ref[k] === undefined || normNumStr(finalProfile[k]) !== normNumStr(ref[k])) {
+        slotDiffList.push(k);
+      }
+    }
+  } else {
+    const ref = resolvedBase.profile;
+    for (const k of new Set([...explicitOverrides, ...Object.keys(cardSnapshot)])) {
+      if (!Object.prototype.hasOwnProperty.call(finalProfile, k)) continue;
+      if (ref[k] === undefined || normNumStr(finalProfile[k]) !== normNumStr(ref[k])) {
+        slotDiffList.push(k);
+      }
+    }
+  }
+  const uniqueMod = Array.from(new Set(slotDiffList));
   const diffArr = Array.isArray(cfg.different_settings_to_system)
     ? cfg.different_settings_to_system.slice()
     : [''];
   while (diffArr.length < totalSlots + 1) diffArr.push('');
   for (const idx of targetSlots) {
-    const curStr = typeof diffArr[idx + 1] === 'string' ? diffArr[idx + 1] : '';
-    const existing = curStr.split(';').map((s) => s.trim()).filter(Boolean);
-    diffArr[idx + 1] = Array.from(new Set([...existing, ...uniqueMod])).join(';');
+    diffArr[idx + 1] = uniqueMod.join(';');
   }
   cfg.different_settings_to_system = diffArr;
 
@@ -1053,8 +1227,17 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first' 
     fileName: path.basename(out3mfPath),
     replacedSlots: targetSlots.map((i) => i + 1),
     totalSlots,
-    appliedCount: uniqueMod.length,
-    appliedKeys: uniqueMod,
+    appliedCount: writtenKeys.length,
+    appliedKeys: writtenKeys,
+    diffKeys: uniqueMod,
+    matchSource: resolvedBase.source,
+    matchedPresetName: resolvedBase.presetName,
+    matchedSlicer: resolvedBase.slicer || '',
+    exactPresetMatch: !!resolvedBase.exactPresetMatch,
+    rebasedCrossPrinter: isRebased,
+    sourceModelTag: resolvedBase.sourceModelTag || '',
+    targetModelTag: resolvedBase.targetModelTag || '',
+    materialFamily: matFamily,
     hadProjectConfig,
   };
 }

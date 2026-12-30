@@ -38,7 +38,7 @@ const METHODS = [
   'workshopList', 'workshopCreate', 'workshopUpdate', 'workshopRemove',
   'workshopPickImage', 'workshopSaveImageData', 'workshopPick3mf', 'workshopInspect3mf',
   'workshopImportBenchmark', 'workshopOpenBenchmark', 'workshopImportToFilaments',
-  'workshopExportPresetJson', 'workshopApplyPresetTo3mf', 'workshopApplyFilamentTo3mf', 'workshopExportPackage', 'workshopImportPackage',
+  'workshopExportPresetJson', 'workshopApplyPresetTo3mf', 'workshopApplyFilamentTo3mf', 'workshopListSlicerFilaments', 'workshopExportPackage', 'workshopImportPackage',
   'workshopSetProfile', 'workshopCloudConfig', 'workshopCloudTest',
   'workshopCloudList', 'workshopCloudListMine', 'workshopCloudDeleteOwn', 'workshopCloudPublish', 'workshopCloudDownload', 'workshopCloudImportById',
   'workshopCloudVote', 'workshopCloudLike', 'workshopCloudReport',

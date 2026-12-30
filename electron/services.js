@@ -2470,6 +2470,9 @@ class Services extends EventEmitter {
   workshopExportPresetJson(id) {
     return this.workshop.exportPresetJson(id);
   }
+  workshopListSlicerFilaments() {
+    return this.workshop.listSlicerFilamentPresets();
+  }
   async workshopApplyPresetTo3mf(id, src3mfPath, opts = {}) {
     const safeOpts = { openAfter: !!(opts && opts.openAfter) };
     const res = await this.workshop.applyPresetTo3mf(id, src3mfPath, {});

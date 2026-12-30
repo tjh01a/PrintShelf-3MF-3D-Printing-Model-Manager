@@ -1244,6 +1244,84 @@ html[data-theme="dark"] .ws-id-btn.is-unset { color: #fbbf24; }
   padding: 0 4px;
 }
 
+/* 本机切片软件耗材预设选择器 */
+.ws-slicer-fil-box {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent, #4f46e5) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent, #4f46e5) 4%, var(--bg-soft, #f8fafc));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ws-slicer-fil-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ws-slicer-fil-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px;
+  max-height: 184px;
+  overflow-y: auto;
+}
+.ws-slicer-fil-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ws-slicer-fil-item:hover {
+  border-color: var(--accent, #4f46e5);
+}
+.ws-slicer-fil-item.active {
+  border-color: var(--accent, #4f46e5);
+  background: color-mix(in srgb, var(--accent, #4f46e5) 10%, var(--bg-elev));
+}
+.ws-slicer-fil-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  word-break: break-word;
+}
+.ws-slicer-fil-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.ws-slicer-badge {
+  font-style: normal;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent, #4f46e5) 14%, transparent);
+  color: var(--accent, #4f46e5);
+  font-weight: 600;
+}
+.ws-slicer-bound-tip {
+  font-size: 11.5px;
+  color: #059669;
+  background: rgba(16, 185, 129, .09);
+  border: 1px solid rgba(16, 185, 129, .24);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
 /* 编辑器 & 发布弹窗内的预设 TAG 勾选区 */
 .ws-tag-picker {
   display: flex;
