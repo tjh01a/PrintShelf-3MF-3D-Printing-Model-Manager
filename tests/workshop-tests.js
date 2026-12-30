@@ -883,8 +883,8 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.strictEqual(rRebase.sourceModelTag, 'A2L');
       assert.strictEqual(rRebase.targetModelTag, 'P2S');
       const cfgRebase = JSON.parse(new AdmZip(rRebase.outPath).readAsText('Metadata/project_settings.config'));
-      assert.strictEqual(cfgRebase.filament_settings_id[0], 'Bambu PETG Basic @BBL P2S 0.4 nozzle');
-      assert.strictEqual(cfgRebase.inherits_group[1], '');
+      assert.strictEqual(cfgRebase.filament_settings_id[0], 'petg225测试');
+      assert.strictEqual(cfgRebase.inherits_group[1], 'Bambu PETG Basic @BBL P2S 0.4 nozzle');
       assert.strictEqual(cfgRebase.filament_ids[0], 'GFG00');
       assert.strictEqual(cfgRebase.fins_extrude_safe_temp[0], '71', '跨机型必须补全 fins_extrude_safe_temp=71');
       assert.strictEqual(cfgRebase.filament_retraction_distances_when_cut[0], '10', '跨机型应保持 P2S 原生切料回抽 10mm 而非硬塞 A2L 18mm');

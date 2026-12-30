@@ -1136,9 +1136,11 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first',
 
   // 第 4 步：精确对齐 filament_settings_id、filament_ids、inherits_group 与 different_settings_to_system
   const filName = String(card.name || '').trim();
-  const targetSettingsId = (resolvedBase.exactPresetMatch || isRebased)
+  const targetSettingsId = resolvedBase.exactPresetMatch
     ? resolvedBase.presetName
-    : (filName || resolvedBase.presetName || ('Generic ' + matFamily));
+    : (isRebased
+        ? (filName || resolvedBase.sourcePresetName || resolvedBase.presetName)
+        : (filName || resolvedBase.presetName || ('Generic ' + matFamily)));
   setSlotArray(cfg, 'filament_settings_id', targetSlots, totalSlots, targetSettingsId, 'Generic PLA');
 
   const targetFilId = resolvedBase.filamentId
@@ -1152,7 +1154,7 @@ function applyFilamentTo3mf(card, src3mfPath, out3mfPath, { slotScope = 'first',
     const ig = cfg.inherits_group.slice();
     while (ig.length < totalSlots + 1) ig.push('');
     const slotInheritsVal = isRebased
-      ? ''
+      ? (resolvedBase.presetName || '')
       : (resolvedBase.exactPresetMatch
           ? (resolvedBase.source === 'slicer-user' ? (resolvedBase.inherits || '') : '')
           : (resolvedBase.source === 'slicer-system-material'

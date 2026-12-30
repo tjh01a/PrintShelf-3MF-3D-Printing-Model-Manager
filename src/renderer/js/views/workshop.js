@@ -2528,11 +2528,15 @@ function onRootClick(e) {
   const pubTagBtn = t.closest('[data-ws-pub-tag]');
   if (pubTagBtn && ws.modal && ws.modal.type === 'publish') {
     const tg = pubTagBtn.dataset.wsPubTag;
-    const arr = Array.isArray(ws.modal.tags) ? ws.modal.tags.slice() : [];
+    let arr = Array.isArray(ws.modal.tags) ? ws.modal.tags.slice() : [];
+    const pendingPub = rootEl.querySelector('#ws-pub-custom-tag');
+    if (pendingPub && pendingPub.value.trim()) {
+      arr = addTagTokens(arr, pendingPub.value).tags;
+    }
     const idx = arr.indexOf(tg);
     if (idx >= 0) arr.splice(idx, 1);
-    else if (arr.length < 6) arr.push(tg);
-    else emitToast('info', '每张卡片最多选择 6 个 TAG');
+    else if (arr.length < MAX_CARD_TAGS) arr.push(tg);
+    else emitToast('info', '每张卡片最多选择 ' + MAX_CARD_TAGS + ' 个 TAG');
     ws.modal.tags = arr;
     const idInput = rootEl.querySelector('#ws-pub-id-input');
     if (idInput) ws.modal.draftId = idInput.value;
@@ -2602,7 +2606,11 @@ function onRootClick(e) {
   const editTagBtn = t.closest('[data-ws-edit-tag]');
   if (editTagBtn && ws.modal && ws.modal.type === 'edit') {
     const tg = editTagBtn.dataset.wsEditTag;
-    const arr = Array.isArray(ws.modal.draft.tags) ? ws.modal.draft.tags.slice() : [];
+    let arr = Array.isArray(ws.modal.draft.tags) ? ws.modal.draft.tags.slice() : [];
+    const pendingEdit = rootEl.querySelector('#ws-edit-tag-input');
+    if (pendingEdit && pendingEdit.value.trim()) {
+      arr = addTagTokens(arr, pendingEdit.value).tags;
+    }
     const idx = arr.indexOf(tg);
     if (idx >= 0) arr.splice(idx, 1);
     else if (arr.length < MAX_CARD_TAGS) arr.push(tg);

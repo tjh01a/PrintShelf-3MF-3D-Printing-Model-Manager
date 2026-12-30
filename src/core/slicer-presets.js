@@ -834,11 +834,7 @@ function findBestSystemMaterialPreset(indices, { filamentType, brand, targetPrin
   const fam = normalizeMaterialFamily(filamentType);
   const brandLow = String(brand || '').toLowerCase();
   const isBambuBrand = brandLow.includes('bambu') || brandLow.includes('拓竹');
-  const modelToken = String(targetPrinterModel || '')
-    .replace(/bambu\s*lab\s*/i, '')
-    .replace(/\d+(?:\.\d+)?\s*nozzle/i, '')
-    .trim()
-    .toUpperCase();
+  const modelToken = normalizePrinterModelTag(targetPrinterModel);
   const nozzleStr = String(targetNozzle || '0.4').trim();
 
   let best = null;

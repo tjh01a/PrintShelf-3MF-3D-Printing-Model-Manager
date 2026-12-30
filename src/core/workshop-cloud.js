@@ -21,6 +21,7 @@ const {
   inspect3mfSecurity,
   sniffSafeImageMime,
 } = require('./workshop-cloud-defaults');
+const { sanitizeFilamentProfile } = require('./slicer-presets');
 
 const DEFAULT_TIMEOUT_MS = 12000;
 const MAX_CLOUD_IMAGE_BYTES = 950 * 1024;          // 950 KB 客户端硬上限（服务端桶限 1 MB）
@@ -300,6 +301,19 @@ class WorkshopCloudClient {
         ...payload.cardStyle,
         accent: HEX_COLOR_RE.test(acc) ? acc.toUpperCase() : '#4F46E5',
       };
+    }
+
+    if (payload.rawFilamentProfile != null) {
+      payload.rawFilamentProfile = sanitizeFilamentProfile(payload.rawFilamentProfile);
+    }
+    if (payload.slicerPresetName != null) {
+      payload.slicerPresetName = String(payload.slicerPresetName).trim().slice(0, 100);
+    }
+    if (payload.slicerPresetInherits != null) {
+      payload.slicerPresetInherits = String(payload.slicerPresetInherits).trim().slice(0, 120);
+    }
+    if (payload.slicerFilamentId != null) {
+      payload.slicerFilamentId = String(payload.slicerFilamentId).trim().slice(0, 24);
     }
 
     const tags = Array.isArray(row.tags) && row.tags.length
