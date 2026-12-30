@@ -317,7 +317,7 @@ function applyCardMeta(on) {
   document.documentElement.dataset.cardMeta = on ? 'on' : 'off';
 }
 function applyCardCatStyle(style) {
-  document.documentElement.dataset.cardCatStyle = style === 'stripe' ? 'stripe' : 'glow';
+  document.documentElement.dataset.cardCatStyle = (style === 'stripe' || style === 'none') ? style : 'glow';
 }
 /**
  * 42 · 卡片大小拼贴（Beta）：与 settings.js 的 applyMosaic 写同一个 dataset。
@@ -861,6 +861,19 @@ let lastStatsSig = '';
 let lastSlicedStatsSig = '';
 let lastStatValues = null;   // 上一轮各项数值，用于「变化才弹一下」
 
+const DEFAULT_STATS_HIDDEN = {
+  queued: true,
+  printed: true,
+  favorites: true,
+  duplicates: true,
+};
+
+function isStatItemVisible(ui, key) {
+  const hidden = (ui && ui.statsHidden && typeof ui.statsHidden === 'object') ? ui.statsHidden : null;
+  if (hidden && Object.prototype.hasOwnProperty.call(hidden, key)) return !hidden[key];
+  return !DEFAULT_STATS_HIDDEN[key];
+}
+
 /** 统计项是否正好对应当前筛选，用来给按钮一个轻量选中态。 */
 function statFilterActive(key) {
   const q = state.query || {};
@@ -872,6 +885,7 @@ function statFilterActive(key) {
   const noPrint = noFacet && !(q.printStatuses && q.printStatuses.length);
   if (key === 'stl') return q.smart === 'all' && q.format === 'stl' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive;
   if (key === 'glb') return q.smart === 'all' && q.format === 'glb' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive;
+  if (key === 'step') return q.smart === 'all' && q.format === 'step' && !q.keyword && !q.categoryId && !(q.tagIds && q.tagIds.length) && !q.folderId && !q.drive;
   if (key === 'total') return q.smart === 'all' && noPrint;
   if (key === 'duplicates') return q.smart === 'duplicates' && !q.format;
   if (key === 'favorites') return !q.format && !(q.printStatuses && q.printStatuses.length) && !!q.favoritesOnly
@@ -885,6 +899,7 @@ function applyStatFilter(key) {
   if (!key || key === 'size') return;
   const isStlToggleOff = key === 'stl' && state.query && state.query.smart === 'all' && state.query.format === 'stl';
   const isGlbToggleOff = key === 'glb' && state.query && state.query.smart === 'all' && state.query.format === 'glb';
+  const isStepToggleOff = key === 'step' && state.query && state.query.smart === 'all' && state.query.format === 'step';
   const next = {
     ...state.query,
     keyword: '',
@@ -903,6 +918,8 @@ function applyStatFilter(key) {
     if (!isStlToggleOff) next.format = 'stl';
   } else if (key === 'glb') {
     if (!isGlbToggleOff) next.format = 'glb';
+  } else if (key === 'step') {
+    if (!isStepToggleOff) next.format = 'step';
   } else if (key === 'duplicates') {
     next.smart = 'duplicates';
   } else if (key === 'favorites') {
@@ -1003,15 +1020,15 @@ function renderStats() {
   }
 
   const s = state.stats || {};
-  // 统计条每次刷新都重建 7~9 个节点；数据没变就直接跳过（勾选态由 syncBulkbar 负责）
-  const sig = JSON.stringify([ui.showStats !== false, s.total, s.totalSize, s.stlCount, s.glbCount,
+  // 统计条每次刷新都重建节点；数据与显隐开关都没变就直接跳过（勾选态由 syncBulkbar 负责）
+  const sig = JSON.stringify([ui.showStats !== false, ui.statsHidden || null, s.total, s.totalSize, s.stlCount, s.glbCount, s.stepCount,
     s.byPrintStatus, s.favorites, s.duplicates, s.missing,
     state.query.smart, state.query.keyword, state.query.categoryId,
     state.query.tagIds, state.query.folderId, state.query.drive, state.query.favoritesOnly,
     state.query.ratingMin, state.query.printStatuses, state.query.statuses, state.query.format]);
   if (sig === lastStatsSig) { syncBulkbar(); return; }
   lastStatsSig = sig;
-  if (ui.showStats === false || !(s.total || s.stlCount || s.glbCount)) {
+  if (ui.showStats === false || !(s.total || s.stlCount || s.glbCount || s.stepCount)) {
     cells.innerHTML = '';
     cells.hidden = true;
     bar.hidden = true;
@@ -1020,7 +1037,7 @@ function renderStats() {
   }
   const by = s.byPrintStatus || {};
   const prevValues = lastStatValues || {};
-  const list = [
+  const candidates = [
     { key: 'total', value: s.total || 0, label: tr('模型总数'), accent: true },
     { key: 'size', value: fmtBytes(s.totalSize || 0), label: tr('占用空间') },
     { key: 'unprinted', value: by.unprinted || 0, label: tr('未打印') },
@@ -1028,9 +1045,18 @@ function renderStats() {
     { key: 'printed', value: by.printed || 0, label: tr('已完成') },
     { key: 'favorites', value: s.favorites || 0, label: tr('收藏') },
   ];
-  if (s.duplicates) list.push({ key: 'duplicates', value: s.duplicates, label: tr('重复文件') });
-  list.push({ key: 'stl', value: s.stlCount || 0, label: tr('STL 模型') });
-  list.push({ key: 'glb', value: s.glbCount || 0, label: tr('GLB 模型') });
+  if (s.duplicates) candidates.push({ key: 'duplicates', value: s.duplicates, label: tr('重复文件') });
+  candidates.push({ key: 'stl', value: s.stlCount || 0, label: tr('STL 模型') });
+  candidates.push({ key: 'glb', value: s.glbCount || 0, label: tr('GLB 模型') });
+  candidates.push({ key: 'step', value: s.stepCount || 0, label: tr('STP 模型') });
+  const list = candidates.filter((c) => isStatItemVisible(ui, c.key));
+  if (!list.length) {
+    cells.innerHTML = '';
+    cells.hidden = true;
+    bar.hidden = true;
+    syncBulkbar();
+    return;
+  }
   // 失效记录不再出现在主页面（含这个计数）：文件被删掉后列表里直接消失即可。
   // 需要清理 / 重新定位时走侧栏「失效文件」维护视图。
   // 数字变了就轻弹一下：扫描/分类/删除之后，用户能立刻看到「哪一项动了」。
@@ -1043,7 +1069,7 @@ function renderStats() {
     const active = c.key !== 'size' && statFilterActive(c.key);
     const cls = 'stat' + (c.accent ? ' accent' : '') + (changed ? ' bump' : '')
       + (active ? ' is-active' : '') + (c.key === 'size' ? ' is-static' : '')
-      + (c.key === 'stl' ? ' stat-stl' : (c.key === 'glb' ? ' stat-glb' : ''));
+      + (c.key === 'stl' ? ' stat-stl' : (c.key === 'glb' ? ' stat-glb' : (c.key === 'step' ? ' stat-step' : '')));
     if (c.key === 'size') {
       return '<div class="' + cls + '"><span class="stat-value">' + escapeHtml(String(c.value)) +
         '</span><span class="stat-label">' + escapeHtml(c.label) + '</span></div>';
@@ -1052,7 +1078,9 @@ function renderStats() {
       ? (active ? tr('再次点击恢复全部模型') : tr('只显示 STL 模型'))
       : (c.key === 'glb'
         ? (active ? tr('再次点击恢复全部模型') : tr('只显示 GLB 模型'))
-        : (tr('按「') + c.label + tr('」筛选')));
+        : (c.key === 'step'
+          ? (active ? tr('再次点击恢复全部模型') : tr('只显示 STP/STEP 模型'))
+          : (tr('按「') + c.label + tr('」筛选'))));
     return '<button type="button" class="' + cls + '" data-stat-filter="' + escapeHtml(c.key) +
       '" aria-pressed="' + (active ? 'true' : 'false') + '" title="' +
       escapeHtml(tip) + '">' +
@@ -1175,9 +1203,10 @@ function updateEmptyState() {
   if (addBtn) setAddLabel(tr('添加模型文件夹'));
   if (demoBtn) demoBtn.textContent = tr('扫描工作区示例');
   const everAdded = (state.folders && state.folders.length > 0) ||
-    (state.stats && ((state.stats.total || 0) > 0 || (state.stats.stlCount || 0) > 0 || (state.stats.glbCount || 0) > 0));
+    (state.stats && ((state.stats.total || 0) > 0 || (state.stats.stlCount || 0) > 0 || (state.stats.glbCount || 0) > 0 || (state.stats.stepCount || 0) > 0));
   const stlHint = !!(state.stats && state.stats.stlCount > 0 && state.query.smart === 'all' && !state.query.format);
   const glbHint = !!(state.stats && state.stats.glbCount > 0 && state.query.smart === 'all' && !state.query.format);
+  const stepHint = !!(state.stats && state.stats.stepCount > 0 && state.query.smart === 'all' && !state.query.format);
   const never = !everAdded;
   // 停在某个空分类上：这里正是「手动添加」该出现的地方
   const catId = state.query.categoryId;
@@ -1198,7 +1227,9 @@ function updateEmptyState() {
           ? tr('STL 文件默认不混在「全部模型」里，点击上方统计栏中的「STL 模型」按钮即可查看。')
           : (glbHint
             ? tr('GLB 文件默认不混在「全部模型」里，点击上方统计栏中的「GLB 模型」按钮即可查看。')
-            : tr('试试清除筛选条件，或更换搜索关键词。'))));
+            : (stepHint
+              ? tr('STP/STEP 文件默认不混在「全部模型」里，点击上方统计栏中的「STP 模型」按钮即可查看。')
+              : tr('试试清除筛选条件，或更换搜索关键词。')))));
   }
   if (addBtn) addBtn.hidden = !never;
   if (demoBtn) demoBtn.hidden = !never;
@@ -1649,14 +1680,14 @@ function bindDragDrop() {
     for (const f of Array.from(files)) {
       const p = f.path || '';   // Electron 下 File.path 可用
       if (!p) continue;
-      if (/\.(3mf|stl)$/i.test(p)) {
-        dirs.add(p.replace(/[\\/][^\\/]*$/, '') || p); // .3mf / .stl 文件取其父目录
+      if (/\.(3mf|stl|glb|stp|step)$/i.test(p)) {
+        dirs.add(p.replace(/[\\/][^\\/]*$/, '') || p); // 模型文件取其父目录
       } else {
         dirs.add(p);
       }
     }
     if (!dirs.size) {
-      emitToast('warn', tr('无法识别拖入的路径，请在桌面应用中拖入文件夹或 .3mf / .stl 文件'));
+      emitToast('warn', tr('无法识别拖入的路径，请在桌面应用中拖入文件夹或模型文件'));
       return;
     }
     try {

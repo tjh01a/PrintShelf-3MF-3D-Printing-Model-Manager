@@ -29,7 +29,8 @@
   transition: background .35s cubic-bezier(.22, 1, .36, 1), box-shadow .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1);
 }
 .brand-toggle:hover .brand-mark {
-  transform: scale(1.06) rotate(-4deg);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 .brand-mode-pill {
   display: inline-flex;

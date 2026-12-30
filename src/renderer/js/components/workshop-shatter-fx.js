@@ -100,24 +100,32 @@ function traceRoundRect(ctx, x, y, w, h, r) {
 }
 
 const MAX_ACTIVE_PARTICLES = 4500;
-let activeCancel = null;
+const MAX_CONCURRENT_DISSOLVES = 6;
+const activeCancels = new Set();
 
-/** 立即中止并清理当前进行中的卡片消散动效（切页 / 关闭工坊时调用） */
+/** 立即中止并清理所有进行中的卡片消散动效（切页 / 关闭工坊时调用） */
 export function cancelActiveCardDissolve() {
-  if (typeof activeCancel === 'function') {
-    const fn = activeCancel;
-    activeCancel = null;
+  if (!activeCancels.size) return;
+  const fns = Array.from(activeCancels);
+  activeCancels.clear();
+  for (const fn of fns) {
     try { fn(); } catch (_) { /* ignore */ }
   }
 }
 
 /**
- * 播放灭霸打响指「灰飞烟灭」真像素销毁动效（分桶增量侵蚀 + 2× HiDPI 锐利合成 + 预渲染阴影 + 粒子池复用）。
+ * 播放灭霸打响指「灰飞烟灭」真像素销毁动效（支持多张并发播放 + 分桶增量侵蚀 + 2× HiDPI 锐利合成 + 预渲染阴影）。
  * 保持导出名 playRealCardShatter 兼容既有调用方，同时导出 playThanosCardDissolve。
  * @param {{ rect: DOMRect, snapshotUrl: string|null, rigEl: HTMLElement|null, motion: 'full'|'reduced'|'off', params?: Object }} opts
  */
 export async function playThanosCardDissolve({ rect, snapshotUrl, rigEl, motion = 'full', params = null }) {
-  cancelActiveCardDissolve();
+  // 并发超过上限时收尾最早的一例，保证连续快速删卡始终 60fps
+  while (activeCancels.size >= MAX_CONCURRENT_DISSOLVES) {
+    const oldest = activeCancels.values().next().value;
+    if (!oldest) break;
+    activeCancels.delete(oldest);
+    try { oldest(); } catch (_) { /* ignore */ }
+  }
   if (motion === 'off' || !rect || rect.width < 10 || rect.height < 10) {
     if (rigEl) rigEl.style.opacity = '0';
     return;
@@ -277,11 +285,13 @@ export async function playThanosCardDissolve({ rect, snapshotUrl, rigEl, motion 
 
   const spawned = new Uint8Array(totalPx);
   const grains = [];
+  const concurrentN = Math.max(1, activeCancels.size + 1);
+  const instanceParticleCap = Math.max(1600, Math.round(MAX_ACTIVE_PARTICLES / Math.sqrt(concurrentN)));
   const baseStride = [5, 4, 3, 2, 1][clamp((P.density | 0) - 1, 0, 4)];
   const baseProb = baseStride === 1 ? 0.36 : 0.88;
-  // 按卡片像素总量自适应节流生成概率：220px 标准卡保持原有细腻质感，340px 大卡不爆炸到 3 万粒子
+  // 按卡片像素总量与并发实例数自适应节流生成概率：单张细腻、多张连删同样 60fps
   const estTotal = (opaqueTotal / (baseStride * baseStride)) * baseProb;
-  const targetTotal = 6200; // 约 0.9s 扫过、0.55s 寿命 → 峰值并发约 3600~4200 颗
+  const targetTotal = Math.round(6200 / Math.sqrt(concurrentN));
   const spawnProb = estTotal > targetTotal ? baseProb * (targetTotal / estTotal) : baseProb;
 
   const rad = (P.windAngle * Math.PI) / 180;
@@ -307,10 +317,10 @@ export async function playThanosCardDissolve({ rect, snapshotUrl, rigEl, motion 
       finished = true;
       if (rafId) cancelAnimationFrame(rafId);
       canvas.remove();
-      if (activeCancel === finish) activeCancel = null;
+      activeCancels.delete(finish);
       resolve();
     };
-    activeCancel = finish;
+    activeCancels.add(finish);
 
     const step = (now) => {
       if (finished) return;
@@ -352,7 +362,7 @@ export async function playThanosCardDissolve({ rect, snapshotUrl, rigEl, motion 
                 spawned[i] = 1;
                 const y = (i / w) | 0;
                 const x = i - y * w;
-                if (grains.length < MAX_ACTIVE_PARTICLES
+                if (grains.length < instanceParticleCap
                   && (x % baseStride === 0) && (y % baseStride === 0)
                   && Math.random() < spawnProb) {
                   let r = orig[p4];

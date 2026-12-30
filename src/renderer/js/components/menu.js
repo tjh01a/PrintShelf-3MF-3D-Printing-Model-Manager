@@ -3,7 +3,7 @@ import { t as tr } from '../i18n.js';
 
 /**
  * 右键 / 更多菜单：在 #context-menu 内渲染 [{label,icon,action,danger,divider}]，
- * 自动视口边界翻转，点击项先关闭再执行 action（可为 async）。
+ * 自动视口边界翻转并避开无边框顶部标题栏，点击项先关闭再执行 action（可为 async）。
  */
 import { escapeHtml, icon } from '../utils.js';
 import { emitToast } from '../api.js';
@@ -85,21 +85,24 @@ export function openMenu(x, y, items) {
   el.hidden = false;
   open = true;
 
-  // 先按传入坐标摆放并测量，再做视口边界翻转与夹取
+  // 先按传入坐标摆放并测量，再做视口边界翻转与夹取；避开顶部无边框标题栏（-webkit-app-region: drag）
   const px = Number.isFinite(x) ? x : 0;
   const py = Number.isFinite(y) ? y : 0;
+  const titlebar = document.querySelector('#titlebar, .topbar, #topbar');
+  const minTop = titlebar ? Math.min(84, Math.max(8, Math.ceil(titlebar.getBoundingClientRect().bottom) + 4)) : 56;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  el.style.maxHeight = Math.max(160, vh - minTop - 8) + 'px';
   el.style.left = px + 'px';
   el.style.top = py + 'px';
   const w = el.offsetWidth;
   const h = el.offsetHeight;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
   let nx = px;
   let ny = py;
   if (px + w > vw - 4) nx = px - w;            // 右侧溢出：向左翻转
   if (py + h > vh - 4) ny = py - h;            // 下方溢出：向上翻转
   nx = Math.min(Math.max(4, nx), Math.max(4, vw - w - 4));
-  ny = Math.min(Math.max(4, ny), Math.max(4, vh - h - 4));
+  ny = Math.min(Math.max(minTop, ny), Math.max(minTop, vh - h - 4));
   el.style.left = nx + 'px';
   el.style.top = ny + 'px';
 }

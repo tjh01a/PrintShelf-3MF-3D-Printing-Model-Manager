@@ -633,7 +633,7 @@ function schedulePlateTip(media) {
   if (!card || !card.dataset.id) { hidePlateTip(); return; }
   if (plateTipOwner === media && plateTipEl && plateTipEl.classList.contains('is-on')) return;
   const m = findItem(card.dataset.id);
-  if (!m || /\.(stl|glb)$/i.test(String(m.fileName || m.path || ''))) { hidePlateTip(); return; }
+  if (!m || /\.(stl|glb|stp|step)$/i.test(String(m.fileName || m.path || ''))) { hidePlateTip(); return; }
   // 单盘与多盘 3MF 均允许悬停预览分盘图；若文件无内置 plate_*.png 则静默不弹
 
   // 若正在收起同一张卡片，采样当前真实中间态并无缝弹回
@@ -791,6 +791,7 @@ function cardHtml(m) {
   const badges = [];
   const isStl = m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''));
   const isGlb = m.format === 'glb' || m.ext === 'glb' || /\.glb$/i.test(String(m.fileName || m.path || ''));
+  const isStep = m.format === 'step' || m.ext === 'stp' || m.ext === 'step' || /\.(stp|step)$/i.test(String(m.fileName || m.path || ''));
   const mGroup = modelGroupOf(m);
   let stackPillHtml = '';
   if (mGroup) {
@@ -806,6 +807,7 @@ function cardHtml(m) {
   }
   if (isStl) badges.push('<span class="badge badge-stl" title="' + escapeHtml(tr('STL 三角网格模型')) + '">STL</span>');
   if (isGlb) badges.push('<span class="badge badge-stl badge-glb" title="' + escapeHtml(tr('GLB 三维模型（仅支持用拓竹打开）')) + '">GLB</span>');
+  if (isStep) badges.push('<span class="badge badge-stl badge-step" title="' + escapeHtml(tr('STEP / STP CAD 三维模型')) + '">STP</span>');
   // 失效记录不会出现在普通视图（见 library.query），所以这里不再画「失效」徽标
   if (m.status === 'error') badges.push(tr('<span class="badge badge-warn">解析失败</span>'));
   if (m.duplicateGroup && !mGroup) {
@@ -1312,6 +1314,7 @@ function openModels(ids, which) {
   const one = ids.length === 1 ? findItem(ids[0]) : null;
   // GLB 文件仅支持拓竹打开
   const hasGlb = ids.some((x) => isGlbItem(findItem(x)));
+  const hasStep = ids.some((x) => isStepItem(findItem(x)));
   const finalWhich = hasGlb ? 'bambu' : which;
   // which 为空时按设置走（可能是每次询问）
   openModelsWithChoice(ids, { which: finalWhich, name: one ? (one.title || one.fileName || '') : '' })
@@ -1407,6 +1410,9 @@ function isGlbItem(m) {
 }
 function isStlItem(m) {
   return !!(m && (m.format === 'stl' || m.ext === 'stl' || /\.stl$/i.test(String(m.fileName || m.path || ''))));
+}
+function isStepItem(m) {
+  return !!(m && (m.format === 'step' || m.ext === 'stp' || m.ext === 'step' || /\.(stp|step)$/i.test(String(m.fileName || m.path || ''))));
 }
 
 async function extractPresetCardFromModel(m) {
@@ -1569,7 +1575,7 @@ async function mergeIntoModelGroup(ids) {
     name = await promptDialog({
       title: tr('合并为同一模型的版本'),
       label: tr('模型组名称'),
-      value: String(defName).replace(/\.(3mf|stl|glb)$/i, ''),
+      value: String(defName).replace(/\.(3mf|stl|glb|stp|step)$/i, ''),
       confirmText: tr('合并'),
     });
   } catch (_) { return; }
@@ -1736,6 +1742,7 @@ function menuItemsFor(ids) {
   const oneGroup = one ? modelGroupOf(one) : null;
   const allIds = visibleItems().map((m) => m.id);
   const hasGlb = ids.some((x) => isGlbItem(findItem(x)));
+  const hasStep = ids.some((x) => isStepItem(findItem(x)));
   const vis = (state.settings && state.settings.u1 && state.settings.u1.openWithVisible) || {};
   const slicerItems = hasGlb
     ? [{ key: 'bambu', label: tr('用拓竹打开'), icon: 'i-box', action: () => openModels(ids, 'bambu') }]
@@ -1756,7 +1763,7 @@ function menuItemsFor(ids) {
   } else if (one && one.modelGroupId === '__solo__') {
     groupItems.push({ label: tr('恢复自动按模型归组'), icon: 'i-refresh', action: () => restoreAutoGroup([one.id]) });
   }
-  const canExtract3mf = !!(one && !isGlbItem(one) && !isStlItem(one) && one.path);
+  const canExtract3mf = !!(one && !isGlbItem(one) && !isStlItem(one) && !isStepItem(one) && one.path);
   const workshopExtractItems = canExtract3mf
     ? [
       { label: tr('提取为参数卡'), icon: 'i-card-preset', tone: 'blue', action: () => extractPresetCardFromModel(one) },
@@ -1768,7 +1775,7 @@ function menuItemsFor(ids) {
     ...workshopExtractItems,
     { label: tr('用切片软件打开'), icon: 'i-printer', action: () => openModels(ids, hasGlb ? 'bambu' : undefined) },
     ...slicerItems,
-    ...(!hasGlb && vis.snapmaker !== false ? [{ label: tr('仅转换为快造格式…'), icon: 'i-shuffle', action: () => convertOnly(ids) }] : []),
+    ...(!hasGlb && !hasStep && vis.snapmaker !== false ? [{ label: tr('仅转换为快造格式…'), icon: 'i-shuffle', action: () => convertOnly(ids) }] : []),
     { label: tr('大图预览'), icon: 'i-eye', action: () => openLightbox(allIds, Math.max(0, allIds.indexOf(ids[0]))) },
     { divider: true },
     { label: tr('添加到分类…'), icon: 'i-folder', action: () => chooseCategory(ids) },

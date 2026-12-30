@@ -92,7 +92,8 @@ function projectRecord(rec, mode) {
 }
 
 function formatOf(rec) {
-  return String((rec && (rec.format || rec.ext)) || U.modelFormatOf(rec && (rec.path || rec.fileName))).toLowerCase();
+  const f = String((rec && (rec.format || rec.ext)) || U.modelFormatOf(rec && (rec.path || rec.fileName))).toLowerCase();
+  return f === 'stp' ? 'step' : f;
 }
 
 /** C：这条记录是不是某个主记录的别名（别名默认不出现在任何普通视图里）。 */
@@ -293,12 +294,12 @@ class LibraryService {
       if (sizeMin != null && (Number(rec.size) || 0) < sizeMin) continue;
       if (sizeMax != null && (Number(rec.size) || 0) > sizeMax) continue;
       if (Q.format) {
-        const wantFmt = String(Q.format).toLowerCase();
+        const wantFmt = String(Q.format).toLowerCase() === 'stp' ? 'step' : String(Q.format).toLowerCase();
         if (formatOf(rec) !== wantFmt) continue;
       } else if (!Q.includeStl && !['broken', 'missing', 'variants'].includes(Q.smart)) {
-        // STL / GLB 文件默认不混入「全部模型」等常规视图；点击对应统计按钮或显式筛选时才展示
+        // STL / GLB / STEP 文件默认不混入「全部模型」等常规视图；点击对应统计按钮或显式筛选时才展示
         const fmt = formatOf(rec);
-        if (fmt === 'stl' || fmt === 'glb') continue;
+        if (fmt === 'stl' || fmt === 'glb' || fmt === 'step') continue;
       }
       if (Q.author) {
         const a = String(rec.author || (rec.meta && rec.meta.designer) || '').toLowerCase();
@@ -486,8 +487,10 @@ class LibraryService {
     const rec = models[id];
     if (!rec) throw new Error('模型记录不存在：' + id);
 
-    const origExt = U.modelFormatOf(rec.path || rec.fileName);
-    let base = U.safeFileName(String(newBaseName)).replace(/\.(3mf|stl|glb)$/i, '');
+    const origFmt = U.modelFormatOf(rec.path || rec.fileName);
+    const rawDiskExt = path.extname(String(rec.path || rec.fileName || '')).slice(1).toLowerCase();
+    const origExt = (origFmt === 'step' && (rawDiskExt === 'stp' || rawDiskExt === 'step')) ? rawDiskExt : origFmt;
+    let base = U.safeFileName(String(newBaseName)).replace(/\.(3mf|stl|glb|stp|step)$/i, '');
     base = U.safeFileName(base);
     const finalName = base + '.' + origExt;
     const oldPath = rec.path;
@@ -520,7 +523,7 @@ class LibraryService {
         r.path = newPath;
         r.fileName = finalName;
         r.ext = origExt;
-        r.format = origExt;
+        r.format = origFmt;
         r.relativePath = recomputeRelative(r, newPath, settings);
         r.updatedAt = now;
         if (newId !== id) {
@@ -576,7 +579,7 @@ class LibraryService {
   async relink(id, newPath) {
     const target = U.normalizePath(newPath);
     if (!U.isModelFile(target)) {
-      throw new Error('重新定位失败：目标文件不是 .3mf、.stl 或 .glb 模型：' + target);
+      throw new Error('重新定位失败：目标文件不是 .3mf、.stl、.glb 或 .stp/.step 模型：' + target);
     }
     let st;
     try { st = fs.statSync(target); }
@@ -901,7 +904,7 @@ class LibraryService {
   stats() {
     const now = U.now();
     const s = {
-      total: 0, totalSize: 0, stlCount: 0, stlSize: 0, glbCount: 0, glbSize: 0,
+      total: 0, totalSize: 0, stlCount: 0, stlSize: 0, glbCount: 0, glbSize: 0, stepCount: 0, stepSize: 0,
       byPrintStatus: {}, byCategory: {}, byTag: {}, byStatus: {}, byFolder: {}, byDrive: {},
       favorites: 0, printed: 0, unprinted: 0, missing: 0, duplicates: 0,
       recentAdded: 0, recentOpened: 0, thumbnails: 0,
@@ -940,6 +943,11 @@ class LibraryService {
         s.glbSize += Number(r.size) || 0;
         continue;
       }
+      if (fmt === 'step') {
+        s.stepCount++;
+        s.stepSize += Number(r.size) || 0;
+        continue;
+      }
       s.total++;
       s.totalSize += Number(r.size) || 0;
       bump(s.byPrintStatus, r.printStatus || 'unprinted');
@@ -974,7 +982,7 @@ class LibraryService {
       const isMissing = r.status === 'missing';
       const isQuarantined = r.status === 'quarantined';
       const fmt = formatOf(r);
-      const isSideFmt = fmt === 'stl' || fmt === 'glb';
+      const isSideFmt = fmt === 'stl' || fmt === 'glb' || fmt === 'step';
       const hidden = isMissing || isQuarantined || isAlias(r);
       for (const k of SMART_KEYS) {
         if (k === 'duplicates') continue;   // 单独算：要按「组内 ≥2」判定

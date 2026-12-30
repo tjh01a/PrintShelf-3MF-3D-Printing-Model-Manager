@@ -31,6 +31,9 @@ function viewName() {
   if (state.contentMode === 'normal' && state.query && state.query.smart === 'all' && state.query.format === 'glb') {
     return tr('GLB 模型');
   }
+  if (state.contentMode === 'normal' && state.query && state.query.smart === 'all' && state.query.format === 'step') {
+    return tr('STP 模型');
+  }
   return SMART_LABELS[state.query.smart] || tr('全部模型');
 }
 function hasFilters() {
@@ -122,6 +125,7 @@ function filterPanelHtml() {
         '<option value="3mf"' + (q.format === '3mf' ? ' selected' : '') + '>3MF</option>' +
         '<option value="stl"' + (q.format === 'stl' ? ' selected' : '') + '>STL</option>' +
         '<option value="glb"' + (q.format === 'glb' ? ' selected' : '') + '>GLB</option>' +
+        '<option value="step"' + (q.format === 'step' ? ' selected' : '') + '>STP / STEP</option>' +
       '</select>' +
     '</div>' +
     '<div class="filter-row">' +

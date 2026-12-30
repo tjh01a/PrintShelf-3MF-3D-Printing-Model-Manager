@@ -148,7 +148,35 @@ button, input, select { font-family: inherit; }
   transition: all 140ms ease;
 }
 .side-tag:hover { border-color: var(--accent); color: var(--text); }
+.side-tag.is-community {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--text);
+}
 .side-tag.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tag-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.side-tag.active .tag-cnt,
+.tag-chip.active .tag-cnt {
+  background: rgba(255, 255, 255, .24);
+  color: #fff;
+}
+.tag-chip.is-community {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--text);
+}
 
 .sidebar-foot {
   padding: 12px;
@@ -510,10 +538,18 @@ button, input, select { font-family: inherit; }
 }
 .wcard-tag {
   padding: 1px 6px;
+  border: 0;
   border-radius: 6px;
   background: var(--bg-soft);
   color: var(--text-dim);
   font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.wcard-tag:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-soft));
+  color: var(--accent);
 }
 
 .wcard-foot {

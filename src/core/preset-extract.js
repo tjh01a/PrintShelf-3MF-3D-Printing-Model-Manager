@@ -410,7 +410,31 @@ function readZipEntrySafe(entries, nameLower, maxBytes) {
 }
 
 function extractCoverFromEntries(entries) {
-  const candidates = ['metadata/plate_1.png', 'metadata/plate_1_small.png', 'metadata/thumbnail.png', 'thumbnails/thumbnail.png'];
+  // 1) 优先匹配与主库缩略图一致的封面图：Auxiliaries/Model Pictures 实拍图 → thumbnails/thumbnail.* → metadata/plate_1.*
+  const picEntry = (entries || []).find((e) => {
+    if (!e || e.isDirectory) return false;
+    const n = String(e.entryName || '').replace(/\\/g, '/').toLowerCase();
+    return n.startsWith('auxiliaries/model pictures/') && /\.(png|jpe?g|webp)$/i.test(n);
+  });
+  if (picEntry) {
+    const sz = Number(picEntry.header && picEntry.header.size) || 0;
+    if (sz > 0 && sz <= MAX_THUMB_BYTES) {
+      const data = picEntry.getData();
+      if (Buffer.isBuffer(data) && data.length > 0 && data.length <= MAX_THUMB_BYTES) {
+        return { data, entry: picEntry.entryName };
+      }
+    }
+  }
+  const candidates = [
+    'thumbnails/thumbnail.png',
+    'thumbnails/thumbnail.jpg',
+    'thumbnails/thumbnail.jpeg',
+    'metadata/thumbnail.png',
+    'metadata/plate_1.png',
+    'metadata/plate_1.jpg',
+    'metadata/plate_1_small.png',
+    'metadata/top_1.png',
+  ];
   for (const c of candidates) {
     const buf = readZipEntrySafe(entries, c, MAX_THUMB_BYTES);
     if (buf && buf.length > 0) return { data: buf, entry: c };

@@ -200,53 +200,53 @@ html[data-motion-effective="off"] #view-title { animation: none !important; }
    未分类卡片与切片卡片无 .has-cat，保持纯净中性外观；选中态走 .selected 不被覆盖。
    -------------------------------------------------------------------------- */
 
-/* 5A · 四周光晕（默认模式；作用域避开选中/抽牌/拖拽/键盘焦点态，并兼容 lucide/legacy 图标集） */
-html:not([data-card-cat-style="stripe"]) .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+/* 5A · 四周光晕（默认模式；作用域避开选中/抽牌/拖拽/键盘焦点态，并兼容 lucide/legacy 图标集；选 none 时无边框光晕但保留分类标签） */
+html:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
   background: color-mix(in srgb, var(--cat-color) 6.5%, var(--card-bg, var(--bg-elev)));
 }
-html:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+html:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
   border-width: 1px;
   border-color: color-mix(in srgb, var(--cat-color) 44%, var(--border));
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--cat-color) 85%, transparent),
     inset 0 0 20px 0 color-mix(in srgb, var(--cat-color) 26%, transparent);
 }
-html:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+html:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
   border-color: color-mix(in srgb, var(--cat-color) 99%, var(--border));
   box-shadow:
     0 0 3px 3px color-mix(in srgb, var(--cat-color) 100%, transparent),
     inset 0 0 24px 0 color-mix(in srgb, var(--cat-color) 35.1%, transparent);
 }
-html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--cat-color) 100%, transparent),
     inset 0 0 20px 0 color-mix(in srgb, var(--cat-color) 38%, transparent);
 }
-html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-grid .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
   border-color: color-mix(in srgb, var(--cat-color) 99%, var(--border));
   box-shadow:
     0 0 3px 3px color-mix(in srgb, var(--cat-color) 100%, transparent),
     inset 0 0 24px 0 color-mix(in srgb, var(--cat-color) 48%, transparent);
 }
-html:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+html:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
   border-color: color-mix(in srgb, var(--cat-color) 44%, var(--border));
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--cat-color) 76%, transparent),
     inset 0 0 12px 0 color-mix(in srgb, var(--cat-color) 20%, transparent);
 }
-html:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+html:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
   background: color-mix(in srgb, var(--cat-color) 12%, var(--card-bg, var(--bg-elev)));
   border-color: color-mix(in srgb, var(--cat-color) 95%, var(--border));
   box-shadow:
     0 0 2px 1.5px color-mix(in srgb, var(--cat-color) 94%, transparent),
     inset 0 0 16px 0 color-mix(in srgb, var(--cat-color) 30%, transparent);
 }
-html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible) {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--cat-color) 92%, transparent),
     inset 0 0 12px 0 color-mix(in srgb, var(--cat-color) 34%, transparent);
 }
-html[data-theme="dark"]:not([data-card-cat-style="stripe"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
+html[data-theme="dark"]:not([data-card-cat-style="stripe"]):not([data-card-cat-style="none"]) .content-list .card.has-cat:not(.selected):not(.is-drawn):not(.is-dragging):not(:focus-visible):hover {
   background: color-mix(in srgb, var(--cat-color) 16%, var(--card-bg, var(--bg-elev)));
   box-shadow:
     0 0 2px 1.5px color-mix(in srgb, var(--cat-color) 100%, transparent),
@@ -503,7 +503,8 @@ html[data-motion-effective="full"] .card-fav {
   transition: transform var(--dur-micro) var(--ease-spring), opacity var(--t-fast) var(--ease-ui), color var(--t-fast) var(--ease-ui), background-color var(--t-fast) var(--ease-ui);
 }
 html[data-motion-effective="full"] .card-fav:hover {
-  transform: scale(1.1);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, .16);
 }
 html[data-motion-effective="full"] .card-fav:active {
   transform: scale(.9);

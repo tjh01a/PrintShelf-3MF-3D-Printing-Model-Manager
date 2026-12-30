@@ -167,6 +167,8 @@ const state = {
   adminSecret: '',       // 仅存在内存，关闭页面即清
   release: null,
   modal: null,
+  communityTags: { all: [], preset: [], filament: [], benchmark: [] },
+  communityTagsLoaded: false,
 };
 
 function cleanBaseUrl(u) { return String(u || '').trim().replace(/\/+$/, ''); }
@@ -238,13 +240,91 @@ function showToast(msg, type = '') {
   setTimeout(() => { el.remove(); }, 3400);
 }
 
+function tallyCommunityTagsFromRows(rows) {
+  const buckets = { all: new Map(), preset: new Map(), filament: new Map(), benchmark: new Map() };
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    if (!row) continue;
+    const k = row.kind;
+    const rawTags = Array.isArray(row.tags) ? row.tags : [];
+    const uniq = new Set();
+    for (const raw of rawTags) {
+      const tk = String(raw == null ? '' : raw).trim().replace(/^#+/, '').slice(0, 20);
+      if (tk) uniq.add(tk);
+    }
+    for (const tk of uniq) {
+      buckets.all.set(tk, (buckets.all.get(tk) || 0) + 1);
+      if (k && buckets[k]) buckets[k].set(tk, (buckets[k].get(tk) || 0) + 1);
+    }
+  }
+  const sortBucket = (m) => Array.from(m.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([tag, count]) => ({ tag, count, isCommunity: true }));
+  state.communityTags = {
+    all: sortBucket(buckets.all),
+    preset: sortBucket(buckets.preset),
+    filament: sortBucket(buckets.filament),
+    benchmark: sortBucket(buckets.benchmark),
+  };
+  state.communityTagsLoaded = true;
+}
+
+/** 聚合全网已发布卡片的用户共创 TAG（只读轻量查询 kind,tags，无需改表） */
+async function fetchCommunityTags() {
+  if (!isConfigured()) {
+    tallyCommunityTagsFromRows(DEMO_CARDS);
+    renderSidebarState();
+    if (state.page === 'workshop') renderPage();
+    return;
+  }
+  try {
+    const params = new URLSearchParams();
+    params.set('select', 'kind,tags');
+    params.set('status', 'eq.published');
+    params.set('order', 'created_at.desc');
+    params.set('limit', '500');
+    const res = await fetchWithTimeout(`${cleanBaseUrl(CFG.cloudUrl)}/rest/v1/workshop_cards?${params.toString()}`, {
+      headers: sbHeaders(),
+    }, 10000);
+    if (!res.ok) return;
+    const rows = await res.json();
+    tallyCommunityTagsFromRows(rows);
+    renderSidebarState();
+    if (state.page === 'workshop') renderPage();
+  } catch (_) {
+    // 静默回退到当前已加载卡片或预设 TAG
+  }
+}
+
 function tagsForCurrentKind() {
-  if (state.kind !== 'all' && PRESET_TAGS[state.kind]) return PRESET_TAGS[state.kind];
-  return [
-    ...PRESET_TAGS.preset.slice(0, 6),
-    ...PRESET_TAGS.filament.slice(0, 4),
-    ...PRESET_TAGS.benchmark.slice(0, 3),
-  ];
+  const bucketKey = (state.kind !== 'all' && state.communityTags[state.kind]) ? state.kind : 'all';
+  const community = Array.isArray(state.communityTags[bucketKey]) ? state.communityTags[bucketKey].slice() : [];
+  const seen = new Set(community.map((x) => x.tag));
+  // 若当前已拉取卡片里刚出现新 TAG，实时并入
+  for (const c of state.items) {
+    if (state.kind !== 'all' && c.kind !== state.kind) continue;
+    for (const raw of (Array.isArray(c.tags) ? c.tags : [])) {
+      const tk = String(raw || '').trim();
+      if (tk && !seen.has(tk)) {
+        seen.add(tk);
+        community.push({ tag: tk, count: 1, isCommunity: true });
+      }
+    }
+  }
+  if (state.tag && !seen.has(state.tag)) {
+    seen.add(state.tag);
+    community.unshift({ tag: state.tag, count: 0, isCommunity: true });
+  }
+  const fallbackNames = (state.kind !== 'all' && PRESET_TAGS[state.kind])
+    ? PRESET_TAGS[state.kind]
+    : [
+        ...PRESET_TAGS.preset.slice(0, 6),
+        ...PRESET_TAGS.filament.slice(0, 4),
+        ...PRESET_TAGS.benchmark.slice(0, 3),
+      ];
+  const presets = fallbackNames
+    .filter((tg) => !seen.has(tg))
+    .map((tag) => ({ tag, count: 0, isCommunity: false }));
+  return community.concat(presets);
 }
 
 /* ==================== 数据拉取（Supabase 只读 + GitHub Releases） ==================== */
@@ -567,6 +647,7 @@ async function adminManageCard(card, action) {
     if (!data || data.ok !== true) throw new Error('口令无效或卡片不存在');
     state.modal = null;
     showToast(`已${label}「${card.name}」`, 'ok');
+    fetchCommunityTags();
     await fetchCards({ append: false });
   } catch (_) {
     showToast('管理操作失败，请重新验证口令', 'err');
@@ -587,8 +668,8 @@ function renderSidebarState() {
 
   const sideTags = document.getElementById('sidebar-hot-tags');
   if (sideTags) {
-    sideTags.innerHTML = tagsForCurrentKind().slice(0, 10).map((tg) =>
-      `<button type="button" class="side-tag${state.tag === tg ? ' active' : ''}" data-tag="${esc(tg)}">#${esc(tg)}</button>`
+    sideTags.innerHTML = tagsForCurrentKind().slice(0, 14).map(({ tag: tg, count, isCommunity }) =>
+      `<button type="button" class="side-tag${isCommunity ? ' is-community' : ''}${state.tag === tg ? ' active' : ''}" data-tag="${esc(tg)}">#${esc(tg)}${count > 0 ? `<span class="tag-cnt">${count}</span>` : ''}</button>`
     ).join('');
   }
 
@@ -631,7 +712,7 @@ function renderCard(card) {
   const cover = card.coverUrl || makePlaceholderSvg(card);
   const myVote = Number(state.votes[card.id] || 0);
   const chips = cardChips(card);
-  const tags = (Array.isArray(card.tags) ? card.tags : []).slice(0, 3);
+  const tags = (Array.isArray(card.tags) ? card.tags : []).slice(0, 6);
   const badge = card.cardStyle && card.cardStyle.badge
     ? `<span class="wcard-badge">${esc(card.cardStyle.badge)}</span>` : '';
 
@@ -660,7 +741,7 @@ function renderCard(card) {
       <div class="wcard-title" title="${esc(card.name)}">${esc(card.name)}</div>
       <div class="wcard-sub">${sub}</div>
       ${chips.length ? `<div class="wcard-chips">${chips.map((c) => `<span class="wcard-chip">${esc(c)}</span>`).join('')}</div>` : ''}
-      ${tags.length ? `<div class="wcard-tags">${tags.map((tg) => `<span class="wcard-tag">#${esc(tg)}</span>`).join('')}</div>` : ''}
+      ${tags.length ? `<div class="wcard-tags">${tags.map((tg) => `<button type="button" class="wcard-tag" data-tag="${esc(tg)}" title="按 #${esc(tg)} 筛选">#${esc(tg)}</button>`).join('')}</div>` : ''}
       <div class="wcard-foot">
         <span class="wcard-author" title="${esc(card.author)}">🪪 ${esc(card.author)}</span>
         <span class="wcard-stats">
@@ -720,7 +801,9 @@ function renderWorkshopPage() {
     </div>
     <div class="tag-strip">
       <button type="button" class="tag-chip${!state.tag ? ' active' : ''}" data-tag="">全部 TAG</button>
-      ${tags.map((tg) => `<button type="button" class="tag-chip${state.tag === tg ? ' active' : ''}" data-tag="${esc(tg)}">#${esc(tg)}</button>`).join('')}
+      ${tags.slice(0, 28).map(({ tag: tg, count, isCommunity }) =>
+        `<button type="button" class="tag-chip${isCommunity ? ' is-community' : ''}${state.tag === tg ? ' active' : ''}" data-tag="${esc(tg)}">#${esc(tg)}${count > 0 ? `<span class="tag-cnt">${count}</span>` : ''}</button>`
+      ).join('')}
     </div>
     ${listHtml}
   `;
@@ -739,7 +822,7 @@ function renderAboutPage() {
     <section class="about-hero">
       <div class="about-pill">✨ 免费开源 · 本地 3D 打印模型库 & 打印工坊</div>
       <h1>PrintShelf · 让你的 3MF 模型库井井有条</h1>
-      <p>专为 3D 打印工匠打造的本地桌面神器：极速索引 3MF / STL / GLB、悬停分盘预览、多版本按模型归组、拓竹 / Orca / 创想三维 / 快造 U1 一键转换直开、打印机实时监控与回执成本统计，以及与本官网打通的打印工坊。</p>
+      <p>专为 3D 打印工匠打造的本地桌面神器：极速索引 3MF / STL / GLB / STEP、悬停分盘预览、多版本按模型归组、拓竹 / Orca / 创想三维 / 快造 U1 一键转换直开、打印机实时监控与回执成本统计，以及与本官网打通的打印工坊。</p>
       <div class="dl-row">
         <a class="btn-dl-big" href="${esc(rel.setupUrl)}" target="_blank" rel="noopener noreferrer">
           <span>⬇ 一键下载 PrintShelf 最新版 (.exe)</span>
@@ -762,7 +845,7 @@ function renderAboutPage() {
       <div class="feat-card">
         <div class="feat-ico">🗂</div>
         <h3>全格式本地索引 · 秒开预览</h3>
-        <p>自动扫描 3MF / STL / GLB，数据 100% 留在本机；鼠标悬停卡片即可 Q 弹展开每一盘的高清缩略图与耗材颜色。</p>
+        <p>自动扫描 3MF / STL / GLB / STEP，数据 100% 留在本机；鼠标悬停卡片即可 Q 弹展开每一盘的高清缩略图与耗材颜色。</p>
       </div>
       <div class="feat-card">
         <div class="feat-ico">📚</div>
@@ -1187,4 +1270,5 @@ function initEvents() {
 }
 
 initEvents();
+fetchCommunityTags();
 syncFromHash();

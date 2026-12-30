@@ -425,10 +425,16 @@ class WorkshopService {
   }
 
   /** 从 3MF 一键提取工艺差异参数（+ 耗材槽位 + 自动保存默认封面图） */
-  async inspect3mfForCard(srcPath) {
+  async inspect3mfForCard(srcPath, opts = {}) {
     const extracted = extractFrom3mf(srcPath);
     let image = null;
-    if (extracted.cover && extracted.cover.data) {
+    const preferred = opts && Buffer.isBuffer(opts.preferredCoverBuffer) && opts.preferredCoverBuffer.length
+      ? opts.preferredCoverBuffer
+      : null;
+    if (preferred) {
+      try { image = await this.saveImageBuffer(preferred); } catch (_) { image = null; }
+    }
+    if (!image && extracted.cover && extracted.cover.data) {
       try { image = await this.saveImageBuffer(extracted.cover.data); } catch (_) { image = null; }
     }
     return {

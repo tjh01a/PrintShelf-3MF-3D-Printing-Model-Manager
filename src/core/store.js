@@ -351,6 +351,14 @@ class Store extends EventEmitter {
       this._settings.ui.sizeMosaicFly = true;
       this._settings.ui.uiRefreshMigrated = true;
     }
+    // 升级到支持顶部统计条按项开关时一次性迁移：默认隐藏 待打印 / 已完成 / 收藏 / 重复文件，
+    // 并把后续用户手动保存的 statsHidden 逐键合并保留（避免浅合并冲掉新增项默认值）。
+    if (!rawUi || rawUi.statsHiddenMigrated !== true) {
+      this._settings.ui.statsHidden = Object.assign({}, C.DEFAULT_SETTINGS.ui.statsHidden);
+      this._settings.ui.statsHiddenMigrated = true;
+    } else if (rawUi.statsHidden && typeof rawUi.statsHidden === 'object' && !Array.isArray(rawUi.statsHidden)) {
+      this._settings.ui.statsHidden = Object.assign({}, C.DEFAULT_SETTINGS.ui.statsHidden, rawUi.statsHidden);
+    }
     // 语言：老库/损坏库默认中文；全新安装按系统语言决定（非中文 → 英文）。
     if (!sread.exists || settingsInvalid) {
       this._settings.ui.language = /^zh/i.test(this._systemLocale) ? 'zh-CN' : 'en-US';

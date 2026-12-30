@@ -17,9 +17,9 @@ import { renderWorkshopCardBackSvg } from './workshop-card-back.js';
 import { playRealCardShatter, cancelActiveCardDissolve } from './workshop-shatter-fx.js';
 
 const HOLD_DELAY_MS = 200;
-const PRESNAP_DELAY_MS = 155; // 晚于普通点击耗时（~60-110ms），零误触发 IPC
-const DRAG_MOVE_SLOP = 9;
-const SPIN_DURATION_MS = 1120;
+const PRESNAP_DELAY_MS = 115; // 晚于普通点击耗时（~60-100ms），零误触发 IPC，同时覆盖多数起手
+const DRAG_MOVE_SLOP = 8;
+const SPIN_DURATION_MS = 860;
 
 function motionMode() {
   const m = document.documentElement.dataset.motionEffective;
@@ -55,6 +55,7 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
   let holdTimer = null;
   let holdState = null;
   let drag = null;
+  const detachedHosts = new Set();
 
   function clearHold() {
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
@@ -299,8 +300,11 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
   function updateZoneFromPointer(clientY) {
     if (!drag) return;
     const vh = window.innerHeight || 900;
-    const topCut = Math.max(140, vh * 0.24);
-    const botCut = vh - Math.max(125, vh * 0.20);
+    // 上传触发区严格收紧在顶部栏范围（约 0~76px），与顶部微光条一致，避免卡牌稍往上挪就误触发上传
+    const titlebar = document.querySelector('#titlebar, .topbar, #topbar');
+    const tbBottom = titlebar ? Math.round(titlebar.getBoundingClientRect().bottom) : 52;
+    const topCut = Math.max(60, Math.min(84, tbBottom + 18));
+    const botCut = vh - Math.max(110, vh * 0.16);
     let next = 'none';
     if (drag.cfg.allowUpload && clientY <= topCut) next = 'upload';
     else if (drag.cfg.allowDelete && clientY >= botCut) next = 'delete';
@@ -403,7 +407,7 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
     }, 75);
   }
 
-  async function finishShatterDelete() {
+  function finishShatterDelete() {
     if (!drag) return;
     drag.finishing = true;
     if (drag.rafId) cancelAnimationFrame(drag.rafId);
@@ -413,46 +417,67 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
     const mode = motionMode();
     const cw = Math.round(d.originRect.width);
     const ch = Math.round(d.originRect.height);
-
-    let snapshotUrl = null;
-    if (mode === 'full' && d.snapshotPromise) {
-      try { snapshotUrl = await d.snapshotPromise; } catch (_) { snapshotUrl = null; }
-    }
-    if (drag !== d) return;
-
     let originX = Math.round(d.x);
     let originY = Math.round(d.y);
 
-    // 兜底：若用户起手前卡片有部分被滚出视口（或极速拖拽尚未完成预拍），
-    // 则在当前可见区内安全归正并等待 GPU 合成器完全提交后再截 2× 真实像素图
-    if (mode === 'full' && !snapshotUrl && api && typeof api.captureRect === 'function') {
-      originX = clamp(originX, 8, Math.max(8, window.innerWidth - cw - 8));
-      originY = clamp(originY, 8, Math.max(8, window.innerHeight - ch - 8));
-      d.rigEl.style.transition = 'none';
-      d.card3dEl.style.transition = 'none';
-      d.rigEl.style.transform = `translate3d(${originX}px, ${originY}px, 0)`;
-      d.card3dEl.style.transform = 'none';
-      d.sheenFront.style.opacity = '0';
-      d.stageEl.classList.add('is-capturing');
-      void d.rigEl.offsetWidth;
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 70))));
-      if (drag !== d) return;
-      try {
-        snapshotUrl = await api.captureRect({ x: originX, y: originY, width: cw, height: ch });
-      } catch (_) { snapshotUrl = null; }
-      if (drag !== d) return;
+    // 关键：把卡片 rigEl 剥离到一个纯展示、零拦截（pointer-events:none）的独立宿主页，
+    // 立刻解锁 drag 并移除舞台遮罩，让用户 0ms 后就能继续拖拽下一张卡片！
+    const detachedHost = document.createElement('div');
+    detachedHost.className = 'ws-drag-detached';
+    detachedHost.appendChild(d.rigEl);
+    document.body.appendChild(detachedHost);
+    detachedHosts.add(detachedHost);
+
+    // 立刻释放拖拽锁并通知网格移除卡片（平滑 FLIP 补位），不再等待 1.2s 消散播完
+    if (d.cardEl) d.cardEl.classList.remove('is-drag-ghost');
+    if (d.stageEl) d.stageEl.remove();
+    document.body.classList.remove('drag-holding-card', 'ws-card-dragging');
+    drag = null;
+    suppressClickUntil = Date.now() + 180;
+    if (typeof onDeleteDrop === 'function') {
+      try { onDeleteDrop(card, cfg); } catch (_) { /* ignore */ }
+    }
+    if (typeof onDragEnd === 'function') {
+      try { onDragEnd(); } catch (_) { /* ignore */ }
     }
 
-    d.stageEl.classList.remove('is-active');
-    await playRealCardShatter({
-      rect: { left: originX, top: originY, width: cw, height: ch },
-      snapshotUrl,
-      rigEl: d.rigEl,
-      motion: mode,
-    });
-    if (drag !== d) return;
-    cleanupStage();
-    if (typeof onDeleteDrop === 'function') onDeleteDrop(card, cfg);
+    // 后台并发执行快照接管 + 灭霸灰飞烟灭，完全不阻塞用户下一次操作
+    (async () => {
+      try {
+        let snapshotUrl = null;
+        if (mode === 'full' && d.snapshotPromise) {
+          try { snapshotUrl = await d.snapshotPromise; } catch (_) { snapshotUrl = null; }
+        }
+
+        // 兜底：若极速鼠标拖起尚未完成预拍，则在 detachedHost 上快速归正截 2× 真实像素（全程 pointer-events:none 不挡交互）
+        if (mode === 'full' && !snapshotUrl && api && typeof api.captureRect === 'function') {
+          originX = clamp(originX, 8, Math.max(8, window.innerWidth - cw - 8));
+          originY = clamp(originY, 8, Math.max(8, window.innerHeight - ch - 8));
+          d.rigEl.style.transition = 'none';
+          d.card3dEl.style.transition = 'none';
+          d.rigEl.style.transform = `translate3d(${originX}px, ${originY}px, 0)`;
+          d.card3dEl.style.transform = 'none';
+          d.sheenFront.style.opacity = '0';
+          void d.rigEl.offsetWidth;
+          await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 24)));
+          if (!detachedHost.isConnected) return;
+          try {
+            snapshotUrl = await api.captureRect({ x: originX, y: originY, width: cw, height: ch });
+          } catch (_) { snapshotUrl = null; }
+          if (!detachedHost.isConnected) return;
+        }
+
+        await playRealCardShatter({
+          rect: { left: originX, top: originY, width: cw, height: ch },
+          snapshotUrl,
+          rigEl: d.rigEl,
+          motion: mode,
+        });
+      } finally {
+        detachedHosts.delete(detachedHost);
+        detachedHost.remove();
+      }
+    })();
   }
 
   function onPointerDown(e) {
@@ -461,7 +486,7 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
     if (typeof canDrag === 'function' && !canDrag()) return;
     const t = e.target;
     if (!t || !t.closest) return;
-    if (t.closest('button, input, select, textarea, a, .ws-quick')) return;
+    if (t.closest('button, input, select, textarea, a, .ws-quick, .ws-card-check')) return;
     const cardEl = t.closest('.ws-card[data-ws-card]');
     if (!cardEl) return;
     const id = cardEl.dataset.wsCard;
@@ -549,13 +574,13 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
     if (!drag || drag.finishing || e.pointerId !== drag.pointerId) return;
     suppressClickUntil = Date.now() + 400;
     const vh = window.innerHeight || 900;
-    const fastFlingUp = drag.cfg.allowUpload && drag.vy < -950 && e.clientY < vh * 0.55;
-    const fastFlingDown = drag.cfg.allowDelete && drag.vy > 950 && e.clientY > vh * 0.55;
+    const fastFlingUp = drag.cfg.allowUpload && drag.vy < -880 && e.clientY < vh * 0.55;
+    const fastFlingDown = drag.cfg.allowDelete && drag.vy > 760 && e.clientY > vh * 0.45;
 
     if (drag.zone === 'upload' || fastFlingUp) {
       finishLaunchUpload();
     } else if (drag.zone === 'delete' || fastFlingDown) {
-      finishShatterDelete().catch(() => cleanupStage());
+      finishShatterDelete();
     } else {
       finishSnapBack();
     }
@@ -622,11 +647,15 @@ export function attachWorkshopCardDrag(rootEl, opts = {}) {
     cancel() {
       clearHold();
       cancelActiveCardDissolve();
+      for (const h of detachedHosts) h.remove();
+      detachedHosts.clear();
       cleanupStage();
     },
     destroy() {
       clearHold();
       cancelActiveCardDissolve();
+      for (const h of detachedHosts) h.remove();
+      detachedHosts.clear();
       cleanupStage();
       rootEl.removeEventListener('pointerdown', onPointerDown);
       rootEl.removeEventListener('dragstart', onDragStartBlock, true);

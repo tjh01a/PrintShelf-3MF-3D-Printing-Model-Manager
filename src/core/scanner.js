@@ -13,6 +13,7 @@ const { IGNORE_DIRS, MAX_FILE_SIZE } = require('./constants');
 const model3mf = require('./model3mf');
 const modelstl = require('./modelstl');
 const modelglb = require('./modelglb');
+const modelstep = require('./modelstep');
 const ScanWorkerPool = require('./scan-worker-pool');
 const duplicates = require('./duplicates');
 const classify = require('./classify');
@@ -31,6 +32,7 @@ const DEFAULT_OPTIONS = {
   parseMeta: true,
   includeStl: true,
   includeGlb: true,
+  includeStep: true,
 };
 
 /**
@@ -120,6 +122,7 @@ class Scanner extends EventEmitter {
     }
     const isStl = utils.isModelStl(item.path);
     const isGlb = utils.isModelGlb(item.path);
+    const isStep = utils.isModelStep(item.path);
     const parseResult = isStl
       ? await modelstl.parseStl(item.path, {
         withThumbnail: true,
@@ -130,10 +133,15 @@ class Scanner extends EventEmitter {
           withThumbnail: true,
           withMeta: opts.parseMeta !== false,
         })
-        : await model3mf.parse3mf(item.path, {
-          withThumbnail: true,
-          withMeta: opts.parseMeta !== false,
-        }));
+        : (isStep
+          ? await modelstep.parseStep(item.path, {
+            withThumbnail: true,
+            withMeta: opts.parseMeta !== false,
+          })
+          : await model3mf.parse3mf(item.path, {
+            withThumbnail: true,
+            withMeta: opts.parseMeta !== false,
+          })));
     let hash = null;
     if (opts.hashEnabled) {
       try { hash = await utils.hashFile(item.path); } catch (_) { hash = null; }
@@ -263,7 +271,7 @@ class Scanner extends EventEmitter {
     const opts = this._effectiveOptions();
     const list = (Array.isArray(filePaths) ? filePaths : [filePaths])
       .map((p) => utils.normalizePath(p))
-      .filter((p) => p && utils.isModelFile(p, { includeStl: opts.includeStl !== false, includeGlb: opts.includeGlb !== false }));
+      .filter((p) => p && utils.isModelFile(p, { includeStl: opts.includeStl !== false, includeGlb: opts.includeGlb !== false, includeStep: opts.includeStep !== false }));
     if (!list.length) return { added: 0, updated: 0, unchanged: 0, missing: 0, removed: 0, failed: 0, duration: 0, files: [] };
     const settings = (typeof this.store.getSettings === 'function' && this.store.getSettings()) || {};
     const folders = (settings.folders || []).filter((f) => f && f.enabled !== false);
@@ -357,7 +365,7 @@ class Scanner extends EventEmitter {
             continue;
           }
           if (!de.isFile()) continue;
-          if (!utils.isModelFile(de.name, { includeStl: opts.includeStl !== false, includeGlb: opts.includeGlb !== false })) continue; // 普通 .3mf / .stl / .glb；.gcode.3mf 归切片模型
+          if (!utils.isModelFile(de.name, { includeStl: opts.includeStl !== false, includeGlb: opts.includeGlb !== false, includeStep: opts.includeStep !== false })) continue; // 普通 .3mf / .stl / .glb / .stp / .step；.gcode.3mf 归切片模型
           diskFiles.push({ path: full, name: de.name });
         }
       };
@@ -501,7 +509,7 @@ class Scanner extends EventEmitter {
             missingSince: null,
             parseError: parseResult.ok
               ? (brokenKind ? (quarantine.BROKEN_MESSAGES[brokenKind] || '文件结构异常') : null)
-              : (parseResult.error || (fmt === 'stl' ? '解析 STL 失败' : (fmt === 'glb' ? '解析 GLB 失败' : '解析 3MF 失败'))),
+              : (parseResult.error || (fmt === 'stl' ? '解析 STL 失败' : (fmt === 'glb' ? '解析 GLB 失败' : (fmt === 'step' ? '解析 STEP 失败' : '解析 3MF 失败')))),
             parseErrorKind: brokenKind,
             meta: parseResult.meta,
             thumbSource: parseResult.thumbnail ? parseResult.thumbnail.entry : null,

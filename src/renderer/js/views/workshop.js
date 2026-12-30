@@ -6,15 +6,18 @@
  */
 import { api, on, emitToast } from '../api.js';
 import { escapeHtml, icon, fmtBytes as formatBytes } from '../utils.js';
-import { setState } from '../state.js';
+import { state, setState } from '../state.js';
 import { confirmDialog } from '../components/modal.js';
+import { openMenu, closeMenu } from '../components/menu.js';
 import { t as tr, localizeTree, onChange as onLangChange } from '../i18n.js';
 import { attachWorkshopCardDrag } from '../components/workshop-card-drag.js';
 import { cancelActiveCardDissolve } from '../components/workshop-shatter-fx.js';
+import { openWorkshopTutorial, closeWorkshopTutorial, isWorkshopTutorialOpen } from '../components/workshop-tutorial.js';
 
 const esc = (v) => escapeHtml(v == null ? '' : String(v));
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const VOTES_STORAGE_KEY = 'printshelf-ws-votes';
+const TUTORIAL_DONE_KEY = 'printshelf-ws-tut-done';
 const CARD_SIZE_STORAGE_KEY = 'printshelf-ws-card-w';
 const CARD_SIZE_MIN = 160;
 const CARD_SIZE_MAX = 340;
@@ -82,7 +85,8 @@ const PREVIEW_VALUE_LABELS = {
 let rootEl = null;
 let dragCtrl = null;
 let unsubEvents = [];
-const pendingLocalDeletes = new Map(); // id -> { timer, card }
+const pendingLocalDeletes = new Map(); // id -> { card }
+let pendingDeleteFlushTimer = null;
 let pendingReloadAfterDrag = false;
 let backdropDownTarget = null;
 let lastModalType = null;
@@ -112,6 +116,63 @@ function validatePlayerIdLocal(raw) {
 function hasPlayerId() {
   return validatePlayerIdLocal(ws.authorProfile && ws.authorProfile.nickname).ok;
 }
+const MAX_CARD_TAGS = 6;
+
+function normalizeTagToken(raw) {
+  return String(raw == null ? '' : raw)
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/[{}",\\]/g, '')
+    .trim()
+    .slice(0, 16);
+}
+
+/** 将输入文本（支持回车单个或粘贴逗号/顿号/换行多项）并入标签数组，最多 MAX_CARD_TAGS 个 */
+function addTagTokens(list, rawText, { max = MAX_CARD_TAGS } = {}) {
+  const out = Array.isArray(list) ? list.slice() : [];
+  const parts = String(rawText == null ? '' : rawText).split(/[,，、;\n\r]+/);
+  let added = 0;
+  let hitLimit = false;
+  for (const part of parts) {
+    const tk = normalizeTagToken(part);
+    if (!tk) continue;
+    if (out.includes(tk)) continue;
+    if (out.length >= max) { hitLimit = true; break; }
+    out.push(tk);
+    added++;
+  }
+  return { tags: out, added, hitLimit };
+}
+
+function dynamicTagsForBar() {
+  const pool = ws.tab === 'cloud'
+    ? ws.cloudItems
+    : (ws.tab === 'mine' ? ws.mineItems : ws.items.filter((c) => !pendingLocalDeletes.has(String(c.id))));
+  const kindFilter = ws.kind === 'all' ? '' : ws.kind;
+  const counts = new Map();
+  for (const c of (Array.isArray(pool) ? pool : [])) {
+    if (!c) continue;
+    if (kindFilter && c.kind !== kindFilter) continue;
+    for (const raw of (Array.isArray(c.tags) ? c.tags : [])) {
+      const tk = normalizeTagToken(raw);
+      if (!tk) continue;
+      counts.set(tk, (counts.get(tk) || 0) + 1);
+    }
+  }
+  const community = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([tag, count]) => ({ tag, count }));
+  const seen = new Set(community.map((x) => x.tag));
+  if (ws.tag && !seen.has(ws.tag)) {
+    community.unshift({ tag: ws.tag, count: 0 });
+    seen.add(ws.tag);
+  }
+  const presets = tagsForKind(kindFilter)
+    .filter((tg) => !seen.has(tg))
+    .map((tag) => ({ tag, count: 0 }));
+  return community.concat(presets).slice(0, 26);
+}
+
 function tagsForKind(kind) {
   const map = ws.presetTags || FALLBACK_PRESET_TAGS;
   if (kind && map[kind] && map[kind].length) return map[kind];
@@ -149,6 +210,8 @@ const ws = {
   presetTags: FALLBACK_PRESET_TAGS,
   adminSecret: '',       // 仅存在内存，关闭软件即清，绝不落盘
   cardSize: loadCardSize(),
+  selectedIds: new Set(),
+  lastSelectedId: null,
   busy: false,
   modal: null,           // { type: 'detail'|'edit'|'identity'|'publish'|'admin'|'cloud', ... }
   picker: null,          // { mode, card, title, subtitle, keyword, items, total, loading, openAfter }
@@ -296,12 +359,20 @@ function renderCardHtml(card, { preview = false } = {}) {
   const isMineTab = ws.tab === 'mine' && !preview;
   const isRemote = isCloud || isMineTab;
   const cid = String(card.cloudId || card.id || '');
+  const idStr = String(card.id || '');
+  const selectable = !preview && (ws.tab === 'local' || ws.tab === 'mine');
+  const selected = selectable && ws.selectedIds.has(idStr);
   const downloaded = isCloud && ws.localCloudIds.has(cid);
   const isMyCloud = isMineTab || (isCloud && (card.isMine || ws.myCloudIds.has(cid)));
   const myVote = isRemote ? Number(ws.votes[cid] || 0) : 0;
   const badgeHtml = style.badge
     ? '<span class="ws-badge' + (style.badgePos === 'tl' ? ' pos-tl' : '') + '">' + esc(style.badge) + '</span>'
     : (isMyCloud && isCloud ? '<span class="ws-badge ws-mine-badge">我的</span>' : '');
+  const checkHtml = selectable
+    ? '<button type="button" class="ws-card-check' + (selected ? ' checked' : '') + '" data-ws-check="' + esc(idStr) + '" aria-label="选择卡片" aria-pressed="' + (selected ? 'true' : 'false') + '" title="点击勾选多选（支持 Shift 连选）">' +
+        icon('i-check') +
+      '</button>'
+    : '';
 
   let mediaInner = '<img src="' + esc(cover) + '" alt="' + esc(card.name || '') + '" loading="lazy" draggable="false">';
   if (layout === 'compare' && cmp) {
@@ -385,7 +456,7 @@ function renderCardHtml(card, { preview = false } = {}) {
     ).join('') + '</div>';
   }
 
-  const cardTags = Array.isArray(card.tags) ? card.tags.slice(0, 3) : [];
+  const cardTags = Array.isArray(card.tags) ? card.tags.slice(0, MAX_CARD_TAGS) : [];
   const tagsRow = cardTags.length
     ? '<div class="ws-card-tags">' + cardTags.map((tg) => '<span class="ws-card-tag">#' + esc(tg) + '</span>').join('') + '</div>'
     : '';
@@ -399,12 +470,13 @@ function renderCardHtml(card, { preview = false } = {}) {
       '</span>'
     : '<span class="ws-stats">' + (card.cloudId ? '<span>☁ 已上传</span>' : (card.source === 'cloud' ? '<span>来自云端</span>' : '<span>本地</span>')) + '</span>';
 
-  return '<article class="ws-card layout-' + esc(layout) + '" style="--ws-accent:' + accent + '"' +
+  return '<article class="ws-card layout-' + esc(layout) + (selected ? ' is-selected' : '') + '" style="--ws-accent:' + accent + '"' +
     ' draggable="false"' +
     (preview ? '' : ' data-ws-card="' + esc(card.id) + '"') + '>' +
     '<div class="ws-media">' +
       '<span class="ws-kind-pill">' + esc(KIND_LABELS[card.kind] || '卡片') + '</span>' +
       badgeHtml +
+      checkHtml +
       mediaInner +
       posterOverlay +
       quickHtml +
@@ -486,6 +558,7 @@ function ensureShell() {
       '</div>' +
       '<div class="ws-head-right">' +
         '<button type="button" class="ws-btn ws-id-btn" id="ws-id-btn" data-ws-open="identity" title="工匠ID（通行证），填写后即可上传和下载云端卡片"></button>' +
+        '<button type="button" class="ws-btn" data-ws-open="tutorial" title="重温打印工坊 3 步交互式新手引导">' + icon('i-sparkle') + '<span>新手引导</span></button>' +
         '<button type="button" class="ws-btn" data-ws-open="website" title="在浏览器打开 PrintShelf 打印工坊官网">' + icon('i-globe') + '<span>官网广场</span></button>' +
         '<button type="button" class="ws-btn" id="ws-admin-btn" data-ws-open="admin" hidden title="开发者管理员删卡模式">🛡 管理</button>' +
         '<button type="button" class="ws-btn" data-ws-open="import-pkg">' + icon('i-folder-open') + '<span>导入分享包</span></button>' +
@@ -501,10 +574,12 @@ function ensureShell() {
           icon('i-image') +
           '<input id="ws-size-slider" type="range" min="' + CARD_SIZE_MIN + '" max="' + CARD_SIZE_MAX + '" step="10" value="' + ws.cardSize + '" aria-label="缩略图大小">' +
         '</label>' +
+        '<button type="button" class="ws-btn ws-select-all-btn" id="ws-select-all" data-ws-batch="toggle-all" title="全选 / 取消全选当前卡片（Ctrl+A）">全选</button>' +
       '</div>' +
     '</div>' +
     '<div class="ws-tag-bar" id="ws-tag-bar"></div>' +
     '<div class="ws-body" id="ws-body"></div>' +
+    '<div class="ws-batch-bar" id="ws-batch-bar" hidden></div>' +
     '<div id="ws-modal-host"></div>' +
     '<div id="ws-picker-host"></div>';
   applyCardSize(ws.cardSize);
@@ -564,12 +639,12 @@ function renderShellControls() {
 
   const tagBar = rootEl.querySelector('#ws-tag-bar');
   if (tagBar) {
-    const list = tagsForKind(ws.kind === 'all' ? '' : ws.kind);
+    const list = dynamicTagsForBar();
     tagBar.innerHTML =
       '<span class="ws-tag-bar-lbl">热门 TAG：</span>' +
       '<button type="button" class="ws-tag-pill' + (!ws.tag ? ' active' : '') + '" data-ws-filter-tag="">全部</button>' +
-      list.map((tg) =>
-        '<button type="button" class="ws-tag-pill' + (ws.tag === tg ? ' active' : '') + '" data-ws-filter-tag="' + esc(tg) + '">#' + esc(tg) + '</button>'
+      list.map(({ tag: tg, count }) =>
+        '<button type="button" class="ws-tag-pill' + (count > 0 ? ' is-used' : '') + (ws.tag === tg ? ' active' : '') + '" data-ws-filter-tag="' + esc(tg) + '">#' + esc(tg) + (count > 0 ? '<span class="ws-tag-pill-n">' + count + '</span>' : '') + '</button>'
       ).join('');
   }
 
@@ -612,14 +687,108 @@ function filteredMineItems() {
   return list;
 }
 
+function canSelectTab() {
+  return ws.tab === 'local' || ws.tab === 'mine';
+}
+
+function currentVisibleList() {
+  if (ws.tab === 'cloud') return ws.cloudItems;
+  if (ws.tab === 'mine') return filteredMineItems();
+  return ws.items.filter((c) => !pendingLocalDeletes.has(String(c.id)));
+}
+
+function clearSelection() {
+  if (!ws.selectedIds.size && !ws.lastSelectedId) return;
+  ws.selectedIds.clear();
+  ws.lastSelectedId = null;
+  syncSelectionUi();
+}
+
+function pruneSelection() {
+  if (!canSelectTab()) {
+    ws.selectedIds.clear();
+    ws.lastSelectedId = null;
+    return;
+  }
+  const valid = new Set(currentVisibleList().map((c) => String(c.id)));
+  for (const id of Array.from(ws.selectedIds)) {
+    if (!valid.has(id)) ws.selectedIds.delete(id);
+  }
+  if (ws.lastSelectedId && !valid.has(ws.lastSelectedId)) ws.lastSelectedId = null;
+}
+
+function syncSelectionUi() {
+  if (!rootEl) return;
+  pruneSelection();
+  const selectable = canSelectTab();
+  const visible = selectable ? currentVisibleList() : [];
+  const count = ws.selectedIds.size;
+  const allSelected = selectable && visible.length > 0 && count === visible.length;
+
+  rootEl.classList.toggle('is-selecting', selectable && count > 0);
+  rootEl.querySelectorAll('.ws-card[data-ws-card]').forEach((el) => {
+    const onSel = selectable && ws.selectedIds.has(String(el.dataset.wsCard));
+    el.classList.toggle('is-selected', onSel);
+    const chk = el.querySelector('.ws-card-check');
+    if (chk) {
+      chk.classList.toggle('checked', onSel);
+      chk.setAttribute('aria-pressed', onSel ? 'true' : 'false');
+    }
+  });
+
+  const selAllBtn = rootEl.querySelector('#ws-select-all');
+  if (selAllBtn) {
+    selAllBtn.hidden = !selectable || visible.length === 0;
+    selAllBtn.classList.toggle('is-active', allSelected);
+    selAllBtn.textContent = allSelected ? '取消全选' : '全选';
+  }
+
+  const bar = rootEl.querySelector('#ws-batch-bar');
+  if (!bar) return;
+  if (!selectable || count === 0) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  const delLabel = ws.tab === 'mine' ? '批量从云端删除' : '批量删除';
+  bar.hidden = false;
+  bar.innerHTML =
+    '<span class="ws-batch-count">已选 <b>' + count + '</b> 张卡片</span>' +
+    '<span class="ws-batch-sep"></span>' +
+    '<button type="button" class="ws-batch-btn" data-ws-batch="toggle-all">' + (allSelected ? '取消全选' : '全选当前 (' + visible.length + ')') + '</button>' +
+    '<button type="button" class="ws-batch-btn is-danger" data-ws-batch="delete">' + icon('i-trash') + '<span>' + delLabel + '</span></button>' +
+    '<button type="button" class="ws-batch-close" data-ws-batch="clear" title="取消选择 (Esc)">' + icon('i-close') + '</button>';
+  localizeTree(bar);
+}
+
+function toggleCardSelection(id, { shiftKey = false } = {}) {
+  if (!canSelectTab()) return;
+  const sid = String(id);
+  const visible = currentVisibleList();
+  if (shiftKey && ws.lastSelectedId) {
+    const idxA = visible.findIndex((c) => String(c.id) === String(ws.lastSelectedId));
+    const idxB = visible.findIndex((c) => String(c.id) === sid);
+    if (idxA >= 0 && idxB >= 0) {
+      const lo = Math.min(idxA, idxB);
+      const hi = Math.max(idxA, idxB);
+      for (let i = lo; i <= hi; i++) ws.selectedIds.add(String(visible[i].id));
+      ws.lastSelectedId = sid;
+      syncSelectionUi();
+      return;
+    }
+  }
+  if (ws.selectedIds.has(sid)) ws.selectedIds.delete(sid);
+  else ws.selectedIds.add(sid);
+  ws.lastSelectedId = sid;
+  syncSelectionUi();
+}
+
 function renderBody() {
   if (!rootEl) return;
   ensureShell();
   const body = rootEl.querySelector('#ws-body');
   if (!body) return;
-  const list = ws.tab === 'cloud'
-    ? ws.cloudItems
-    : (ws.tab === 'mine' ? filteredMineItems() : ws.items.filter((c) => !pendingLocalDeletes.has(String(c.id))));
+  const list = currentVisibleList();
   if (!list.length) {
     body.innerHTML = renderEmpty();
   } else {
@@ -630,6 +799,75 @@ function renderBody() {
     body.innerHTML = '<div class="ws-grid">' + list.map((c) => renderCardHtml(c)).join('') + '</div>' + moreHtml;
   }
   localizeTree(body, '.ws-name, .ws-author, .ws-chip, .ws-spec-v');
+  syncSelectionUi();
+}
+
+/**
+ * 局部移除卡片并做 60fps FLIP 平滑补位（绝不整页重建 innerHTML，零闪图、零跳位、不打断连续抓下一张卡）。
+ */
+function removeCardsWithFlip(ids) {
+  if (!rootEl || !ids || !ids.length) { renderBody(); return; }
+  const grid = rootEl.querySelector('#ws-body .ws-grid');
+  if (!grid) { renderBody(); return; }
+  const idSet = new Set(ids.map((x) => String(x)));
+  const remaining = currentVisibleList();
+  if (!remaining.length) { renderBody(); return; }
+
+  const motion = document.documentElement.dataset.motionEffective;
+  const animateFlip = motion !== 'off';
+  const beforeRects = new Map();
+  if (animateFlip) {
+    grid.querySelectorAll('.ws-card[data-ws-card]').forEach((el) => {
+      const k = String(el.dataset.wsCard);
+      if (!idSet.has(k)) beforeRects.set(k, el.getBoundingClientRect());
+    });
+  }
+
+  let removedAny = false;
+  grid.querySelectorAll('.ws-card[data-ws-card]').forEach((el) => {
+    if (idSet.has(String(el.dataset.wsCard))) {
+      el.remove();
+      removedAny = true;
+    }
+  });
+  if (!removedAny) { renderBody(); return; }
+
+  if (animateFlip && beforeRects.size) {
+    const moved = [];
+    grid.querySelectorAll('.ws-card[data-ws-card]').forEach((el) => {
+      const prev = beforeRects.get(String(el.dataset.wsCard));
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      const dx = Math.round(prev.left - next.left);
+      const dy = Math.round(prev.top - next.top);
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+        el.style.transition = 'none';
+        el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        moved.push(el);
+      }
+    });
+    if (moved.length) {
+      void grid.offsetWidth;
+      const dur = motion === 'reduced' ? 140 : 220;
+      const cleanup = (el) => {
+        el.style.transition = '';
+        el.style.transform = '';
+      };
+      for (const el of moved) {
+        el.style.transition = `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        el.style.transform = '';
+        const onEnd = (ev) => {
+          if (ev.target === el && ev.propertyName === 'transform') {
+            el.removeEventListener('transitionend', onEnd);
+            cleanup(el);
+          }
+        };
+        el.addEventListener('transitionend', onEnd);
+        setTimeout(() => { el.removeEventListener('transitionend', onEnd); cleanup(el); }, dur + 60);
+      }
+    }
+  }
+  syncSelectionUi();
 }
 
 function renderModal() {
@@ -712,19 +950,20 @@ function renderPublishModal(m) {
             '<button type="button" class="ws-btn ws-btn-sm" data-ws-open="identity">修改 ID</button>' +
           '</div>') +
       '<div class="ws-field">' +
-        '<label>选择 TAG 标签 *（已选 ' + selected.size + '/6，至少选 1 个，方便其他工匠筛选）</label>' +
-        '<div class="ws-tag-picker">' +
+        '<label>选择 TAG 标签 *（已选 ' + selected.size + '/' + MAX_CARD_TAGS + '，输入文字按回车生成标签，上传后将同步到官网共创标签栏）</label>' +
+        '<div class="ws-tag-input-box" data-ws-tag-box="pub">' +
+          Array.from(selected).map((tg) =>
+            '<span class="ws-tag-chip">#' + esc(tg) + '<button type="button" class="ws-tag-chip-x" data-ws-pub-tag="' + esc(tg) + '" aria-label="移除标签">×</button></span>'
+          ).join('') +
+          (selected.size < MAX_CARD_TAGS
+            ? '<input type="text" id="ws-pub-custom-tag" class="ws-tag-inline-input" maxlength="16" placeholder="' + (selected.size ? '继续输入按回车添加…' : '输入自定义 TAG 按回车生成…') + '">'
+            : '<span class="ws-tag-limit-tip">已达 ' + MAX_CARD_TAGS + ' 个上限</span>') +
+        '</div>' +
+        '<div class="ws-tag-picker" style="margin-top:6px">' +
           presets.map((tg) =>
             '<button type="button" class="ws-tag-pick' + (selected.has(tg) ? ' is-on' : '') + '" data-ws-pub-tag="' + esc(tg) + '">#' + esc(tg) + '</button>'
           ).join('') +
         '</div>' +
-        '<div style="display:flex;gap:6px;margin-top:6px">' +
-          '<input type="text" id="ws-pub-custom-tag" maxlength="16" placeholder="也可以输入自定义 TAG，点右侧添加">' +
-          '<button type="button" class="ws-btn ws-btn-sm" data-ws-pub-act="add-tag">+ 添加</button>' +
-        '</div>' +
-        (selected.size ? '<div class="ws-card-tags" style="margin-top:4px">' + Array.from(selected).map((tg) =>
-          '<button type="button" class="ws-tag-pick is-on" data-ws-pub-tag="' + esc(tg) + '" title="点击移除">#' + esc(tg) + ' ×</button>'
-        ).join('') + '</div>' : '') +
       '</div>' +
       '<div class="ws-pub-sec-tip">🛡 安全说明：封面图将自动压缩至 ≤ 950KB；仅允许图片与合规 3MF，自动拦截异常可执行文件；发布后将同步展示在 PrintShelf 打印工坊官网。</div>' +
     '</div></div>' +
@@ -994,7 +1233,16 @@ function renderEditorModal(draft, isEdit) {
               (style.layout === 'compare' ? '<button type="button" class="ws-btn ws-btn-sm" data-ws-draft-act="pick-compare">上传对比图</button>' : '') +
               (draft.image || draft.compareImage ? '<button type="button" class="ws-btn ws-btn-sm" data-ws-draft-act="clear-cover">清除</button>' : '') +
             '</div></div>' +
-            '<div class="ws-field"><label>TAG 标签（逗号分隔，或点下方预设快选，最多 6 个）</label><input type="text" data-f="tagsText" value="' + esc((draft.tags || []).join(', ')) + '" placeholder="如 手办精细, 螺旋体填充, 拓竹A1"></div>' +
+            '<div class="ws-field"><label>TAG 标签（已选 ' + (Array.isArray(draft.tags) ? draft.tags.length : 0) + '/' + MAX_CARD_TAGS + ' · 输入文字按回车生成）</label>' +
+              '<div class="ws-tag-input-box" data-ws-tag-box="edit">' +
+                (Array.isArray(draft.tags) ? draft.tags : []).map((tg) =>
+                  '<span class="ws-tag-chip">#' + esc(tg) + '<button type="button" class="ws-tag-chip-x" data-ws-edit-tag="' + esc(tg) + '" aria-label="移除标签">×</button></span>'
+                ).join('') +
+                ((Array.isArray(draft.tags) ? draft.tags.length : 0) < MAX_CARD_TAGS
+                  ? '<input type="text" id="ws-edit-tag-input" class="ws-tag-inline-input" maxlength="16" placeholder="' + ((draft.tags && draft.tags.length) ? '继续输入按回车…' : '输入标签按回车生成…') + '">'
+                  : '<span class="ws-tag-limit-tip">已达 ' + MAX_CARD_TAGS + ' 个上限</span>') +
+              '</div>' +
+            '</div>' +
           '</div>' +
           '<div class="ws-tag-picker">' +
             tagsForKind(draft.kind).map((tg) => {
@@ -1591,6 +1839,12 @@ async function handleDraftAction(act) {
     return;
   }
   if (act === 'save') {
+    // 兜底：若用户在标签框打了字忘了按回车直接点「保存修改」，自动收进标签
+    const pendingTagInp = rootEl && rootEl.querySelector('#ws-edit-tag-input');
+    if (pendingTagInp && pendingTagInp.value.trim()) {
+      const merged = addTagTokens(d.tags, pendingTagInp.value);
+      d.tags = merged.tags;
+    }
     if (!String(d.name || '').trim()) { emitToast('warn', '请填写卡片名称'); return; }
     if (d.kind === 'benchmark' && !d.modelFile) { emitToast('warn', '请先选择测试件 3MF 文件'); return; }
     await runLocked(async () => {
@@ -1608,15 +1862,16 @@ async function handleDraftAction(act) {
   }
 }
 
-/** 本地卡拖到底部消散删除：不弹二次确认，立即移出列表并提供 5 秒无损撤销 */
-function scheduleLocalDeleteWithUndo(card) {
-  const id = String(card.id);
-  if (pendingLocalDeletes.has(id)) return;
-  const commit = async () => {
-    const entry = pendingLocalDeletes.get(id);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    pendingLocalDeletes.delete(id);
+/** 统一落盘所有待提交的本地删卡（6 秒无新删卡后自动一次性提交，避免频繁全量刷库） */
+async function flushPendingLocalDeletes() {
+  if (pendingDeleteFlushTimer) {
+    clearTimeout(pendingDeleteFlushTimer);
+    pendingDeleteFlushTimer = null;
+  }
+  if (!pendingLocalDeletes.size) return;
+  const batch = Array.from(pendingLocalDeletes.entries());
+  pendingLocalDeletes.clear();
+  for (const [id, entry] of batch) {
     try {
       await api.workshopRemove(id);
       ws.items = ws.items.filter((x) => String(x.id) !== id);
@@ -1626,29 +1881,220 @@ function scheduleLocalDeleteWithUndo(card) {
         ws.stats[entry.card.kind] = Math.max(0, (Number(ws.stats[entry.card.kind]) || 0) - 1);
       }
     } catch (_) {}
-    if (isWorkshopOpen()) {
-      if (ws.tab === 'local') loadLocal();
-      else renderShellControls();
-    }
-  };
-  const timer = setTimeout(commit, 5000);
-  pendingLocalDeletes.set(id, { timer, card, commit });
+  }
+  if (isWorkshopOpen()) {
+    if (ws.tab === 'local' && !(dragCtrl && dragCtrl.isDragging())) loadLocal();
+    else renderShellControls();
+  }
+}
+
+/**
+ * 本地卡即时软删除（支持单张与批量；拖拽、悬停垃圾桶、右键、批量删除全部走这里）：
+ * 零二次确认弹窗 + 60fps FLIP 平滑补位 + 合并为单条动态计数撤销 Toast（6 秒内随时一键全部撤销）。
+ */
+function scheduleLocalDeleteWithUndo(cardOrList, { flip = true } = {}) {
+  const list = Array.isArray(cardOrList) ? cardOrList : [cardOrList];
+  const addedIds = [];
+  for (const card of list) {
+    if (!card || card.id == null) continue;
+    const id = String(card.id);
+    if (pendingLocalDeletes.has(id)) continue;
+    pendingLocalDeletes.set(id, { card });
+    ws.selectedIds.delete(id);
+    addedIds.push(id);
+  }
+  if (!addedIds.length) return;
+
+  if (ws.modal && ws.modal.type === 'detail' && ws.modal.card && addedIds.includes(String(ws.modal.card.id))) {
+    ws.modal = null;
+    renderModal();
+  }
+
+  // 重置 6 秒窗口，连续删多张时第一张也不会在途中提前失去撤销机会
+  if (pendingDeleteFlushTimer) clearTimeout(pendingDeleteFlushTimer);
+  pendingDeleteFlushTimer = setTimeout(() => { flushPendingLocalDeletes().catch(() => {}); }, 6000);
+
   renderShellControls();
-  renderBody();
-  const suffix = card.cloudId ? '（云端已上传副本保留，如需删云端请到「我的上传」）' : '';
-  emitToast('info', '已销毁本地卡片「' + card.name + '」' + suffix, {
-    duration: 5000,
-    actionLabel: '撤销',
+  if (flip && ws.tab === 'local') removeCardsWithFlip(addedIds);
+  else renderBody();
+
+  const totalPending = pendingLocalDeletes.size;
+  const firstEntry = pendingLocalDeletes.values().next().value;
+  const firstCard = firstEntry && firstEntry.card;
+  const hasCloudCopy = Array.from(pendingLocalDeletes.values()).some((e) => e && e.card && e.card.cloudId);
+  const msg = totalPending === 1 && firstCard
+    ? ('已销毁本地卡片「' + firstCard.name + '」' + (firstCard.cloudId ? '（云端副本保留，如需删云端请到「我的上传」）' : ''))
+    : ('已销毁 ' + totalPending + ' 张本地卡片' + (hasCloudCopy ? '（已上传云端副本保留）' : ''));
+
+  emitToast('info', msg, {
+    duration: 6000,
+    replaceKey: 'ws-local-delete',
+    actionLabel: totalPending > 1 ? '撤销全部' : '撤销',
     action: () => {
-      const entry = pendingLocalDeletes.get(id);
-      if (!entry) return;
-      clearTimeout(entry.timer);
-      pendingLocalDeletes.delete(id);
+      const restoredCount = pendingLocalDeletes.size;
+      if (!restoredCount) return;
+      if (pendingDeleteFlushTimer) { clearTimeout(pendingDeleteFlushTimer); pendingDeleteFlushTimer = null; }
+      const firstName = restoredCount === 1 && firstCard ? firstCard.name : '';
+      pendingLocalDeletes.clear();
       renderShellControls();
       renderBody();
-      emitToast('success', '已撤销删除「' + card.name + '」');
+      emitToast('success', restoredCount === 1 && firstName
+        ? ('已撤销删除「' + firstName + '」')
+        : ('已恢复 ' + restoredCount + ' 张本地卡片'), { replaceKey: 'ws-local-delete' });
     },
   });
+}
+
+async function handleBatchDelete() {
+  if (!canSelectTab() || !ws.selectedIds.size) return;
+  const visible = currentVisibleList();
+  const picked = visible.filter((c) => ws.selectedIds.has(String(c.id)));
+  if (!picked.length) { clearSelection(); return; }
+
+  if (ws.tab === 'local') {
+    clearSelection();
+    scheduleLocalDeleteWithUndo(picked, { flip: true });
+    return;
+  }
+
+  // 「我的上传」云端批量删除：合并为一次二次确认弹窗
+  const yes = await confirmDialog({
+    title: '批量从云端删除预设',
+    message: '确定从打印工坊云端与官网删除选中的 ' + picked.length + ' 张卡片吗？',
+    detail: '删除后其他工匠将无法在云端广场和官网看到这些卡片；你本地的备份卡片仍会保留。',
+    danger: true,
+    confirmText: '确认删除 (' + picked.length + ')',
+  });
+  if (!yes) return;
+
+  await runLocked(async () => {
+    const removedIds = [];
+    let okCount = 0;
+    for (const card of picked) {
+      const cid = String(card.cloudId || card.id || '');
+      if (!cid) continue;
+      try {
+        const r = await api.workshopCloudDeleteOwn(cid);
+        if (r && r.ok) {
+          okCount++;
+          removedIds.push(String(card.id));
+          ws.mineItems = ws.mineItems.filter((x) => String(x.cloudId || x.id) !== cid);
+          ws.cloudItems = ws.cloudItems.filter((x) => String(x.cloudId || x.id) !== cid);
+          ws.myCloudIds.delete(cid);
+          ws.selectedIds.delete(String(card.id));
+        }
+      } catch (_) {}
+    }
+    if (okCount > 0) {
+      emitToast('success', '已从云端删除 ' + okCount + ' 张卡片');
+      renderShellControls();
+      removeCardsWithFlip(removedIds);
+      loadLocal().catch(() => {});
+    }
+  });
+}
+
+function buildCardContextMenuItems(card) {
+  const isCloud = ws.tab === 'cloud';
+  const isMine = ws.tab === 'mine';
+  const idStr = String(card.id);
+  const inBatch = canSelectTab() && ws.selectedIds.size > 1 && ws.selectedIds.has(idStr);
+
+  if (isMine) {
+    return [
+      { label: '查看详情', icon: 'i-eye', action: () => { ws.modal = { type: 'detail', card, isCloud: true, isMine: true }; renderModal(); } },
+      { label: '在官网查看', icon: 'i-globe', action: () => handleCardAction('open-web-card', card.id) },
+      { label: ws.selectedIds.has(idStr) ? '取消勾选此卡片' : '多选此卡片', icon: 'i-check-circle', action: () => toggleCardSelection(idStr) },
+      { divider: true },
+      inBatch
+        ? { label: '批量从云端删除已选 ' + ws.selectedIds.size + ' 张', icon: 'i-trash', danger: true, action: () => handleBatchDelete() }
+        : { label: '从云端删除', icon: 'i-trash', danger: true, action: () => deleteOwnCloudCard(card, { skipConfirm: false }) },
+    ];
+  }
+
+  if (isCloud) {
+    const cid = String(card.cloudId || card.id || '');
+    const downloaded = ws.localCloudIds.has(cid);
+    const isMyCloud = !!(card.isMine || ws.myCloudIds.has(cid));
+    const items = [
+      { label: downloaded ? '已在我的工坊' : '下载保存到本地工坊', icon: downloaded ? 'i-check' : 'i-download', action: () => handleCardAction('download', card.id) },
+      { label: '查看详情', icon: 'i-eye', action: () => { ws.modal = { type: 'detail', card, isCloud: true, isMine: false }; renderModal(); } },
+      { label: '在官网查看', icon: 'i-globe', action: () => handleCardAction('open-web-card', card.id) },
+    ];
+    if (isMyCloud) {
+      items.push({ divider: true }, { label: '从云端删除我上传的预设', icon: 'i-trash', danger: true, action: () => deleteOwnCloudCard(card, { skipConfirm: false }) });
+    }
+    if (ws.adminSecret) {
+      items.push({ divider: true }, { label: '管理员彻底删除', icon: 'i-trash', danger: true, action: () => handleCardAction('admin-delete', card.id) });
+    }
+    return items;
+  }
+
+  // 本地「我的工坊」右键菜单
+  const items = [];
+  if (card.kind === 'preset') {
+    items.push(
+      { label: '导入参数到 3MF 模型', icon: 'i-download', tone: 'blue', action: () => handleCardAction('apply-to-3mf', card.id) },
+      { label: '导出切片预设 JSON', icon: 'i-sliders', action: () => handleCardAction('export-json', card.id) },
+    );
+  } else if (card.kind === 'filament') {
+    items.push(
+      { label: '导入耗材预设到 3MF 模型', icon: 'i-download', tone: 'rose', action: () => handleCardAction('apply-filament-to-3mf', card.id) },
+      { label: '一键导入耗材管理', icon: 'i-box', action: () => handleCardAction('to-filaments', card.id) },
+    );
+  } else {
+    items.push(
+      { label: '用切片软件打开 3MF', icon: 'i-printer', action: () => handleCardAction('open-slicer', card.id) },
+    );
+  }
+  items.push(
+    { divider: true },
+    { label: '编辑与改样式', icon: 'i-edit', action: () => handleCardAction('edit', card.id) },
+    { label: card.cloudId ? '同步更新到云端广场' : '上传到云端广场', icon: 'i-upload', action: () => handleCardAction('publish', card.id) },
+    { label: '导出 .pscard 分享包', icon: 'i-copy', action: () => handleCardAction('export-pkg', card.id) },
+    { label: ws.selectedIds.has(idStr) ? '取消勾选此卡片' : '多选此卡片', icon: 'i-check-circle', action: () => toggleCardSelection(idStr) },
+    { divider: true },
+    inBatch
+      ? { label: '批量删除已选 ' + ws.selectedIds.size + ' 张卡片', icon: 'i-trash', danger: true, action: () => handleBatchDelete() }
+      : { label: '删除卡片', icon: 'i-trash', danger: true, action: () => scheduleLocalDeleteWithUndo(card, { flip: true }) },
+  );
+  return items;
+}
+
+function onRootContextMenu(e) {
+  if (!isWorkshopOpen() || ws.modal || ws.picker) return;
+  if (dragCtrl && dragCtrl.isDragging()) return;
+  const t = e.target;
+  const cardEl = t && t.closest ? t.closest('.ws-card[data-ws-card]') : null;
+  if (!cardEl) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = cardEl.dataset.wsCard;
+  const pool = ws.tab === 'cloud' ? ws.cloudItems : (ws.tab === 'mine' ? ws.mineItems : ws.items);
+  const card = pool.find((c) => String(c.id) === String(id));
+  if (!card) return;
+  openMenu(e.clientX, e.clientY, buildCardContextMenuItems(card));
+}
+
+function onWindowKeyDown(e) {
+  if (!isWorkshopOpen() || ws.modal || ws.picker || isWorkshopTutorialOpen()) return;
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable);
+  if (inInput) return;
+
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && canSelectTab()) {
+    const visible = currentVisibleList();
+    if (!visible.length) return;
+    e.preventDefault();
+    ws.selectedIds = new Set(visible.map((c) => String(c.id)));
+    ws.lastSelectedId = String(visible[visible.length - 1].id);
+    syncSelectionUi();
+    return;
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && canSelectTab() && ws.selectedIds.size > 0) {
+    e.preventDefault();
+    handleBatchDelete().catch(() => {});
+  }
 }
 
 async function deleteOwnCloudCard(card, { skipConfirm = false } = {}) {
@@ -1698,20 +2144,7 @@ async function handleCardAction(act, id) {
   }
   if (act === 'edit') { openEditModal(card); return; }
   if (act === 'delete') {
-    const yes = await confirmDialog({
-      title: '删除打印工坊卡片',
-      message: '确定删除「' + card.name + '」吗？',
-      detail: '仅从本地打印工坊移除并清理无引用附件，不影响模型库与已导入的耗材。',
-      danger: true,
-      confirmText: '删除',
-    });
-    if (!yes) return;
-    await runLocked(async () => {
-      await api.workshopRemove(card.id);
-      if (ws.modal && ws.modal.type === 'detail') { ws.modal = null; renderModal(); }
-      emitToast('success', '已删除卡片');
-      await loadLocal();
-    });
+    scheduleLocalDeleteWithUndo(card, { flip: true });
     return;
   }
   if (act === 'open-slicer') {
@@ -1898,8 +2331,34 @@ function onRootClick(e) {
     if (ws.tab !== next) {
       ws.tab = next;
       ws.sort = (next === 'cloud' || next === 'mine') ? 'latest' : 'updated';
+      clearSelection();
       reloadActiveTab();
     }
+    return;
+  }
+
+  const batchBtn = t.closest('[data-ws-batch]');
+  if (batchBtn) {
+    const op = batchBtn.dataset.wsBatch;
+    if (op === 'clear') { clearSelection(); return; }
+    if (op === 'toggle-all') {
+      const visible = currentVisibleList();
+      if (visible.length && ws.selectedIds.size === visible.length) {
+        clearSelection();
+      } else {
+        ws.selectedIds = new Set(visible.map((c) => String(c.id)));
+        ws.lastSelectedId = visible.length ? String(visible[visible.length - 1].id) : null;
+        syncSelectionUi();
+      }
+      return;
+    }
+    if (op === 'delete') { handleBatchDelete().catch(() => {}); return; }
+  }
+
+  const chkBtn = t.closest('[data-ws-check]');
+  if (chkBtn) {
+    e.stopPropagation();
+    toggleCardSelection(chkBtn.dataset.wsCheck, { shiftKey: e.shiftKey });
     return;
   }
 
@@ -1937,6 +2396,10 @@ function onRootClick(e) {
         } : null,
       };
       renderModal();
+      return;
+    }
+    if (op === 'tutorial') {
+      launchWorkshopTutorial({ manual: true });
       return;
     }
     if (op === 'website') {
@@ -2038,7 +2501,11 @@ function onRootClick(e) {
     }
     if (op === 'confirm') {
       const card = ws.modal.card;
-      const tags = Array.isArray(ws.modal.tags) ? ws.modal.tags.filter(Boolean).slice(0, 6) : [];
+      const pendingPubTag = rootEl && rootEl.querySelector('#ws-pub-custom-tag');
+      if (pendingPubTag && pendingPubTag.value.trim()) {
+        ws.modal.tags = addTagTokens(ws.modal.tags, pendingPubTag.value).tags;
+      }
+      const tags = Array.isArray(ws.modal.tags) ? ws.modal.tags.filter(Boolean).slice(0, MAX_CARD_TAGS) : [];
       if (!tags.length) { emitToast('warn', '请至少选择 1 个 TAG 标签再发布'); return; }
       const idInput = rootEl.querySelector('#ws-pub-id-input');
       const needSetId = !hasPlayerId();
@@ -2066,14 +2533,21 @@ function onRootClick(e) {
     }
   }
 
+  const tagBox = t.closest('[data-ws-tag-box]');
+  if (tagBox && !t.closest('button')) {
+    const inp = tagBox.querySelector('input');
+    if (inp) inp.focus();
+    return;
+  }
+
   const editTagBtn = t.closest('[data-ws-edit-tag]');
   if (editTagBtn && ws.modal && ws.modal.type === 'edit') {
     const tg = editTagBtn.dataset.wsEditTag;
     const arr = Array.isArray(ws.modal.draft.tags) ? ws.modal.draft.tags.slice() : [];
     const idx = arr.indexOf(tg);
     if (idx >= 0) arr.splice(idx, 1);
-    else if (arr.length < 6) arr.push(tg);
-    else emitToast('info', '每张卡片最多选择 6 个 TAG');
+    else if (arr.length < MAX_CARD_TAGS) arr.push(tg);
+    else emitToast('info', '每张卡片最多选择 ' + MAX_CARD_TAGS + ' 个 TAG');
     ws.modal.draft.tags = arr;
     renderModal();
     return;
@@ -2236,6 +2710,10 @@ function onRootClick(e) {
   const cardEl = t.closest('[data-ws-card]');
   if (cardEl) {
     const id = cardEl.dataset.wsCard;
+    if (canSelectTab() && (ws.selectedIds.size > 0 || e.ctrlKey || e.metaKey || e.shiftKey)) {
+      toggleCardSelection(id, { shiftKey: e.shiftKey });
+      return;
+    }
     const isCloud = ws.tab === 'cloud';
     const isMine = ws.tab === 'mine';
     const pool = isCloud ? ws.cloudItems : (isMine ? ws.mineItems : ws.items);
@@ -2372,6 +2850,82 @@ function onWindowPaste(e) {
   reader.readAsDataURL(imgFile);
 }
 
+function onRootKeyDown(e) {
+  const t = e.target;
+  if (!t || (t.id !== 'ws-edit-tag-input' && t.id !== 'ws-pub-custom-tag')) return;
+  if (e.isComposing || e.keyCode === 229) return;
+
+  const isEdit = t.id === 'ws-edit-tag-input';
+  if (isEdit && (!ws.modal || ws.modal.type !== 'edit')) return;
+  if (!isEdit && (!ws.modal || ws.modal.type !== 'publish')) return;
+
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    e.stopPropagation();
+    const raw = t.value;
+    if (!raw.trim()) return;
+    if (isEdit) {
+      const res = addTagTokens(ws.modal.draft.tags, raw);
+      if (res.hitLimit) emitToast('info', '每张卡片最多选择 ' + MAX_CARD_TAGS + ' 个 TAG');
+      ws.modal.draft.tags = res.tags;
+      renderModal();
+      const nextInp = rootEl && rootEl.querySelector('#ws-edit-tag-input');
+      if (nextInp) nextInp.focus();
+    } else {
+      const idInput = rootEl.querySelector('#ws-pub-id-input');
+      if (idInput) ws.modal.draftId = idInput.value;
+      const res = addTagTokens(ws.modal.tags, raw);
+      if (res.hitLimit) emitToast('info', '每张卡片最多选择 ' + MAX_CARD_TAGS + ' 个 TAG');
+      ws.modal.tags = res.tags;
+      renderModal();
+      const nextInp = rootEl && rootEl.querySelector('#ws-pub-custom-tag');
+      if (nextInp) nextInp.focus();
+    }
+    return;
+  }
+
+  if (e.key === 'Backspace' && !t.value) {
+    if (isEdit && Array.isArray(ws.modal.draft.tags) && ws.modal.draft.tags.length) {
+      e.preventDefault();
+      ws.modal.draft.tags = ws.modal.draft.tags.slice(0, -1);
+      renderModal();
+      const nextInp = rootEl && rootEl.querySelector('#ws-edit-tag-input');
+      if (nextInp) nextInp.focus();
+    } else if (!isEdit && Array.isArray(ws.modal.tags) && ws.modal.tags.length) {
+      e.preventDefault();
+      const idInput = rootEl.querySelector('#ws-pub-id-input');
+      if (idInput) ws.modal.draftId = idInput.value;
+      ws.modal.tags = ws.modal.tags.slice(0, -1);
+      renderModal();
+      const nextInp = rootEl && rootEl.querySelector('#ws-pub-custom-tag');
+      if (nextInp) nextInp.focus();
+    }
+  }
+}
+
+function onRootFocusOut(e) {
+  const t = e.target;
+  if (!t || (t.id !== 'ws-edit-tag-input' && t.id !== 'ws-pub-custom-tag')) return;
+  const raw = (t.value || '').trim();
+  if (!raw) return;
+  // 失焦时自动把未按回车的文字转成 TAG；若点击的是弹窗内按钮（如保存/预设快选/取消），交给对应点击逻辑处理，避免重绘吞掉 click
+  const rel = e.relatedTarget;
+  if (rel && rel.closest && rel.closest('button')) return;
+  if (t.id === 'ws-edit-tag-input' && ws.modal && ws.modal.type === 'edit') {
+    const res = addTagTokens(ws.modal.draft.tags, raw);
+    if (res.added > 0) {
+      ws.modal.draft.tags = res.tags;
+      renderModal();
+    }
+  } else if (t.id === 'ws-pub-custom-tag' && ws.modal && ws.modal.type === 'publish') {
+    const res = addTagTokens(ws.modal.tags, raw);
+    if (res.added > 0) {
+      ws.modal.tags = res.tags;
+      renderModal();
+    }
+  }
+}
+
 /* ==================== 挂载与开关生命周期（对齐 device-hub.js） ==================== */
 
 export function mountWorkshop() {
@@ -2386,19 +2940,23 @@ export function mountWorkshop() {
 
   rootEl.addEventListener('pointerdown', (ev) => { backdropDownTarget = ev.target; });
   rootEl.addEventListener('click', onRootClick);
+  rootEl.addEventListener('contextmenu', onRootContextMenu);
+  rootEl.addEventListener('keydown', onRootKeyDown);
+  rootEl.addEventListener('focusout', onRootFocusOut);
   rootEl.addEventListener('input', onRootInput);
   rootEl.addEventListener('change', onRootChange);
   window.addEventListener('paste', onWindowPaste);
+  window.addEventListener('keydown', onWindowKeyDown);
   window.addEventListener('beforeunload', () => {
-    for (const entry of pendingLocalDeletes.values()) {
-      clearTimeout(entry.timer);
-      api.workshopRemove(entry.card.id).catch(() => {});
+    if (pendingDeleteFlushTimer) { clearTimeout(pendingDeleteFlushTimer); pendingDeleteFlushTimer = null; }
+    for (const [id] of pendingLocalDeletes.entries()) {
+      api.workshopRemove(id).catch(() => {});
     }
     pendingLocalDeletes.clear();
   });
 
   dragCtrl = attachWorkshopCardDrag(rootEl, {
-    canDrag: () => !ws.modal && !ws.picker && !ws.busy && (ws.tab === 'local' || ws.tab === 'mine'),
+    canDrag: () => !ws.modal && !ws.picker && !ws.busy && ws.selectedIds.size === 0 && (ws.tab === 'local' || ws.tab === 'mine'),
     getCardById: (id) => {
       const pool = ws.tab === 'mine' ? ws.mineItems : ws.items;
       return pool.find((c) => String(c.id) === String(id)) || null;
@@ -2458,7 +3016,7 @@ export function mountWorkshop() {
 /** 响应官网 printshelf://workshop/... 深度链接唤起 */
 export async function handleWorkshopDeepLink(payload = {}) {
   window.dispatchEvent(new CustomEvent('shelf:leave-overlays'));
-  openWorkshop({ skipReload: true });
+  openWorkshop({ skipReload: true, skipTutorial: true });
   await loadLocal();
   const action = String(payload.action || '').trim();
   const cardId = String(payload.id || '').trim();
@@ -2495,7 +3053,31 @@ export async function handleWorkshopDeepLink(payload = {}) {
   }
 }
 
-export function openWorkshop({ skipReload = false } = {}) {
+function hasSeenWorkshopTutorial() {
+  if (state.settings && state.settings.ui && state.settings.ui.workshopTutorialDone === true) return true;
+  try { return localStorage.getItem(TUTORIAL_DONE_KEY) === '1'; } catch (_) { return false; }
+}
+
+function markWorkshopTutorialSeen() {
+  try { localStorage.setItem(TUTORIAL_DONE_KEY, '1'); } catch (_) {}
+  if (state.settings) {
+    const nextUi = Object.assign({}, state.settings.ui || {}, { workshopTutorialDone: true });
+    setState({ settings: Object.assign({}, state.settings, { ui: nextUi }) }, 'settings');
+  }
+  api.settingsUpdate({ ui: { workshopTutorialDone: true } }).catch(() => {});
+}
+
+function launchWorkshopTutorial({ manual = false } = {}) {
+  openWorkshopTutorial({
+    onFinish: (reason) => {
+      if (!manual || reason === 'done' || reason === 'skip') {
+        markWorkshopTutorialSeen();
+      }
+    },
+  });
+}
+
+export function openWorkshop({ skipReload = false, skipTutorial = false } = {}) {
   const el = mountWorkshop();
   if (!el) return;
   const main = document.getElementById('main');
@@ -2526,14 +3108,20 @@ export function openWorkshop({ skipReload = false } = {}) {
   if (sub) sub.textContent = tr('耗材卡 · 参数卡 · 标准测试件');
 
   if (!skipReload) reloadActiveTab();
+  if (!skipTutorial && !hasSeenWorkshopTutorial()) {
+    launchWorkshopTutorial({ manual: false });
+  }
 }
 
 export function closeWorkshop() {
   clearTimeout(searchTimer);
   clearTimeout(pickerSearchTimer);
   pendingReloadAfterDrag = false;
+  closeMenu();
+  clearSelection();
   if (dragCtrl) dragCtrl.cancel();
   cancelActiveCardDissolve();
+  closeWorkshopTutorial();
   if (rootEl) rootEl.hidden = true;
   ws.picker = null;
   renderPickerShell();
@@ -2553,10 +3141,14 @@ export function isWorkshopOpen() {
 }
 
 export function isWorkshopModalOpen() {
-  return !!(isWorkshopOpen() && (ws.modal || ws.picker));
+  return !!(isWorkshopOpen() && (isWorkshopTutorialOpen() || ws.modal || ws.picker || ws.selectedIds.size > 0));
 }
 
 export function closeWorkshopModal() {
+  if (isWorkshopTutorialOpen()) {
+    closeWorkshopTutorial();
+    return true;
+  }
   if (ws.picker) {
     closeLibrary3mfPicker();
     return true;
@@ -2564,6 +3156,10 @@ export function closeWorkshopModal() {
   if (ws.modal) {
     ws.modal = null;
     renderModal();
+    return true;
+  }
+  if (ws.selectedIds.size > 0) {
+    clearSelection();
     return true;
   }
   return false;

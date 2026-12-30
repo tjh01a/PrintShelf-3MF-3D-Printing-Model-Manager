@@ -754,7 +754,7 @@ img.detail-hero {
   cursor: pointer;
   transition: color var(--t) var(--ease), transform var(--t-fast) var(--ease);
 }
-.stars button:hover, .star-rating button:hover { transform: scale(1.15); }
+.stars button:hover, .star-rating button:hover { transform: translateY(-1px); color: var(--star, #f59e0b); }
 .stars button.active, .star.active, .star-rating button.active,
 .stars button.filled, .star-rating button.filled { color: var(--star); }
 .stars button .ico, .star .ico, .star-rating button .ico { width: 18px; height: 18px; }

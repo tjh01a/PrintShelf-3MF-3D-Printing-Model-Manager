@@ -1320,7 +1320,7 @@ class Services extends EventEmitter {
   /** 按需读取并缓存多盘 3MF 的各盘缩略图（仅悬停触发，带轻量内存缓存） */
   async modelPlateThumbs(id) {
     const rec = this.library.get(id);
-    if (!rec || !rec.path || /\.(stl|glb)$/i.test(String(rec.fileName || rec.path))) {
+    if (!rec || !rec.path || /\.(stl|glb|stp|step)$/i.test(String(rec.fileName || rec.path))) {
       return { ok: false, total: 0, plates: [] };
     }
     if (!this._plateThumbCache) this._plateThumbCache = new Map();
@@ -1827,11 +1827,11 @@ class Services extends EventEmitter {
         const rec = this.library.get(id);
         if (!rec) { failedConv.push({ id, error: '找不到该模型' }); continue; }
         const p = String(rec.path || '');
-        if (/\.stl$/i.test(p)) {
+        if (/\.(stl|stp|step)$/i.test(p)) {
           converted.push({ id, srcPath: p, outPath: p, native: true, cached: true });
           continue;
         }
-        if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf 或 .stl 文件' }); continue; }
+        if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf、.stl 或 .stp/.step 文件' }); continue; }
         try {
           const r = this.creality.convert(p, { crealityExePath: sl.exePath });
           converted.push({ id, srcPath: p, outPath: r.outPath, cached: !!r.cached, native: !!r.native });
@@ -1872,12 +1872,12 @@ class Services extends EventEmitter {
       const rec = this.library.get(id);
       if (!rec) { failedConv.push({ id, error: '找不到该模型' }); continue; }
       const p = String(rec.path || '');
-      // STL 原生被拓竹 / 快造 Orca / 官方 Orca 直接支持，不需要走 U1 3MF 转换
-      if (/\.stl$/i.test(p)) {
+      // STL / STEP 原生被拓竹 / 快造 Orca / 官方 Orca 直接支持，不需要走 U1 3MF 转换
+      if (/\.(stl|stp|step)$/i.test(p)) {
         converted.push({ id, srcPath: p, outPath: p, native: true, cached: true, report: null });
         continue;
       }
-      if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf 或 .stl 文件' }); continue; }
+      if (!/\.3mf$/i.test(p)) { failedConv.push({ id, error: '不是 .3mf、.stl 或 .stp/.step 文件' }); continue; }
       // 本来就是快造的项目文件，直接开原文件，没必要再转一遍
       if (this.u1.isAlreadyU1(p)) {
         converted.push({ id, srcPath: p, outPath: p, native: true, cached: true, report: null });
@@ -2430,7 +2430,21 @@ class Services extends EventEmitter {
     return { fileName };
   }
   workshopInspect3mf(filePath) {
-    return this.workshop.inspect3mfForCard(filePath);
+    // 优先沿用主模型库卡片当前展示的缩略图（如实拍封面/自定义封面），保证所见即所得
+    let preferredCoverBuffer = null;
+    try {
+      const targetKey = U.pathKey(filePath);
+      const models = (this.store && this.store.getLibrary && this.store.getLibrary().models) || {};
+      const rec = Object.values(models).find((r) => r && r.path && U.pathKey(r.path) === targetKey);
+      if (rec && rec.thumbnail && !/\.svg$/i.test(String(rec.thumbnail))) {
+        const tp = this.thumbs && typeof this.thumbs.getPath === 'function' ? this.thumbs.getPath(rec.thumbnail) : null;
+        if (tp && fs.existsSync(tp)) {
+          const buf = fs.readFileSync(tp);
+          if (buf && buf.length > 0 && buf.length <= 16 * 1024 * 1024) preferredCoverBuffer = buf;
+        }
+      }
+    } catch (_) { /* 回退到 3MF 内提取 */ }
+    return this.workshop.inspect3mfForCard(filePath, { preferredCoverBuffer });
   }
   workshopImportBenchmark(filePath) {
     return this.workshop.importBenchmarkModel(filePath);

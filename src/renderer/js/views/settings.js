@@ -153,6 +153,9 @@ function renderFolders() {
         sw(tr('同时扫描 GLB 模型文件（自动渲染 3D 预览图，仅限拓竹打开）'), scan.includeGlb !== false, 'data-bind="scan.includeGlb" data-kind="bool"')
       ) +
       row(
+        sw(tr('同时扫描 STP / STEP 模型文件（自动渲染 3D 预览图）'), scan.includeStep !== false, 'data-bind="scan.includeStep" data-kind="bool"')
+      ) +
+      row(
         sw(tr('后台比对同款缩略图（识别同款变体）'), scan.shapePrint !== false, 'data-bind="scan.shapePrint" data-kind="bool"')
       ) +
       row(
@@ -446,7 +449,7 @@ function renderAppearance() {
   const density = ui.density || 'comfortable';
   const showStats = ui.showStats !== false;
   const showCardMeta = ui.showCardMeta === true;
-  const cardCatStyle = ui.cardCatStyle === 'stripe' ? 'stripe' : 'glow';
+  const cardCatStyle = (ui.cardCatStyle === 'stripe' || ui.cardCatStyle === 'none') ? ui.cardCatStyle : 'glow';
   const collapsed = !!ui.sidebarCollapsed;
   const iconSet = ui.iconSet === 'legacy' ? 'legacy' : 'lucide';
   const motion = ['full', 'reduced', 'off'].indexOf(ui.motionLevel) >= 0 ? ui.motionLevel : 'full';
@@ -475,6 +478,21 @@ function renderAppearance() {
     ['recentOpened', tr('最近打开')],
     ['sliced', tr('切片模型')],
   ].map(([k, lbl]) => sw(lbl, !sbHidden[k], 'data-sb-vis="' + esc(k) + '"')).join('');
+  const DEFAULT_STATS_HIDDEN = { queued: true, printed: true, favorites: true, duplicates: true };
+  const stHidden = (ui.statsHidden && typeof ui.statsHidden === 'object') ? ui.statsHidden : {};
+  const isStatVis = (k) => (Object.prototype.hasOwnProperty.call(stHidden, k) ? !stHidden[k] : !DEFAULT_STATS_HIDDEN[k]);
+  const statItemToggles = [
+    ['total', tr('模型总数')],
+    ['size', tr('占用空间')],
+    ['unprinted', tr('未打印')],
+    ['queued', tr('待打印')],
+    ['printed', tr('已完成')],
+    ['favorites', tr('收藏')],
+    ['duplicates', tr('重复文件')],
+    ['stl', tr('STL 模型')],
+    ['glb', tr('GLB 模型')],
+    ['step', tr('STP 模型')],
+  ].map(([k, lbl]) => sw(lbl, isStatVis(k), 'data-stat-vis="' + esc(k) + '"')).join('');
   return sec(tr('外观'),
     row(
       field(tr('主题'), '<select class="select" data-bind="ui.theme" data-kind="string">' +
@@ -502,8 +520,9 @@ function renderAppearance() {
         tr('往右拖卡片底色更深；深色主题下是让卡片更亮')) +
       field(tr('卡片分类装饰'), '<select class="select" data-bind="ui.cardCatStyle" data-kind="string">' +
         opt('glow', tr('四周光晕（默认）'), cardCatStyle) +
-        opt('stripe', tr('左侧色条（经典）'), cardCatStyle) + '</select>',
-        tr('有分类的模型卡默认以四周对应颜色光晕标识，可随时切回经典左侧色条'))
+        opt('stripe', tr('左侧色条（经典）'), cardCatStyle) +
+        opt('none', tr('无（仅保留分类标签）'), cardCatStyle) + '</select>',
+        tr('控制已分类卡片的外框/光晕/色条装饰；选「无」时不显示彩色边框与光晕，仍保留卡片底部类目标签'))
     ) +
     row(
       sw(tr('显示统计条'), showStats, 'data-bind="ui.showStats" data-kind="bool"') +
@@ -572,6 +591,10 @@ function renderAppearance() {
     row(field(tr('分组显示'), '<div class="ow-vis-grid">' + sbGroupToggles + '</div>')) +
     row(field(tr('模型库子项'), '<div class="ow-vis-grid">' + sbItemToggles + '</div>',
       tr('关闭不需要的侧栏分组或入口后会自动隐藏，下方内容自动上移补位；「全部模型」始终保留。')))
+  ) +
+  sec(tr('顶部统计条显示'),
+    row(field(tr('显示项目'), '<div class="ow-vis-grid">' + statItemToggles + '</div>',
+      tr('按需开关顶部统计栏中的每一项；默认隐藏「待打印 / 已完成 / 收藏 / 重复文件」。')))
   ) +
   sec(tr('搜索'),
     row(sw(tr('启用自然语言搜索'), ((state.settings && state.settings.search) || {}).naturalLanguage !== false,
@@ -916,7 +939,7 @@ function renderAbout() {
         kv(tr('平台'), i.platform) + kv(tr('数据目录'), i.dataDir, true) +
       '</div>' +
       '<p class="about-intro">' +
-        tr('PrintShelf 是一个只跑在本机的 3MF / STL / GLB 模型管家：把散落在硬盘、移动硬盘里的模型扫成缩略图图库，分类、去重、预览、一键送切片软件，还能把切好的 G-code 直接发到局域网里的打印机。不上传模型、不需要注册，全部功能离线可用。') +
+        tr('PrintShelf 是一个只跑在本机的 3MF / STL / GLB / STP 模型管家：把散落在硬盘、移动硬盘里的模型扫成缩略图图库，分类、去重、预览、一键送切片软件，还能把切好的 G-code 直接发到局域网里的打印机。不上传模型、不需要注册，全部功能离线可用。') +
       '</p>' +
       '<div class="about-credit">' +
         '<div class="about-credit-row">' +
@@ -1276,7 +1299,7 @@ function applyUI(key, value) {
   } else if (key === 'showCardMeta') {
     root.dataset.cardMeta = value === true ? 'on' : 'off';
   } else if (key === 'cardCatStyle') {
-    root.dataset.cardCatStyle = value === 'stripe' ? 'stripe' : 'glow';
+    root.dataset.cardCatStyle = (value === 'stripe' || value === 'none') ? value : 'glow';
   } else if (key === 'sizeMosaic' || key === 'sizeMosaicMetric') {
     if (key === 'sizeMosaic') {
       applyMosaic(value === true);
@@ -1891,6 +1914,7 @@ function onChange(e) {
   if (d.u1Vis) return updateU1Vis(d.u1Vis, t.checked);
   if (d.u1) return updateU1(d.u1, t.value);
   if (d.sbVis) return updateSidebarVis(d.sbVis, t.checked);
+  if (d.statVis) return updateStatsVis(d.statVis, t.checked);
 }
 
 function onInput(e) {
@@ -1960,6 +1984,39 @@ async function updateSidebarVis(key, visible) {
       if (key === 'categories' && q.categoryId) { q.categoryId = null; qChanged = true; }
       if (key === 'tags' && q.tagIds && q.tagIds.length) { q.tagIds = []; qChanged = true; }
       if (key === 'folders' && (q.folderId || q.drive)) { q.folderId = null; q.drive = null; qChanged = true; }
+      if (qChanged) setState({ query: q }, 'query');
+    }
+    emitRefresh('settings');
+  } else if (currentTab === 'appearance') {
+    renderContent();
+  }
+}
+
+async function updateStatsVis(key, visible) {
+  const ui = (state.settings && state.settings.ui) || {};
+  const defaults = {
+    total: false, size: false, unprinted: false,
+    queued: true, printed: true, favorites: true, duplicates: true,
+    stl: false, glb: false, step: false,
+  };
+  const next = Object.assign({}, defaults, (ui.statsHidden && typeof ui.statsHidden === 'object') ? ui.statsHidden : {});
+  next[key] = !visible;
+  const ok = await updateSettings({ ui: { statsHidden: next, statsHiddenMigrated: true } });
+  if (ok) {
+    if (!visible) {
+      const q = { ...(state.query || {}) };
+      let qChanged = false;
+      if ((key === 'stl' || key === 'glb' || key === 'step') && q.format === key) {
+        q.format = undefined;
+        qChanged = true;
+      } else if ((key === 'unprinted' || key === 'queued' || key === 'printed')
+        && Array.isArray(q.printStatuses) && q.printStatuses.length === 1 && q.printStatuses[0] === key) {
+        q.printStatuses = [];
+        qChanged = true;
+      } else if (key === 'favorites' && q.favoritesOnly) {
+        q.favoritesOnly = false;
+        qChanged = true;
+      }
       if (qChanged) setState({ query: q }, 'query');
     }
     emitRefresh('settings');

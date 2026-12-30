@@ -182,8 +182,14 @@ function parseNL(input, opts) {
     }
   }
 
-  // ---- 文件格式（3MF / STL） ----
-  if (/(^|[^a-z0-9])stl([^a-z0-9]|$)/i.test(text)) {
+  // ---- 文件格式（3MF / STL / GLB / STEP） ----
+  if (/(^|[^a-z0-9])(stp|step)([^a-z0-9]|$)/i.test(text)) {
+    text = text.replace(/(^|[^a-z0-9])\.?(stp|step)([^a-z0-9]|$)/ig, '$1 $3');
+    add('format', '格式：STP', 'step');
+  } else if (/(^|[^a-z0-9])glb([^a-z0-9]|$)/i.test(text)) {
+    text = text.replace(/(^|[^a-z0-9])\.?glb([^a-z0-9]|$)/ig, '$1 $2');
+    add('format', '格式：GLB', 'glb');
+  } else if (/(^|[^a-z0-9])stl([^a-z0-9]|$)/i.test(text)) {
     text = text.replace(/(^|[^a-z0-9])\.?stl([^a-z0-9]|$)/ig, '$1 $2');
     add('format', '格式：STL', 'stl');
   } else if (/(^|[^a-z0-9])3mf([^a-z0-9]|$)/i.test(text)) {

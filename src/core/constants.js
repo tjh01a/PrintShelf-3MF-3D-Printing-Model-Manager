@@ -131,6 +131,21 @@ const DEFAULT_SETTINGS = {
     monitorBar: false,       // 主界面常驻打印监控条（默认关闭，可在设置 → 打印监控里开启）
     showCardMeta: false,     // 卡片上是否显示「xx MB · 几小时前」文字（默认关闭，新旧版本更新后均默认关闭）
     cardCatStyle: 'glow',    // 分类卡片装饰：'glow'（四周对应颜色光晕，默认）| 'stripe'（经典左侧 3px 色条）
+    // 顶部统计条按项显隐（true = 隐藏，false = 显示）；默认隐藏待打印/已完成/收藏/重复文件
+    statsHidden: {
+      total: false,
+      size: false,
+      unprinted: false,
+      queued: true,
+      printed: true,
+      favorites: true,
+      duplicates: true,
+      stl: false,
+      glb: false,
+      step: false,
+    },
+    statsHiddenMigrated: true,
+    workshopTutorialDone: false, // 首次进入打印工坊交互式新手教程（完成或跳过后置 true）
     // 42 · 卡片大小拼贴（Beta）：默认关闭。打开后模型库网格按 3MF 文件大小分四档
     // 排布卡片（大卡小卡互相咬合），并可在切回「全部模型」时播放飞入动画。
     // 渲染层读不到 constants（CommonJS），开关状态写在 <html data-mosaic> 上。
@@ -177,6 +192,7 @@ const DEFAULT_SETTINGS = {
     hashEnabled: true, parseMeta: true, concurrency: 4,
     includeStl: true,      // 原生识别 .stl 模型文件并自动渲染缩略图
     includeGlb: true,      // 原生识别 .glb 模型文件并自动渲染缩略图
+    includeStep: true,     // 原生识别 .stp / .step CAD 模型文件并自动渲染 3D 缩略图
     shapePrint: true,      // A · 几何指纹：后台计算「同款变体」
     // 文件在监控目录里被删除后：true = 直接移出模型库（不显示也不计数）；
     // false = 保留为「失效文件」，可重新定位（备注/分类/打印记录不丢）
