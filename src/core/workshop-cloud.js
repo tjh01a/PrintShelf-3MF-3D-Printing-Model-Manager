@@ -297,9 +297,18 @@ class WorkshopCloudClient {
     }
     if (payload.cardStyle && typeof payload.cardStyle === 'object' && !Array.isArray(payload.cardStyle)) {
       const acc = String(payload.cardStyle.accent || '').trim();
+      const cs = payload.cardStyle;
+      const coverFit = cs.coverFit === 'contain' ? 'contain' : 'cover';
+      const sc = Number(cs.coverScale);
+      const cx = Number(cs.coverX);
+      const cy = Number(cs.coverY);
       payload.cardStyle = {
-        ...payload.cardStyle,
+        ...cs,
         accent: HEX_COLOR_RE.test(acc) ? acc.toUpperCase() : '#4F46E5',
+        coverFit,
+        coverScale: Number.isFinite(sc) ? Math.max(0.5, Math.min(3, Math.round(sc * 100) / 100)) : 1,
+        coverX: Number.isFinite(cx) ? Math.max(-100, Math.min(100, Math.round(cx * 10) / 10)) : 0,
+        coverY: Number.isFinite(cy) ? Math.max(-100, Math.min(100, Math.round(cy * 10) / 10)) : 0,
       };
     }
 

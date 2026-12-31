@@ -348,6 +348,56 @@ function pickedChipsForCard(card) {
   return out.slice(0, 4);
 }
 
+function coverFrameOf(style) {
+  const s = (style && typeof style === 'object') ? style : {};
+  const fit = s.coverFit === 'contain' ? 'contain' : 'cover';
+  const sc = Number(s.coverScale);
+  const scale = Number.isFinite(sc) ? Math.max(0.5, Math.min(3, Math.round(sc * 100) / 100)) : 1;
+  const xRaw = Number(s.coverX);
+  const x = Number.isFinite(xRaw) ? Math.max(-100, Math.min(100, Math.round(xRaw * 10) / 10)) : 0;
+  const yRaw = Number(s.coverY);
+  const y = Number.isFinite(yRaw) ? Math.max(-100, Math.min(100, Math.round(yRaw * 10) / 10)) : 0;
+  return { fit, scale, x, y };
+}
+
+function coverTransformCss(frame) {
+  return 'translate(' + frame.x + '%, ' + frame.y + '%) scale(' + frame.scale + ')';
+}
+
+function coverImgStyleAttr(style) {
+  const f = coverFrameOf(style);
+  if (f.fit === 'cover' && f.scale === 1 && f.x === 0 && f.y === 0) return '';
+  return ' style="object-fit:' + f.fit + ';object-position:center center;transform:' + coverTransformCss(f) + ';transform-origin:center center"';
+}
+
+function syncLiveCoverDom(frame) {
+  if (!rootEl) return;
+  const img = rootEl.querySelector('#ws-live-preview .ws-media img');
+  if (img) {
+    img.style.objectFit = frame.fit;
+    img.style.objectPosition = 'center center';
+    img.style.transform = coverTransformCss(frame);
+    img.style.transformOrigin = 'center center';
+  }
+  const slider = rootEl.querySelector('[data-cover-scale]');
+  if (slider) slider.value = String(Math.round(frame.scale * 100));
+  const val = rootEl.querySelector('#ws-cover-zoom-val');
+  if (val) val.textContent = Math.round(frame.scale * 100) + '%';
+  const xy = rootEl.querySelector('#ws-cover-xy');
+  if (xy) xy.textContent = 'X ' + Math.round(frame.x) + '% · Y ' + Math.round(frame.y) + '%';
+  rootEl.querySelectorAll('[data-ws-cover-fit]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.wsCoverFit === frame.fit);
+  });
+}
+
+function resetCoverFrame(cardStyle, { resetFit = false } = {}) {
+  if (!cardStyle || typeof cardStyle !== 'object') return;
+  cardStyle.coverScale = 1;
+  cardStyle.coverX = 0;
+  cardStyle.coverY = 0;
+  if (resetFit) cardStyle.coverFit = 'cover';
+}
+
 function renderCardHtml(card, { preview = false } = {}) {
   const style = (card && card.cardStyle && typeof card.cardStyle === 'object') ? card.cardStyle : {};
   const layout = style.layout || 'classic';
@@ -374,10 +424,12 @@ function renderCardHtml(card, { preview = false } = {}) {
       '</button>'
     : '';
 
-  let mediaInner = '<img src="' + esc(cover) + '" alt="' + esc(card.name || '') + '" loading="lazy" draggable="false">';
+  const hasEditableCover = preview && !!(card && card.image);
+  const coverStyleAttr = coverImgStyleAttr(style);
+  let mediaInner = '<img src="' + esc(cover) + '" alt="' + esc(card.name || '') + '"' + coverStyleAttr + ' loading="lazy" draggable="false">';
   if (layout === 'compare' && cmp) {
     mediaInner = '<div class="ws-media-compare">' +
-      '<div><img src="' + esc(cover) + '" alt="效果" draggable="false"><span class="ws-compare-lbl">优化后</span></div>' +
+      '<div><img src="' + esc(cover) + '" alt="效果"' + coverStyleAttr + ' draggable="false"><span class="ws-compare-lbl">优化后</span></div>' +
       '<div><img src="' + esc(cmp) + '" alt="对比" draggable="false"><span class="ws-compare-lbl">默认对比</span></div>' +
       '</div>';
   }
@@ -473,7 +525,7 @@ function renderCardHtml(card, { preview = false } = {}) {
   return '<article class="ws-card layout-' + esc(layout) + (selected ? ' is-selected' : '') + '" style="--ws-accent:' + accent + '"' +
     ' draggable="false"' +
     (preview ? '' : ' data-ws-card="' + esc(card.id) + '"') + '>' +
-    '<div class="ws-media">' +
+    '<div class="ws-media' + (hasEditableCover ? ' is-cover-editable' : '') + '">' +
       '<span class="ws-kind-pill">' + esc(KIND_LABELS[card.kind] || '卡片') + '</span>' +
       badgeHtml +
       checkHtml +
@@ -1062,12 +1114,13 @@ function renderDetailModal(card, isCloud) {
     }
   }
 
+  const coverStyleAttr = coverImgStyleAttr(style);
   const coverBlock = (style.layout === 'compare' && cmp)
     ? '<div class="ws-detail-compare">' +
-        '<div class="ws-detail-compare-item"><img src="' + esc(cover) + '" alt="优化后"><span class="ws-compare-lbl">优化后</span></div>' +
+        '<div class="ws-detail-compare-item"><img src="' + esc(cover) + '" alt="优化后"' + coverStyleAttr + '><span class="ws-compare-lbl">优化后</span></div>' +
         '<div class="ws-detail-compare-item"><img src="' + esc(cmp) + '" alt="默认对比"><span class="ws-compare-lbl">默认对比</span></div>' +
       '</div>'
-    : '<div class="ws-detail-cover"><img src="' + esc(cover) + '" alt="' + esc(card.name) + '"></div>';
+    : '<div class="ws-detail-cover"><img src="' + esc(cover) + '" alt="' + esc(card.name) + '"' + coverStyleAttr + '></div>';
 
   const isMineMode = ws.modal && ws.modal.isMine;
   const isMyOwned = isMineMode || (isCloud && (card.isMine || ws.myCloudIds.has(cid)));
@@ -1285,6 +1338,27 @@ function renderEditorModal(draft, isEdit) {
         '<div class="ws-preview-col">' +
           '<div class="ws-preview-title">实时卡片效果预览</div>' +
           '<div id="ws-live-preview">' + renderCardHtml(draft, { preview: true }) + '</div>' +
+          (draft.image
+            ? (() => {
+                const cf = coverFrameOf(style);
+                return '<div class="ws-cover-tip">可直接在上方预览图拖动位置、滚轮缩放</div>' +
+                  '<div class="ws-cover-panel">' +
+                    '<div class="ws-cover-panel-head">' +
+                      '<div class="ws-cover-fits">' +
+                        '<button type="button" class="ws-cover-fit-btn' + (cf.fit === 'cover' ? ' active' : '') + '" data-ws-cover-fit="cover">裁切填满</button>' +
+                        '<button type="button" class="ws-cover-fit-btn' + (cf.fit === 'contain' ? ' active' : '') + '" data-ws-cover-fit="contain">完整显示</button>' +
+                      '</div>' +
+                      '<span class="ws-cover-xy" id="ws-cover-xy">X ' + Math.round(cf.x) + '% · Y ' + Math.round(cf.y) + '%</span>' +
+                      '<button type="button" class="ws-btn ws-btn-sm" data-ws-cover-reset="1">重置</button>' +
+                    '</div>' +
+                    '<div class="ws-cover-zoom-row">' +
+                      '<span>缩放</span>' +
+                      '<input type="range" min="50" max="300" step="1" data-cover-scale="1" value="' + Math.round(cf.scale * 100) + '">' +
+                      '<span class="ws-cover-zoom-val" id="ws-cover-zoom-val">' + Math.round(cf.scale * 100) + '%</span>' +
+                    '</div>' +
+                  '</div>';
+              })()
+            : '') +
           '<div class="ws-style-panel">' +
             '<div class="ws-preview-title">自定义卡片样式</div>' +
             '<div class="ws-layout-picks">' +
@@ -1826,7 +1900,11 @@ async function handleDraftAction(act) {
 
   if (act === 'pick-cover') {
     const r = await api.workshopPickImage().catch(() => null);
-    if (r && r.fileName) { d.image = r.fileName; renderModal(); }
+    if (r && r.fileName) {
+      d.image = r.fileName;
+      resetCoverFrame(d.cardStyle);
+      renderModal();
+    }
     return;
   }
   if (act === 'pick-compare') {
@@ -1837,6 +1915,7 @@ async function handleDraftAction(act) {
   if (act === 'clear-cover') {
     d.image = null;
     d.compareImage = null;
+    resetCoverFrame(d.cardStyle, { resetFit: true });
     renderModal();
     return;
   }
@@ -2706,6 +2785,22 @@ function onRootClick(e) {
     return;
   }
 
+  const fitBtn = t.closest('[data-ws-cover-fit]');
+  if (fitBtn && ws.modal && ws.modal.type === 'edit') {
+    const d = ws.modal.draft;
+    d.cardStyle.coverFit = fitBtn.dataset.wsCoverFit === 'contain' ? 'contain' : 'cover';
+    syncLiveCoverDom(coverFrameOf(d.cardStyle));
+    return;
+  }
+
+  const resetCoverBtn = t.closest('[data-ws-cover-reset]');
+  if (resetCoverBtn && ws.modal && ws.modal.type === 'edit') {
+    const d = ws.modal.draft;
+    resetCoverFrame(d.cardStyle, { resetFit: true });
+    syncLiveCoverDom(coverFrameOf(d.cardStyle));
+    return;
+  }
+
   const swBtn = t.closest('[data-ws-accent]');
   if (swBtn && ws.modal && ws.modal.type === 'edit') {
     ws.modal.draft.cardStyle.accent = swBtn.dataset.wsAccent;
@@ -2840,6 +2935,12 @@ function onRootInput(e) {
       updateLivePreviewOnly();
       return;
     }
+    if (t.dataset && t.dataset.coverScale) {
+      const pct = Math.max(50, Math.min(300, Number(t.value) || 100));
+      d.cardStyle.coverScale = Math.round(pct) / 100;
+      syncLiveCoverDom(coverFrameOf(d.cardStyle));
+      return;
+    }
     if (t.dataset && t.dataset.style) {
       d.cardStyle[t.dataset.style] = t.value;
       updateLivePreviewOnly();
@@ -2921,7 +3022,7 @@ function onWindowPaste(e) {
         const d = ws.modal.draft;
         const useCompare = d.cardStyle && d.cardStyle.layout === 'compare' && !!d.image;
         if (useCompare) d.compareImage = r.fileName;
-        else d.image = r.fileName;
+        else { d.image = r.fileName; resetCoverFrame(d.cardStyle); }
         renderModal();
         emitToast('success', useCompare ? '已粘贴为对比图' : '已粘贴为卡片封面图');
       }
@@ -3018,7 +3119,45 @@ export function mountWorkshop() {
   rootEl.hidden = true;
   main.appendChild(rootEl);
 
-  rootEl.addEventListener('pointerdown', (ev) => { backdropDownTarget = ev.target; });
+  rootEl.addEventListener('pointerdown', (ev) => {
+    backdropDownTarget = ev.target;
+    const media = ev.target && ev.target.closest ? ev.target.closest('#ws-live-preview .ws-media.is-cover-editable') : null;
+    if (!media || ev.button !== 0 || !ws.modal || ws.modal.type !== 'edit') return;
+    ev.preventDefault();
+    const d = ws.modal.draft;
+    const rect = media.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const init = coverFrameOf(d.cardStyle);
+    media.classList.add('is-dragging');
+    const onMove = (me) => {
+      const dxPct = ((me.clientX - startX) / rect.width) * 100;
+      const dyPct = ((me.clientY - startY) / rect.height) * 100;
+      d.cardStyle.coverX = Math.max(-100, Math.min(100, Math.round((init.x + dxPct) * 10) / 10));
+      d.cardStyle.coverY = Math.max(-100, Math.min(100, Math.round((init.y + dyPct) * 10) / 10));
+      syncLiveCoverDom(coverFrameOf(d.cardStyle));
+    };
+    const onUp = () => {
+      media.classList.remove('is-dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+  rootEl.addEventListener('wheel', (ev) => {
+    const media = ev.target && ev.target.closest ? ev.target.closest('#ws-live-preview .ws-media.is-cover-editable') : null;
+    if (!media || !ws.modal || ws.modal.type !== 'edit') return;
+    ev.preventDefault();
+    const d = ws.modal.draft;
+    const cur = coverFrameOf(d.cardStyle);
+    const delta = ev.deltaY < 0 ? 0.08 : -0.08;
+    d.cardStyle.coverScale = Math.max(0.5, Math.min(3, Math.round((cur.scale + delta) * 100) / 100));
+    syncLiveCoverDom(coverFrameOf(d.cardStyle));
+  }, { passive: false });
   rootEl.addEventListener('click', onRootClick);
   rootEl.addEventListener('contextmenu', onRootContextMenu);
   rootEl.addEventListener('keydown', onRootKeyDown);

@@ -948,6 +948,32 @@ function makeSample3mf(outPath, { withDiff = true } = {}) {
       assert.strictEqual(cfgBuilt.nozzle_temperature[0], '235');
       assert.strictEqual(cfgBuilt.textured_plate_temp[0], '75');
     });
+
+    await test('封面图调整：coverFit / coverScale / coverX / coverY 默认值、持久化与边界裁剪', async () => {
+      const ws = new WorkshopService({ dataDir: path.join(tmp, 'data-cover-frame') });
+      await ws.init();
+      const defCard = await ws.create({ kind: 'filament', name: '默认封面' });
+      assert.strictEqual(defCard.cardStyle.coverFit, 'cover');
+      assert.strictEqual(defCard.cardStyle.coverScale, 1);
+      assert.strictEqual(defCard.cardStyle.coverX, 0);
+      assert.strictEqual(defCard.cardStyle.coverY, 0);
+
+      const updated = await ws.update(defCard.id, {
+        cardStyle: { layout: 'classic', accent: '#4f46e5', coverFit: 'contain', coverScale: 1.85, coverX: -12.5, coverY: 20 },
+      });
+      assert.strictEqual(updated.cardStyle.coverFit, 'contain');
+      assert.strictEqual(updated.cardStyle.coverScale, 1.85);
+      assert.strictEqual(updated.cardStyle.coverX, -12.5);
+      assert.strictEqual(updated.cardStyle.coverY, 20);
+
+      const clamped = await ws.update(defCard.id, {
+        cardStyle: { coverFit: 'stretch', coverScale: 99, coverX: -999, coverY: 999 },
+      });
+      assert.strictEqual(clamped.cardStyle.coverFit, 'cover');
+      assert.strictEqual(clamped.cardStyle.coverScale, 3);
+      assert.strictEqual(clamped.cardStyle.coverX, -100);
+      assert.strictEqual(clamped.cardStyle.coverY, 100);
+    });
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   }

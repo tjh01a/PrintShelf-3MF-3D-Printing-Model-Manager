@@ -30,6 +30,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 const KINDS = new Set(['filament', 'preset', 'benchmark']);
 const LAYOUTS = new Set(['classic', 'poster', 'spec', 'compare']);
 const BADGE_POS = new Set(['tl', 'tr']);
+const COVER_FITS = new Set(['cover', 'contain']);
 const TEST_TYPES = [
   { id: 'benchy', label: '小船综合测试' },
   { id: 'stringing', label: '拉丝 / 回抽测试' },
@@ -79,7 +80,14 @@ function normalizeCardStyle(raw) {
   const pinnedKeys = Array.isArray(s.pinnedKeys)
     ? Array.from(new Set(s.pinnedKeys.map((k) => safeStr(k, 80)).filter(Boolean))).slice(0, 4)
     : [];
-  return { layout, accent, badge, badgePos, pinnedKeys };
+  const coverFit = COVER_FITS.has(s.coverFit) ? s.coverFit : 'cover';
+  const scaleRaw = Number(s.coverScale);
+  const coverScale = Number.isFinite(scaleRaw) ? Math.max(0.5, Math.min(3, Math.round(scaleRaw * 100) / 100)) : 1;
+  const xRaw = Number(s.coverX);
+  const coverX = Number.isFinite(xRaw) ? Math.max(-100, Math.min(100, Math.round(xRaw * 10) / 10)) : 0;
+  const yRaw = Number(s.coverY);
+  const coverY = Number.isFinite(yRaw) ? Math.max(-100, Math.min(100, Math.round(yRaw * 10) / 10)) : 0;
+  return { layout, accent, badge, badgePos, pinnedKeys, coverFit, coverScale, coverX, coverY };
 }
 
 function normalizeDiffParams(list, { isBase020 = true } = {}) {
