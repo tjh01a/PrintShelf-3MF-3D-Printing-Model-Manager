@@ -182,14 +182,24 @@ function configOf(settings) {
     lastRunAt: Number(c.lastRunAt) || 0,
     lastRunStat: c.lastRunStat || null,
     promptUnmatched: c.promptUnmatched !== false,
-    // 用户在「没匹配上分类」弹窗里点过「全部跳过」的模型 id。
+    // 用户在「没匹配上分类」弹窗里跳过（全部跳过 / 应用时保持未分类）的模型 id 与指纹。
     // 这些模型不再进 unmatched，避免每次启动反复提醒同几张卡（docs/15）。
     skippedIds: Array.isArray(c.skippedIds) ? c.skippedIds.filter((x) => typeof x === 'string') : [],
+    skippedKeys: Array.isArray(c.skippedKeys) ? c.skippedKeys.filter((x) => typeof x === 'string') : [],
   };
 }
 
 /** 跳过上限：库才几百张卡，留足够余量的同时防止 settings.json 无限膨胀 */
 const MAX_SKIPPED = 500;
+
+/** 生成稳定跳过指纹：文件名（小写）+ 文件大小，防止移目录/重扫换 id 后又弹出来 */
+function skipKeyOf(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const name = String(rec.fileName || rec.title || '').trim().toLowerCase();
+  if (!name) return '';
+  const size = Number(rec.size);
+  return Number.isFinite(size) && size > 0 ? `${name}|${size}` : `${name}|`;
+}
 
 /**
  * 把一批 id 并入「已跳过」名单（去重、截断、保持插入顺序）。
@@ -297,15 +307,21 @@ async function classifyUncategorized(store, options = {}) {
   // 干跑一遍：一条都匹配不上就别写库。否则库里只要留着一个永远匹配不上的
   // 未分类文件，每次启动都会白写一次 library.json。
   const liveIds = new Set(categories.map((c) => c.id));
-  // docs/15：用户点「全部跳过」记下的 id 不再进弹窗。注意只过滤 unmatched
+  // docs/15：用户跳过的 id / 文件名+大小指纹不再进弹窗。注意只过滤 unmatched
   // （提示列表），不影响真正的分类逻辑——用户之后加了关键词仍能把它们分好。
   const skipped = new Set(cfg.skippedIds);
+  const skippedKeys = new Set(cfg.skippedKeys);
+  const isSkippedRec = (rec) => {
+    if (skipped.has(rec.id)) return true;
+    const key = skipKeyOf(rec);
+    return !!(key && skippedKeys.has(key));
+  };
   let wouldAssign = 0;
   for (const rec of Object.values(models)) {
     if (!rec || rec.categoryId) continue;
     const hit = matchCategory(rec, rules);
     if (hit && liveIds.has(hit)) wouldAssign++;
-    else if (stat.unmatched.length < 20 && !skipped.has(rec.id)) {
+    else if (stat.unmatched.length < 20 && !isSkippedRec(rec)) {
       stat.unmatched.push({
         id: rec.id,
         title: rec.title || rec.fileName || rec.id,
@@ -376,23 +392,34 @@ function collectUnmatchedIds(store) {
 }
 
 /**
- * 把用户在「没匹配上」弹窗里点过「全部跳过」的模型记进设置。
- * 之后 classifyUncategorized 生成 unmatched 时会剔除这些 id，重启不再反复提醒。
+ * 把用户在「没匹配上」弹窗里跳过的模型记进设置（id + 文件名+大小指纹）。
+ * 之后 classifyUncategorized 生成 unmatched 时会剔除这些记录，重启不再反复提醒。
  *
- * ids 是弹窗本次展示的那批（防御用）；真正记录的是 collectUnmatchedIds() 算出的
- * **全部**未匹配模型，避免弹窗 20 条截断导致下一批继续弹出。
- * @returns {Promise<{skippedIds:string[], count:number, added:number}>}
+ * opts.onlyGiven = true：只记录本次传入的 ids（用户点「应用」并把部分行保留为「跳过」时用，
+ *   避免把弹窗 20 条截断之外尚未看过的模型也悄悄藏掉）。
+ * 默认（点「全部跳过」）：记录 collectUnmatchedIds() 算出的全部未匹配模型 + 传入的 ids。
+ * 合并前自动清理已不在库里的僵尸 id，避免占满上限挤掉有效跳过记录。
+ * @returns {Promise<{skippedIds:string[], skippedKeys:string[], count:number, added:number}>}
  */
-async function skipUnmatched(store, ids) {
+async function skipUnmatched(store, ids, opts = {}) {
   const cfg = configOf(store && typeof store.getSettings === 'function' ? store.getSettings() : null);
-  const all = collectUnmatchedIds(store);
+  const lib = store && typeof store.getLibrary === 'function' ? (store.getLibrary() || {}) : {};
+  const models = lib.models || {};
+  const onlyGiven = !!(opts && opts.onlyGiven);
+  const givenIds = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x);
+  const targetIds = onlyGiven ? givenIds : collectUnmatchedIds(store).concat(givenIds);
   const before = new Set(cfg.skippedIds);
-  const skippedIds = mergeSkippedIds(cfg.skippedIds, all.concat(Array.isArray(ids) ? ids : []));
+  // 清理已从模型库删除的旧 id（保留当前传入的 ids 以兼容单测或临时记录）
+  const livePrevIds = cfg.skippedIds.filter((id) => !Object.keys(models).length || !!models[id]);
+  const skippedIds = mergeSkippedIds(livePrevIds, targetIds);
+  const targetKeys = targetIds.map((id) => skipKeyOf(models[id])).filter(Boolean);
+  const skippedKeys = mergeSkippedIds(cfg.skippedKeys, targetKeys);
   if (typeof store.updateSettings === 'function') {
-    await store.updateSettings({ classify: { skippedIds } });
+    await store.updateSettings({ classify: { skippedIds, skippedKeys } });
   }
   return {
     skippedIds,
+    skippedKeys,
     count: skippedIds.length,
     added: skippedIds.filter((x) => !before.has(x)).length,
   };
@@ -433,6 +460,7 @@ module.exports = {
   resolveRules,
   configOf,
   MAX_SKIPPED,
+  skipKeyOf,
   mergeSkippedIds,
   buildHaystack,
   matchCategory,

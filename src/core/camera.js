@@ -152,7 +152,14 @@ function _captureSeries(o = {}) {
 
     sock.on('data', onData);
 
-    sock.on('error', (e) => {
+    sock.on('timeout', () => {
+    if (state.stopped) return;
+    if (state.sock === sock) state.sock = null;
+    liveFail(state, '摄像头连接超时，正在重连…');
+    try { sock.destroy(); } catch (_) { /* 已关闭 */ }
+    liveSchedule(state);
+  });
+  sock.on('error', (e) => {
       const code = e && e.code;
       if (code === 'ECONNREFUSED') return finish('摄像头端口未开放（该机型可能不支持局域网取流）');
       if (code === 'EHOSTUNREACH' || code === 'ETIMEDOUT') return finish('打印机连不上');
@@ -176,6 +183,7 @@ const liveStreams = new Map();
 const LIVE_IDLE_MS = 30000;
 const LIVE_RECONNECT_MS = 3000;
 const LIVE_CACHE_MS = 1200;
+const LIVE_CONNECT_TIMEOUT_MS = 15000;
 
 function liveKeyOf(o = {}) {
   return String(o.host || '') + ':' + (Number(o.port) || DEFAULT_PORT);
@@ -214,6 +222,7 @@ function liveConnect(state) {
     return;
   }
   state.sock = sock;
+  sock.setTimeout(LIVE_CONNECT_TIMEOUT_MS);
 
   const onData = (d) => {
     if (state.stopped) return;
@@ -262,6 +271,13 @@ function liveConnect(state) {
     }
   });
   sock.on('data', onData);
+  sock.on('timeout', () => {
+    if (state.stopped) return;
+    if (state.sock === sock) state.sock = null;
+    liveFail(state, '摄像头连接超时，正在重连…');
+    try { sock.destroy(); } catch (_) { /* 已关闭 */ }
+    liveSchedule(state);
+  });
   sock.on('error', (e) => {
     if (state.stopped) return;
     const code = e && e.code;
@@ -336,6 +352,13 @@ function liveFrame(o = {}) {
     w.timer = setTimeout(() => {
       const i = state.waiters.indexOf(w);
       if (i >= 0) state.waiters.splice(i, 1);
+      // 拓竹 6000 端口仅允许 1 个并发连接：超时且无新帧时必须销毁卡死的 socket，释放连接槽并重连。
+      if (state.sock && (!state.latest || Date.now() - state.at > 12000)) {
+        const staleSock = state.sock;
+        state.sock = null;
+        try { staleSock.destroy(); } catch (_) { /* 已关闭 */ }
+        liveSchedule(state);
+      }
       resolve({ ok: false, error: '摄像头等待新画面超时' });
     }, 12000);
     state.waiters.push(w);
@@ -377,4 +400,6 @@ module.exports = {
   snapmakerFrame: httpCam.snapmakerFrame,
   snapmakerLiveFrame: httpCam.snapmakerLiveFrame,
   firstJpeg: httpCam.firstJpeg,
+  isNonImageStreamUrl: httpCam.isNonImageStreamUrl,
+  isDirectMjpegUrl: httpCam.isDirectMjpegUrl,
 };

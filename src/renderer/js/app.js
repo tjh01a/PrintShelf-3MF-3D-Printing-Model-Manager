@@ -557,9 +557,9 @@ function scheduleUnmatchedCheck() {
   setTimeout(() => {
     const diag = window.__printshelfClassify;
     const cfg = (state.settings && state.settings.classify) || {};
-    if (cfg.enabled === false || cfg.promptUnmatched === false) return;
+    if (cfg.enabled === false || cfg.onStartup === false || cfg.promptUnmatched === false) return;
     diag.checked++;
-    api.classifyRun()
+    api.classifyRun({ startup: true })
       .then((r) => {
         if (!r || !Array.isArray(r.unmatched) || !r.unmatched.length) return;
         if (classifyPrompted) return;
@@ -579,19 +579,26 @@ async function showClassifyPrompt(items) {
   });
   // res=null 是 Esc / 点 X / 点遮罩，随手关掉不算跳过，下次仍提醒。
   if (!res || typeof res !== 'object') return;
-  // 「全部跳过」：把这批 id 记进 settings，重启后不再为它们弹窗（docs/15）。
+  // 记录跳过：点「全部跳过」记全部未匹配；点「应用」仅记本次保持「跳过（保持未分类）」的行。
   // 先记再提示，写失败也不影响本次关闭。
   if (Array.isArray(res.skipped) && res.skipped.length) {
     try {
-      const s = await api.classifySkipUnmatched(res.skipped);
+      const s = await api.classifySkipUnmatched(res.skipped, { onlyGiven: res.skipAll === false });
       if (s && Array.isArray(s.skippedIds)) {
         // 同步本地 settings，避免本次运行内再次读取到旧跳过名单
         state.settings = {
           ...state.settings,
-          classify: { ...(state.settings.classify || {}), skippedIds: s.skippedIds },
+          classify: {
+            ...(state.settings.classify || {}),
+            skippedIds: s.skippedIds,
+            ...(Array.isArray(s.skippedKeys) ? { skippedKeys: s.skippedKeys } : {}),
+          },
         };
       }
       if (window.__printshelfClassify) window.__printshelfClassify.skipped = res.skipped.length;
+      if (!Array.isArray(res.picked) || !res.picked.length) {
+        emitToast('info', tr('已跳过 ') + res.skipped.length + tr(' 个模型的分类提醒'));
+      }
     } catch (_) { /* api 层已 toast；跳过记录失败不该阻塞归类流程 */ }
   }
   const picks = Array.isArray(res.picked) ? res.picked : [];

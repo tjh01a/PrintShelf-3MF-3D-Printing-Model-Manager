@@ -4,6 +4,7 @@ const path = require('path');
 const Moonraker = require('../moonraker');
 const { PrinterAdapter, toState, clamp, num, round1, normalizeCamera } = require('./base');
 const catalog = require('../device-catalog');
+const { isNonImageStreamUrl, isDirectMjpegUrl } = require('../camera-http');
 
 function durationFromName(name) {
   const s = String(name || '');
@@ -17,6 +18,7 @@ class MoonrakerAdapter extends PrinterAdapter {
     this.client = null;
     this.camera = null;
     this.modelName = '';
+    this.isSnapmakerU1 = false;
   }
 
   async connect() {
@@ -31,8 +33,18 @@ class MoonrakerAdapter extends PrinterAdapter {
         const r = (info && info.result) || {};
         this.modelName = String(r.hostname || '');
         this.connected = true;
+        // 识别快造 U1 固件指纹（hostname=lava 或多头/耗材检测对象），供上层自动升级归类
+        if (catalog.inferBrand(this.modelName) === 'snapmaker') {
+          this.isSnapmakerU1 = true;
+        } else {
+          try {
+            const objRes = await mk.get('/printer/objects/list');
+            const objs = (objRes && objRes.result && objRes.result.objects) || [];
+            if (catalog.isSnapmakerU1Objects(objs)) this.isSnapmakerU1 = true;
+          } catch (_) { /* 忽略 objects/list 探测失败 */ }
+        }
         try { await this._loadCamera(); } catch (_) { /* 没摄像头不影响连接 */ }
-        return { ok: true, hostname: this.modelName, version: r.software_version || '' };
+        return { ok: true, hostname: this.modelName, version: r.software_version || '', isSnapmakerU1: this.isSnapmakerU1 };
       } catch (e) { lastErr = e; }
     }
     this.connected = false;
@@ -42,18 +54,33 @@ class MoonrakerAdapter extends PrinterAdapter {
   async _loadCamera() {
     if (!this.client) return;
     const r = await this.client.webcams();
-    const first = Array.isArray(r) && r[0];
-    if (!first) { this.camera = null; return; }
-    const base = `http://${this.host}:${this.port}`;
+    const list = (Array.isArray(r) ? r : []).filter((c) => c && c.enabled !== false);
+    const usable = list.filter((c) => {
+      const snap = String(c.snapshot_url || '').trim();
+      const strm = String(c.stream_url || c.url || '').trim();
+      if (/\/screen\//i.test(snap) || /\/screen\//i.test(strm)) return false;
+      return (snap && !isNonImageStreamUrl(snap)) || (strm && isDirectMjpegUrl(strm));
+    });
+    const picked = usable[0] || null;
+    if (!picked) { this.camera = null; return; }
     const abs = (u) => {
-      const s = String(u || '');
+      const s = String(u || '').trim();
       if (!s) return '';
-      return /^https?:/i.test(s) ? s : base + (s.startsWith('/') ? s : '/' + s);
+      if (/^https?:/i.test(s)) return s;
+      const p = s.startsWith('/') ? s : '/' + s;
+      // U1 / 常见 Fluidd/Mainsail 反向代理在 80 端口，/webcam 相对路径不能硬拼 Moonraker 的 7125
+      const base = /^\/webcam(?:[/?#]|$)/i.test(p) ? `http://${this.host}` : `http://${this.host}:${this.port}`;
+      return base + p;
     };
+    const rawSnap = String(picked.snapshot_url || '').trim();
+    const rawStream = String(picked.stream_url || picked.url || '').trim();
+    const snapshotUrl = rawSnap && !isNonImageStreamUrl(rawSnap) ? abs(rawSnap) : '';
+    const streamUrl = rawStream && isDirectMjpegUrl(rawStream) ? abs(rawStream) : '';
+    if (!snapshotUrl && !streamUrl) { this.camera = null; return; }
     this.camera = normalizeCamera(this, {
-      streamUrl: abs(first.stream_url || first.url),
-      snapshotUrl: abs(first.snapshot_url),
-      kind: 'stream',
+      streamUrl,
+      snapshotUrl,
+      kind: streamUrl ? 'stream' : 'frame',
     });
   }
 

@@ -98,7 +98,7 @@ function capabilitiesOf(kind) {
 function inferBrand(text) {
   const s = String(text || '').toLowerCase();
   if (/bambu|bambulab|bl-p00|c1[13]\b|n7\b|n9\b|o1d\b/.test(s)) return 'bambu';
-  if (/snapmaker|\bu1\b|j1\b|artisan\b/.test(s)) return 'snapmaker';
+  if (/snapmaker|\bu1\b|\blava\b|j1\b|artisan\b/.test(s)) return 'snapmaker';
   if (/anycubic|kobra|kobra\s*s1|ks1\b/.test(s)) return 'anycubic';
   if (/creality|\bk1\b|\bk1c\b|\bk2\b|ender\b|halo\b/.test(s)) return 'creality';
   if (/flashforge|adventurer|creator\s*[35]|guider|finder\b/.test(s)) return 'flashforge';
@@ -107,11 +107,20 @@ function inferBrand(text) {
   return '';
 }
 
+/** 根据 Moonraker /printer/objects/list 返回的对象列表识别快造 U1 四头固件指纹。 */
+function isSnapmakerU1Objects(objects) {
+  if (!Array.isArray(objects) || !objects.length) return false;
+  const set = new Set(objects.map((o) => String(o || '').trim().toLowerCase()));
+  const hasU1Config = set.has('filament_detect') && set.has('print_task_config');
+  const hasFourHeads = set.has('extruder1') && set.has('extruder2') && set.has('extruder3');
+  return hasU1Config || (hasFourHeads && (set.has('print_task_config') || set.has('filament_detect') || set.has('led cavity_led')));
+}
+
 function stateText(state) {
   return STATE_TEXT[state] || STATE_TEXT.idle;
 }
 
 module.exports = {
   BETA_NOTE, BRANDS, PRIORITY, STATE_TEXT,
-  normalizeKind, brandOf, isBeta, brandLabel, capabilitiesOf, inferBrand, stateText,
+  normalizeKind, brandOf, isBeta, brandLabel, capabilitiesOf, inferBrand, isSnapmakerU1Objects, stateText,
 };

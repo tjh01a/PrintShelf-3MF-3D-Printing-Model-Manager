@@ -8,10 +8,10 @@ import { t as tr } from '../i18n.js';
  * 改词条的入口不放在这里 —— 底部只留一句灰色提示，指向「设置 → 自动分类」。
  *
  * 返回结果（docs/15）：
- *   null                                   —— Esc / 点 X / 点遮罩，只是随手关掉，不记跳过
- *   { picked:[{id,categoryId}], skipped:[id] } —— 点了「应用」或「全部跳过」
- *     全部跳过：picked 为空、skipped 为本次展示的全部 id（写进 settings 不再提醒）
- *     应用：picked 为选了分类的行；skipped 为空（没选的行保持原样，下次仍可能提示）
+ *   null                                                —— Esc / 点 X / 点遮罩，只是随手关掉，不记跳过
+ *   { picked:[{id,categoryId}], skipped:[id], skipAll } —— 点了「应用」或「全部跳过」
+ *     全部跳过：picked 为空、skipped 为本次展示的全部 id，skipAll=true（记录全部未匹配模型）
+ *     应用：picked 为选了分类的行；skipped 为保持「跳过（保持未分类）」的行，skipAll=false（仅记录这些行，下次不再重复打扰）
  */
 import { customDialog } from './modal.js';
 import { escapeHtml } from '../utils.js';
@@ -59,18 +59,21 @@ export function openClassifyPrompt({ items = [], categories = [] } = {}) {
     onMount(modal, close) {
       const skip = modal.querySelector('[data-cp-skip]');
       if (skip) skip.addEventListener('click', () =>
-        close({ picked: [], skipped: list.map((m) => m.id) }));
+        close({ picked: [], skipped: list.map((m) => m.id), skipAll: true }));
 
       const apply = modal.querySelector('[data-cp-apply]');
       if (apply) {
         apply.addEventListener('click', () => {
           const picked = [];
+          const skipped = [];
           modal.querySelectorAll('[data-cp-row]').forEach((sel) => {
             const idx = Number(sel.getAttribute('data-cp-row'));
             const item = list[idx];
-            if (item && sel.value) picked.push({ id: item.id, categoryId: sel.value });
+            if (!item) return;
+            if (sel.value) picked.push({ id: item.id, categoryId: sel.value });
+            else skipped.push(item.id);
           });
-          close({ picked, skipped: [] });
+          close({ picked, skipped, skipAll: false });
         });
       }
 

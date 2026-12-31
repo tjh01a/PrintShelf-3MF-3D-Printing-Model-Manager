@@ -108,27 +108,57 @@ function httpFrame(url, timeout = 8000) {
   });
 }
 
+const NON_IMAGE_STREAM_RE = /(?:\/webrtc(?:[/?#]|$)|\/whep(?:[/?#]|$)|\/whip(?:[/?#]|$)|\.m3u8(?:[?#]|$)|\/hls(?:[/?#]|$)|\/embed(?:[/?#]|$)|iframe|^rtsps?:|\.flv(?:[?#]|$)|\/screen\/)/i;
+
+/** 判断地址是否属于 WebRTC / HLS / 屏幕 / RTSP / FLV 等无法被 <img> 或 JPEG 取帧直接使用的流 */
+function isNonImageStreamUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return false;
+  return NON_IMAGE_STREAM_RE.test(s);
+}
+
+/** 判断地址是否是浏览器 <img> 可直接持续解码的 MJPEG 流 */
+function isDirectMjpegUrl(url) {
+  const s = String(url || '').trim();
+  if (!s || isNonImageStreamUrl(s)) return false;
+  return /(?:\.mjpe?g(?:$|[?#])|action=stream|[?&]stream(?:=|&|$)|multipart|x-mixed-replace)/i.test(s)
+    || /\/stream(?:[/?#]|$)/i.test(s);
+}
+
 /**
  * Moonraker webcam 的 snapshot_url 只给相对路径，实际可能由 nginx 的 80 端口
- * 或 Moonraker 自己代理。U1 实测是 80；按「已知地址 → 80 → Moonraker 端口
- * → 常见 4408」依次试，避免每帧都撞错端口。
+ * 或 Moonraker 自己代理。U1 实测是 80；按「80 → Moonraker 端口 → 常见 4408」依次试，
+ * 避免每帧都撞错端口；同时过滤 WebRTC/HLS/屏幕等非图片流。
  */
 function webcamSnapshotCandidates(cam, host, port) {
-  const raw = String((cam && (cam.snapshot_url || cam.stream_url)) || '').trim();
-  if (!raw) return [];
-  if (/^https?:\/\//i.test(raw)) return [raw];
-  const pathPart = raw.startsWith('/') ? raw : '/' + raw;
-  return [
-    'http://' + host + pathPart,
-    'http://' + host + ':' + port + pathPart,
-    'http://' + host + ':4408' + pathPart,
-  ];
+  const snapRaw = String((cam && cam.snapshot_url) || '').trim();
+  const streamRaw = String((cam && cam.stream_url) || '').trim();
+  const rawList = [];
+  if (snapRaw && !isNonImageStreamUrl(snapRaw)) rawList.push(snapRaw);
+  if (streamRaw && !isNonImageStreamUrl(streamRaw)) rawList.push(streamRaw);
+  // 部分固件（如快造 U1）只暴露 /webcam/webrtc，没有 snapshot_url，补常见快照路径兜底
+  if (!rawList.length && /\/webcam(?:[/?#]|$)/i.test(streamRaw)) {
+    rawList.push('/webcam/?action=snapshot', '/webcam/?action=stream');
+  }
+  const out = [];
+  const seen = new Set();
+  const push = (u) => { if (u && !seen.has(u) && !isNonImageStreamUrl(u)) { seen.add(u); out.push(u); } };
+  for (const raw of rawList) {
+    if (/^https?:\/\//i.test(raw)) { push(raw); continue; }
+    const pathPart = raw.startsWith('/') ? raw : '/' + raw;
+    push('http://' + host + pathPart);
+    push('http://' + host + ':' + port + pathPart);
+    push('http://' + host + ':4408' + pathPart);
+  }
+  return out;
 }
 
 function pickSnapshotWebcam(cams) {
   const list = (Array.isArray(cams) ? cams : []).filter((c) => c && c.enabled !== false);
-  // /screen/ 是打印机屏幕，不是摄像头画面；宁可不取，也不把屏幕当监控画面。
-  return list.find((c) => c.snapshot_url && !/^\/screen\//i.test(String(c.snapshot_url))) || null;
+  // /screen/ 是打印机屏幕，不是摄像头画面；同时跳过 WebRTC/HLS 等非图片流。
+  const snap = list.find((c) => c.snapshot_url && !isNonImageStreamUrl(c.snapshot_url));
+  if (snap) return snap;
+  return list.find((c) => c.stream_url && !isNonImageStreamUrl(c.stream_url)) || null;
 }
 
 /** 只取 Moonraker webcam 的实时快照；拿不到返回 ok:false，交给主动抓拍兜底。 */
@@ -357,5 +387,6 @@ async function snapmakerLiveFrame(o = {}) {
 
 module.exports = {
   httpFrame, snapmakerFrame, firstJpeg, resolveUrl,
-  snapmakerLiveFrame,
+  snapmakerLiveFrame, isNonImageStreamUrl, isDirectMjpegUrl,
+  webcamSnapshotCandidates, pickSnapshotWebcam,
 };

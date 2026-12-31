@@ -153,25 +153,39 @@ function decodeMdns(records = []) {
 
 function mdnsDiscover(timeoutMs = 3500) {
   return new Promise((resolve) => {
-    let browser;
-    try { browser = require('multicast-dns')(); } catch (_) { resolve([]); return; }
+    let mdnsLib;
+    try { mdnsLib = require('multicast-dns'); } catch (_) { resolve([]); return; }
+    const addrs = lanInterfaces().map((x) => x.address);
+    const bindList = addrs.length ? addrs : [undefined];
+    const browsers = [];
     const records = [];
     let finished = false;
     const done = () => {
       if (finished) return;
       finished = true;
-      try { browser.destroy(); } catch (_) { /* 忽略 */ }
+      for (const b of browsers) {
+        try { b.destroy(); } catch (_) { /* 忽略 */ }
+      }
       resolve(decodeMdns(records));
     };
-    browser.on('response', (packet) => {
-      for (const sec of ['answers', 'additionals']) {
-        for (const r of packet[sec] || []) records.push(r);
-      }
-    });
-    browser.on('error', done);
+    for (const addr of bindList) {
+      let browser;
+      try { browser = addr ? mdnsLib({ interface: addr }) : mdnsLib(); }
+      catch (_) { continue; }
+      browsers.push(browser);
+      browser.on('response', (packet) => {
+        for (const sec of ['answers', 'additionals']) {
+          for (const r of packet[sec] || []) records.push(r);
+        }
+      });
+      browser.on('error', () => { /* 单网卡失败不影响其他网卡 */ });
+    }
+    if (!browsers.length) { resolve([]); return; }
     const query = () => {
-      for (const type of MDNS_TYPES) {
-        try { browser.query({ questions: [{ name: type, type: 'PTR' }] }); } catch (_) { /* 忽略 */ }
+      for (const browser of browsers) {
+        for (const type of MDNS_TYPES) {
+          try { browser.query({ questions: [{ name: type, type: 'PTR' }] }); } catch (_) { /* 忽略 */ }
+        }
       }
     };
     query();
@@ -193,57 +207,74 @@ function parseSsdp(text) {
 function ssdpDiscover(timeoutMs = 3200) {
   return new Promise((resolve) => {
     const out = [];
-    let sock;
-    try { sock = dgram.createSocket({ type: 'udp4', reuseAddr: true }); } catch (_) { resolve([]); return; }
+    const addrs = lanInterfaces().map((x) => x.address);
+    const bindList = addrs.length ? addrs : [undefined];
+    const sockets = [];
     const seen = new Set();
+    let finished = false;
     const done = () => {
-      try { sock.close(); } catch (_) { /* 忽略 */ }
+      if (finished) return;
+      finished = true;
+      for (const sock of sockets) {
+        try { sock.close(); } catch (_) { /* 忽略 */ }
+      }
       resolve(out);
     };
-    sock.on('message', (msg, rinfo) => {
-      const h = parseSsdp(msg.toString('utf8'));
-      const st = (h.st || '').toLowerCase();
-      const usn = (h.usn || '').toLowerCase();
-      const server = (h.server || '').toLowerCase();
-      const loc = h.location || '';
-      const devModel = h.devmodel || '';
-      const devName = h.devname || '';
-      if (!/bambu|flashforge|creality|anycubic|snapmaker|moonraker|octoprint|printer/.test(st + usn + server + devModel + devName + loc)) {
-        return;
-      }
-      let host = rinfo.address;
-      try { if (loc) host = new URL(loc).hostname || host; } catch (_) { /* 用来源 IP */ }
-      const key = host + '|' + (devModel || st);
-      if (seen.has(key)) return;
-      seen.add(key);
-      let kind = catalog.inferBrand(usn + ' ' + server + ' ' + devName + ' ' + devModel);
-      if (/bambulab-com:device:3dprinter/.test(st + usn)) kind = 'bambu';
-      if (!kind) kind = 'unknown';
-      const rawUsn = String(h.usn || '').trim();
-      const serial = (kind === 'bambu' && /^[0-9A-Z]{12,20}$/i.test(rawUsn)) ? rawUsn : '';
-      out.push(newRecord(host, {
-        kind, name: devName || (kind === 'bambu' ? (serial ? '拓竹 ' + serial.slice(-3) : 'Bambu Lab') : host),
-        model: devModel, port: kind === 'bambu' ? 8883 : 0,
-        serial,
-        protocol: kind === 'bambu' ? 'Bambu LAN · MQTT/FTPS' : 'SSDP',
-        sources: ['ssdp'], confidence: kind === 'unknown' ? 'low' : (serial ? 'high' : 'medium'),
-        extra: { ssdp: h },
-      }));
-    });
-    sock.on('error', done);
-    sock.bind(0, () => {
-      const targets = [
-        { port: 2021, st: 'urn:bambulab-com:device:3dprinter:1', mx: 2 },
-        { port: 1990, st: 'urn:bambulab-com:device:3dprinter:1', mx: 2 },
-        { port: 1900, st: 'ssdp:all', mx: 2 },
-      ];
-      for (const t of targets) {
-        const msg = 'M-SEARCH * HTTP/1.1\r\n' +
-          `HOST: 239.255.255.250:${t.port}\r\n` +
-          'MAN: "ssdp:discover"\r\n' + `MX: ${t.mx}\r\n` + `ST: ${t.st}\r\n\r\n`;
-        try { sock.send(msg, 0, msg.length, t.port, '239.255.255.250'); } catch (_) { /* 忽略 */ }
-      }
-    });
+    const targets = [
+      { port: 2021, st: 'urn:bambulab-com:device:3dprinter:1', mx: 2 },
+      { port: 1990, st: 'urn:bambulab-com:device:3dprinter:1', mx: 2 },
+      { port: 1900, st: 'ssdp:all', mx: 2 },
+    ];
+    for (const addr of bindList) {
+      let sock;
+      try { sock = dgram.createSocket({ type: 'udp4', reuseAddr: true }); } catch (_) { continue; }
+      sockets.push(sock);
+      sock.on('message', (msg, rinfo) => {
+        const h = parseSsdp(msg.toString('utf8'));
+        const st = (h.st || '').toLowerCase();
+        const usn = (h.usn || '').toLowerCase();
+        const server = (h.server || '').toLowerCase();
+        const loc = h.location || '';
+        const devModel = h.devmodel || '';
+        const devName = h.devname || '';
+        if (!/bambu|flashforge|creality|anycubic|snapmaker|moonraker|octoprint|printer/.test(st + usn + server + devModel + devName + loc)) {
+          return;
+        }
+        let host = rinfo.address;
+        try { if (loc) host = new URL(loc).hostname || host; } catch (_) { /* 用来源 IP */ }
+        const key = host + '|' + (devModel || st);
+        if (seen.has(key)) return;
+        seen.add(key);
+        let kind = catalog.inferBrand(usn + ' ' + server + ' ' + devName + ' ' + devModel);
+        if (/bambulab-com:device:3dprinter/.test(st + usn)) kind = 'bambu';
+        if (!kind) kind = 'unknown';
+        const rawUsn = String(h.usn || '').trim();
+        const serial = (kind === 'bambu' && /^[0-9A-Z]{12,20}$/i.test(rawUsn)) ? rawUsn : '';
+        out.push(newRecord(host, {
+          kind, name: devName || (kind === 'bambu' ? (serial ? '拓竹 ' + serial.slice(-3) : 'Bambu Lab') : host),
+          model: devModel, port: kind === 'bambu' ? 8883 : 0,
+          serial,
+          protocol: kind === 'bambu' ? 'Bambu LAN · MQTT/FTPS' : 'SSDP',
+          sources: ['ssdp'], confidence: kind === 'unknown' ? 'low' : (serial ? 'high' : 'medium'),
+          extra: { ssdp: h },
+        }));
+      });
+      sock.on('error', () => { /* 单网卡失败不影响其他网卡 */ });
+      try {
+        sock.bind(0, () => {
+          if (addr) {
+            try { sock.setMulticastInterface(addr); } catch (_) { /* 忽略不支持绑定接口的平台 */ }
+          }
+          for (const t of targets) {
+            const msg = 'M-SEARCH * HTTP/1.1\r\n' +
+              `HOST: 239.255.255.250:${t.port}\r\n` +
+              'MAN: "ssdp:discover"\r\n' + `MX: ${t.mx}\r\n` + `ST: ${t.st}\r\n\r\n`;
+            try { sock.send(msg, 0, msg.length, t.port, '239.255.255.250'); } catch (_) { /* 忽略 */ }
+          }
+        });
+      } catch (_) { /* 忽略绑定失败 */ }
+    }
+    if (!sockets.length) { resolve([]); return; }
     setTimeout(done, timeoutMs);
   });
 }
@@ -335,10 +366,19 @@ async function identifyHost(host, ports, hints = {}, localAddress = '') {
     const result = r.json.result || r.json;
     const hostname = String(result.hostname || '');
     let kind = catalog.inferBrand(hintText + ' ' + hostname);
+    // mDNS 在代理/虚拟网卡环境下常失效，仅靠 hostname 可能认不出；再查一次对象列表匹配 U1 指纹
+    if (!kind || kind === 'moonraker') {
+      const objRes = await requestJson({ host, port, path: '/printer/objects/list', timeout: 1200 }).catch(() => null);
+      const objs = (objRes && objRes.json && objRes.json.result && objRes.json.result.objects) || [];
+      if (catalog.isSnapmakerU1Objects(objs)) kind = 'snapmaker';
+    }
     if (!kind) kind = 'moonraker';
+    const isLava = /^lava$/i.test(hostname.trim());
+    const friendlyName = (!hostname || isLava) ? (kind === 'snapmaker' ? 'Snapmaker U1' : 'Klipper 打印机') : hostname;
+    const friendlyModel = isLava && kind === 'snapmaker' ? 'Snapmaker U1' : hostname;
     out.push(newRecord(host, {
-      kind, name: hostname || (kind === 'snapmaker' ? 'Snapmaker U1' : 'Klipper 打印机'),
-      model: hostname, port, ports: [port], firmware: String(result.software_version || ''),
+      kind, name: friendlyName,
+      model: friendlyModel, port, ports: [port], firmware: String(result.software_version || ''),
       protocol: 'Klipper · Moonraker', sources: ['port'], confidence: 'high',
     }));
   }

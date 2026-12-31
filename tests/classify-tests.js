@@ -214,10 +214,46 @@ function makeStore(lib, settings) {
     ok('configOf 过滤非字符串 id', C.configOf({ classify: { skippedIds: ['ok', 3, null] } }).skippedIds.length === 1);
 
     // 清掉跳过名单后应重新提示
-    await s.updateSettings({ classify: { skippedIds: [] } });
+    await s.updateSettings({ classify: { skippedIds: [], skippedKeys: [] } });
     const again = await C.classifyUncategorized(s);
     ok('清空跳过后重新进入 unmatched（设置页「恢复提醒」）',
       again.unmatched.length === 3, JSON.stringify(again.unmatched));
+
+    // onlyGiven=true：点「应用」时只记录本次保留为「跳过」的行，不悄悄藏掉其他未展示模型
+    const rPartial = await C.skipUnmatched(s, ['m4'], { onlyGiven: true });
+    ok('onlyGiven=true 只记录指定跳过项',
+      rPartial.skippedIds.length === 1 && rPartial.skippedIds[0] === 'm4', JSON.stringify(rPartial));
+    const afterPartial = await C.classifyUncategorized(s);
+    ok('onlyGiven 后未展示的 m5/m6 仍保留在 unmatched',
+      afterPartial.unmatched.map((x) => x.id).sort().join(',') === 'm5,m6',
+      JSON.stringify(afterPartial.unmatched));
+
+    // 文件移目录/重扫导致 id 变化时，凭 fileName+size 指纹仍不重复弹
+    const movedStore = makeStore({
+      categories,
+      models: {
+        old1: { id: 'old1', title: 'MysteryModel', fileName: 'MysteryModel.3mf', size: 12345 },
+      },
+    }, { classify: { enabled: true, rules } });
+    await C.skipUnmatched(movedStore, ['old1']);
+    movedStore._lib().models = {
+      new1: { id: 'new1', title: 'MysteryModel', fileName: 'MysteryModel.3mf', size: 12345 },
+    };
+    const afterMove = await C.classifyUncategorized(movedStore);
+    ok('重扫/移目录换 id 后凭文件名+大小指纹不再重复弹窗',
+      afterMove.unmatched.length === 0, JSON.stringify(afterMove.unmatched));
+
+    // 已删除模型的僵尸 id 在新跳过合并时被清理，避免挤满上限
+    const deadStore = makeStore({
+      categories,
+      models: {
+        alive: { id: 'alive', title: 'AliveOnly' },
+      },
+    }, { classify: { enabled: true, rules, skippedIds: ['deleted-1', 'deleted-2'] } });
+    const cleaned = await C.skipUnmatched(deadStore, ['alive']);
+    ok('合并跳过时自动清理已删除模型的僵尸 id',
+      cleaned.skippedIds.length === 1 && cleaned.skippedIds[0] === 'alive',
+      JSON.stringify(cleaned));
   }
 
   // ---------- 8. 分类被删 ----------

@@ -185,7 +185,8 @@ const DEFAULT_SETTINGS = {
     lastRunAt: 0,
     lastRunStat: null,
     promptUnmatched: true,   // 启动时若仍有没匹配上的模型，弹窗提醒
-    skippedIds: [],          // 「全部跳过」记下的模型 id，这些不再进提醒（docs/15）
+    skippedIds: [],          // 跳过记下的模型 id，这些不再进提醒（docs/15）
+    skippedKeys: [],         // 跳过模型的文件名+大小指纹，重扫/移目录换 id 后仍不重复打扰
   },
   scan: {
     excludeDirs: [], maxDepth: 12, autoWatch: true,

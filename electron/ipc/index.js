@@ -234,8 +234,8 @@ function registerIpc(services, { getWindow = () => null } = {}) {
     categoryCreate: (p) => lib().categoryCreate(p),
     categoryUpdate: (id, p) => lib().categoryUpdate(id, p),
     // 预设词库自动分类（docs/12）：force 忽略总开关，用户显式点「立即分类」时用
-    classifyRun: () => classify.classifyUncategorized(store(), { force: true }),
-    classifySkipUnmatched: (ids) => classify.skipUnmatched(store(), ids),
+    classifyRun: (opts) => classify.classifyUncategorized(store(), { force: !(opts && opts.startup) }),
+    classifySkipUnmatched: (ids, opts) => classify.skipUnmatched(store(), ids, opts),
     classifyUndo: () => classify.undoAutoClassified(store()),
     classifyPreset: () => classify.presetRules((store().getLibrary() || {}).categories || [], ((store().getSettings() || {}).ui || {}).language),
     categoryDelete: async (id, moveTo = null) => { snap(Object.keys(store().getLibrary().models || {})); return lib().categoryDelete(id, moveTo); },
@@ -392,31 +392,47 @@ function registerIpc(services, { getWindow = () => null } = {}) {
      */
     cameraFrame: async (id) => {
       const p = services.printers.get(id);
-      if (!p) throw new Error('设备不存在');
-      // 新适配器从协议里发现了摄像头地址（OctoPrint / Moonraker / 闪铸）
-      const st = services.printers.snapshot().find((s) => s.id === id);
-      const camUrl = p.cameraUrl || (st && st.camera && (st.camera.snapshotUrl || st.camera.streamUrl)) || '';
-      if (camUrl) {
-        const r = await camera.httpFrame(camUrl);
-        if (!r.ok) throw new Error(r.error || '取摄像头画面失败');
+      if (!p) return { ok: false, error: '设备不存在' };
+      // 用户显式填的 cameraUrl 优先；协议发现的地址失败或为 WebRTC/非图片流时自动兜底到 takeCamShot
+      if (p.cameraUrl) {
+        if (camera.isNonImageStreamUrl && camera.isNonImageStreamUrl(p.cameraUrl)) {
+          return { ok: false, error: '当前摄像头地址是 WebRTC/RTSP/HLS 流，请改为 HTTP 快照或 MJPEG 地址' };
+        }
+        const r = await camera.httpFrame(p.cameraUrl);
+        if (!r.ok) return { ok: false, error: r.error || '取摄像头画面失败' };
         return { ok: true, base64: r.frames[0].toString('base64'), staleSec: 0, source: 'url', static: false, notice: '' };
       }
-      const shot = await (p.kind === 'bambu' && !camUrl
-        ? camera.liveFrame({ host: p.ip, accessCode: p.accessCode, port: p.cameraPort })
-          .then((r) => {
-            if (!r.ok) throw new Error(r.error || '取画面失败');
-            return { buf: r.frame, staleSec: 0, source: 'bambu-live', cached: !!r.cached };
-          })
-        : takeCamShot(p));
-      return {
-        ok: true,
-        base64: shot.buf.toString('base64'),
-        staleSec: shot.staleSec || 0,
-        source: shot.source || '',
-        static: !!shot.static,
-        cached: !!shot.cached,
-        notice: shot.notice || '',
-      };
+      const st = services.printers.snapshot().find((s) => s.id === id);
+      const rawAutoUrl = (st && st.camera && (st.camera.snapshotUrl || st.camera.streamUrl)) || '';
+      const autoCamUrl = (rawAutoUrl && !(camera.isNonImageStreamUrl && camera.isNonImageStreamUrl(rawAutoUrl)))
+        ? rawAutoUrl
+        : '';
+      if (autoCamUrl) {
+        const r = await camera.httpFrame(autoCamUrl);
+        if (r.ok) {
+          return { ok: true, base64: r.frames[0].toString('base64'), staleSec: 0, source: 'url', static: false, notice: '' };
+        }
+      }
+      try {
+        const shot = await (p.kind === 'bambu'
+          ? camera.liveFrame({ host: p.ip, accessCode: p.accessCode, port: p.cameraPort })
+            .then((r) => {
+              if (!r.ok) throw new Error(r.error || '取画面失败');
+              return { buf: r.frame, staleSec: 0, source: 'bambu-live', cached: !!r.cached };
+            })
+          : takeCamShot(p));
+        return {
+          ok: true,
+          base64: shot.buf.toString('base64'),
+          staleSec: shot.staleSec || 0,
+          source: shot.source || '',
+          static: !!shot.static,
+          cached: !!shot.cached,
+          notice: shot.notice || '',
+        };
+      } catch (e) {
+        return { ok: false, error: (e && e.message) || '取摄像头画面失败' };
+      }
     },
 
     printersDiscover: (opts) => services.printersDiscover(opts),

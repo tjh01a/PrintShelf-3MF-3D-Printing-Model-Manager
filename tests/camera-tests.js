@@ -13,6 +13,7 @@
 const http = require('http');
 const {
   firstJpeg, httpFrame, snapmakerFrame, resolveUrl, snapmakerLiveFrame,
+  isNonImageStreamUrl, isDirectMjpegUrl, webcamSnapshotCandidates, pickSnapshotWebcam,
 } = require('../src/core/camera-http');
 
 let pass = 0, fail = 0;
@@ -75,6 +76,28 @@ function startServer() {
     resolveUrl('/webcam/?action=snapshot', '192.168.0.9') === 'http://192.168.0.9:7125/webcam/?action=snapshot');
   ok('resolveUrl 绝对地址原样返回',
     resolveUrl('http://10.0.0.2:8080/a.jpg', '192.168.0.9') === 'http://10.0.0.2:8080/a.jpg');
+  ok('isNonImageStreamUrl 拒绝 WebRTC / HLS / 屏幕 / RTSP 地址',
+    isNonImageStreamUrl('http://192.168.0.109:7125/webcam/webrtc')
+    && isNonImageStreamUrl('/webcam/whep')
+    && isNonImageStreamUrl('http://10.0.0.2/live.m3u8')
+    && isNonImageStreamUrl('/screen/')
+    && !isNonImageStreamUrl('http://192.168.0.109/webcam/?action=snapshot'));
+  ok('isDirectMjpegUrl 仅放行真实 MJPEG 流，拒绝 WebRTC',
+    isDirectMjpegUrl('http://192.168.0.109/webcam/?action=stream')
+    && isDirectMjpegUrl('http://192.168.0.109/stream.mjpg')
+    && !isDirectMjpegUrl('http://192.168.0.109:7125/webcam/webrtc'));
+  const webrtcOnly = { enabled: true, stream_url: '/webcam/webrtc', snapshot_url: '' };
+  const webrtcCands = webcamSnapshotCandidates(webrtcOnly, '192.168.0.109', 7125);
+  ok('仅配置 /webcam/webrtc 时自动排除 webrtc 并回退到 80/7125/4408 快照地址',
+    webrtcCands.every((u) => !/webrtc/i.test(u))
+    && webrtcCands.includes('http://192.168.0.109/webcam/?action=snapshot'));
+  ok('pickSnapshotWebcam 跳过禁用项与 /screen/，优先可用快照',
+    pickSnapshotWebcam([
+      { enabled: false, snapshot_url: '/ok.jpg' },
+      { enabled: true, snapshot_url: '/screen/' },
+      { enabled: true, stream_url: '/webcam/webrtc' },
+      { enabled: true, snapshot_url: '/webcam/?action=snapshot' },
+    ]).snapshot_url === '/webcam/?action=snapshot');
 
   const { server, port } = await startServer();
   const base = 'http://127.0.0.1:' + port;

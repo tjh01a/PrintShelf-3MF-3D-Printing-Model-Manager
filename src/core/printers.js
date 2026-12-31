@@ -153,6 +153,18 @@ class PrinterService extends EventEmitter {
     const cur = list.find((p) => p.id === id);
     if (!cur) throw new Error('找不到这台打印机');
     const before = { ...cur };
+    let kindChanged = false;
+    if ('kind' in patch && patch.kind != null) {
+      const k = catalog.normalizeKind(patch.kind);
+      if (!catalog.BRANDS[k]) throw new Error('未知的打印机类型：' + patch.kind);
+      if (k !== cur.kind) {
+        cur.kind = k;
+        kindChanged = true;
+        if (!('adapter' in patch) || !patch.adapter) {
+          cur.adapter = catalog.BRANDS[k].adapter || '';
+        }
+      }
+    }
     for (const k of ['name', 'brandLabel', 'ip', 'serial', 'accessCode', 'model', 'cameraUrl', 'adapter']) {
       if (k in patch && patch[k] != null) cur[k] = String(patch[k]).trim();
     }
@@ -166,11 +178,27 @@ class PrinterService extends EventEmitter {
     await this._write(list);
     // 只有连接参数真的变了才断开重连：改个名字 / 换个品牌显示名不应该把正在打印的
     // MQTT 或 Moonraker 连接掐掉，否则用户改完名字会看到设备闪一下「连接中」。
-    const connKeys = ['ip', 'port', 'serial', 'accessCode', 'adapter', 'mode', 'enabled'];
-    const connChanged = connKeys.some((k) => k in patch && patch[k] !== undefined &&
+    const connKeys = ['kind', 'ip', 'port', 'serial', 'accessCode', 'adapter', 'mode', 'enabled'];
+    const connChanged = kindChanged || connKeys.some((k) => k in patch && patch[k] !== undefined &&
       String(patch[k]).trim() !== String(before[k] ?? '').trim());
     if (connChanged) {
       this._dropConnection(id);
+      if (kindChanged) {
+        const cached = this._cache.get(id);
+        if (cached) {
+          const brand = catalog.brandOf(cur.kind);
+          const beta = catalog.isBeta(cur.kind);
+          cached.kind = cur.kind;
+          cached.brand = cur.kind;
+          cached.brandLabel = this._brandLabelOf(cur);
+          cached.adapter = cur.adapter || (brand ? brand.adapter : cur.kind);
+          cached.beta = beta;
+          cached.betaNote = beta ? catalog.BETA_NOTE : '';
+          cached.capabilities = catalog.capabilitiesOf(cur.kind);
+          this._cache.set(id, cached);
+          this.emit('update', cached);
+        }
+      }
     } else {
       // 连接没动，但缓存里的名字/品牌名要立刻跟着改，左侧卡片和右侧标题才不会各说各的
       const cached = this._cache.get(id);
@@ -346,6 +374,17 @@ class PrinterService extends EventEmitter {
     try {
       const st = await a.getStatus();
       this._adapterFail.delete(p.id);
+      // 历史误识别为通用 Klipper 的快造 U1：一旦读到 lava 或四头对象指纹，自动无感升级回快造
+      if (p.kind === 'moonraker' && (a.isSnapmakerU1 || catalog.inferBrand(a.modelName || st.model || '') === 'snapmaker')) {
+        const upgraded = await this._maybeUpgradeToSnapmaker(p, {
+          hostname: a.modelName || st.model || '',
+          isSnapmakerU1: !!a.isSnapmakerU1,
+        });
+        if (upgraded && upgraded.kind === 'snapmaker') {
+          await this._pollMoonraker(upgraded);
+          return;
+        }
+      }
       st.name = p.name || st.name;
       st.brandLabel = this._brandLabelOf(p);
       st.ip = p.ip;
@@ -360,6 +399,27 @@ class PrinterService extends EventEmitter {
         this._cache.set(p.id, off);
         this.emit('update', off);
       }
+    }
+  }
+
+  /** 自动将误识别为 moonraker 的快造 U1 升级为 snapmaker（绝不反向降级）。 */
+  async _maybeUpgradeToSnapmaker(p, hint = {}) {
+    if (!p || p.kind !== 'moonraker') return p;
+    const isU1 = !!hint.isSnapmakerU1 || catalog.inferBrand(hint.hostname || hint.model || '') === 'snapmaker';
+    if (!isU1) return p;
+    const patch = { kind: 'snapmaker', adapter: 'moonraker' };
+    const curName = String(p.name || '').trim();
+    if (!curName || /^(klipper\s*打印机|lava|moonraker)$/i.test(curName)) {
+      patch.name = 'Snapmaker U1';
+    }
+    const curModel = String(p.model || '').trim();
+    if (!curModel || /^lava$/i.test(curModel)) {
+      patch.model = 'Snapmaker U1';
+    }
+    try {
+      return await this.update(p.id, patch);
+    } catch (_) {
+      return p;
     }
   }
 
@@ -1355,8 +1415,17 @@ class PrinterService extends EventEmitter {
     const savedList = this.list();
     const known = new Set(savedList.map((p) => p.ip));
 
-    // 先为发现到的拓竹补全本机 Bambu Studio / OrcaSlicer 访问码，并自动修正已保存设备的漂移 IP
+    // 先为发现到的拓竹补全本机 Bambu Studio / OrcaSlicer 访问码，并自动修正已保存设备的漂移 IP / 误识别的快造 U1
     for (const d of list) {
+      if (d.kind === 'snapmaker') {
+        const sameIpMoon = savedList.find((p) => p.kind === 'moonraker' && p.ip === d.host);
+        if (sameIpMoon) {
+          await this._maybeUpgradeToSnapmaker(sameIpMoon, {
+            hostname: d.model || d.name || '',
+            isSnapmakerU1: true,
+          });
+        }
+      }
       if (d.kind === 'bambu' && d.serial) {
         const code = this._bambuAccessCode(d.serial) || d.accessCode || '';
         if (code) {

@@ -69,6 +69,9 @@ let camBusy = false;
 let camOwner = '';
 let camLooping = false;
 let camLast = null;
+const camFailedStreams = new Map(); // `${id}|${url}` -> 失败冷却截止时间戳(ms)
+const CAM_STREAM_FAIL_TTL_MS = 60000;
+const NON_IMAGE_STREAM_RE = /(?:\/webrtc(?:[/?#]|$)|\/whep(?:[/?#]|$)|\/whip(?:[/?#]|$)|\.m3u8(?:[?#]|$)|\/hls(?:[/?#]|$)|\/embed(?:[/?#]|$)|iframe|^rtsps?:|\.flv(?:[?#]|$)|\/screen\/)/i;
 let camStats = { starts: 0, frames: 0, shown: 0, lastMs: 0 };
 let camPaused = false;
 let camRotate = 0;
@@ -1170,14 +1173,32 @@ async function loadMiniChart(id) {
   } catch (_) {}
 }
 
-/** 识别 MJPEG / 持续流地址：这类地址交给 <img> 自己持续解码，不再逐帧轮询 */
+/** 识别 MJPEG / 持续流地址：这类地址交给 <img> 自己持续解码，不再逐帧轮询；跳过 WebRTC/HLS/屏幕等非图片流 */
 function cameraStreamOf(p, st) {
   const cam = st && st.camera;
-  if (cam && cam.kind !== 'frame' && cam.streamUrl) return String(cam.streamUrl);
+  const candidates = [];
+  if (cam && cam.kind !== 'frame' && cam.streamUrl) candidates.push(String(cam.streamUrl));
   const raw = String((cam && (cam.streamUrl || cam.snapshotUrl)) || (p && p.cameraUrl) || '');
-  if (!raw) return '';
-  return /(?:\.mjpe?g(?:$|[?#])|action=stream|[?&]stream(?:=|&|$)|multipart|x-mixed-replace)/i.test(raw)
-    || /\/stream(?:[/?#]|$)/i.test(raw) ? raw : '';
+  if (raw) candidates.push(raw);
+  const now = Date.now();
+  const pid = (p && p.id) || '';
+  for (const cand of candidates) {
+    if (!cand || NON_IMAGE_STREAM_RE.test(cand)) continue;
+    const isStream = /(?:\.mjpe?g(?:$|[?#])|action=stream|[?&]stream(?:=|&|$)|multipart|x-mixed-replace)/i.test(cand)
+      || /\/stream(?:[/?#]|$)/i.test(cand);
+    if (!isStream) continue;
+    if (pid && (camFailedStreams.get(pid + '|' + cand) || 0) > now) continue;
+    return cand;
+  }
+  return '';
+}
+
+function clearCamFailures(id) {
+  if (!id) { camFailedStreams.clear(); return; }
+  const prefix = id + '|';
+  for (const k of Array.from(camFailedStreams.keys())) {
+    if (k.startsWith(prefix)) camFailedStreams.delete(k);
+  }
 }
 
 function setCameraTag(box, text) {
@@ -1233,10 +1254,15 @@ async function loadCamera(pArg) {
     cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
     return null;
   }
-  // RTSP/FLV 浏览器 <img> 不能直接播，明确说明，避免只显示一张破图。
+  // RTSP/FLV/WebRTC/HLS 浏览器 <img> 不能直接播；若没有兜底取帧方式则明确说明
   const camKind = String((st && st.camera && st.camera.kind) || '').toLowerCase();
-  if (url && (camKind === 'rtsp' || camKind === 'flv' || /^rtsps?:|\.flv($|\?)/i.test(url))) {
-    cameraEmpty(box, '这台机器的画面是 RTSP/FLV，浏览器不能直接内嵌<br>请在添加设备时填写 HTTP 快照 / MJPEG 地址');
+  const explicitNonImage = !!(p.cameraUrl && (camKind === 'rtsp' || camKind === 'flv' || NON_IMAGE_STREAM_RE.test(p.cameraUrl)));
+  if (explicitNonImage) {
+    cameraEmpty(box, '当前摄像头地址是 WebRTC/RTSP/HLS 等非图片流，浏览器不能直接内嵌<br>请在编辑设备时改为 HTTP 快照 / MJPEG 地址');
+    return null;
+  }
+  if (!mayFrame && url && (camKind === 'rtsp' || camKind === 'flv' || NON_IMAGE_STREAM_RE.test(url))) {
+    cameraEmpty(box, '这台机器的画面是 WebRTC/RTSP/FLV，浏览器不能直接内嵌<br>请在添加设备时填写 HTTP 快照 / MJPEG 地址');
     return null;
   }
 
@@ -1248,6 +1274,14 @@ async function loadCamera(pArg) {
     img.onload = () => { box.classList.remove('is-empty'); };
     img.onerror = () => {
       if (selectedId !== p.id) return;
+      camFailedStreams.set(p.id + '|' + streamUrl, Date.now() + CAM_STREAM_FAIL_TTL_MS);
+      if (mayFrame) {
+        // 标记该流地址暂不可用，立刻切到主进程快照/兜底通道，不再死循环重试
+        setTimeout(() => {
+          if (hub && !hub.hidden && selectedId === p.id) startCameraLoop(true);
+        }, 100);
+        return;
+      }
       cameraEmpty(box, '摄像头流连接失败<br>' + escapeHtml(streamUrl));
       setTimeout(() => {
         if (hub && !hub.hidden && selectedId === p.id) startCameraLoop(true);
@@ -1257,8 +1291,9 @@ async function loadCamera(pArg) {
     return null;
   }
 
-  // 2) 普通快照：1.5 秒一刷，比原来的 10 秒跟手
-  if (url && /\.(jpg|jpeg|png)(\?|$)/i.test(url)) {
+  // 2) 普通快照：1.5 秒一刷，比原来的 10 秒跟手；失败时若机型支持兜底取帧则继续走 step 3
+  if (url && !NON_IMAGE_STREAM_RE.test(url) && /\.(jpg|jpeg|png)(\?|$)/i.test(url)
+      && (camFailedStreams.get(p.id + '|' + url) || 0) <= Date.now()) {
     const bust = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
     const img = ensureCameraImg(box, 'CAM');
     const ok = await new Promise((resolve) => {
@@ -1268,11 +1303,14 @@ async function loadCamera(pArg) {
     });
     if (selectedId !== p.id) return null;
     if (ok) return 1500;
-    cameraEmpty(box, '摄像头地址无法访问<br>' + escapeHtml(url));
-    return 5000;
+    camFailedStreams.set(p.id + '|' + url, Date.now() + CAM_STREAM_FAIL_TTL_MS);
+    if (!mayFrame) {
+      cameraEmpty(box, '摄像头地址无法访问<br>' + escapeHtml(url));
+      return 5000;
+    }
   }
 
-  // 3) 机型自带帧流（拓竹 TCP 6000 / 快造主动抓拍）
+  // 3) 机型自带帧流（拓竹 TCP 6000 / 快造主动抓拍 / 主进程 HTTP 兜底）
   if (!mayFrame) {
     cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
     return null;
@@ -1298,11 +1336,17 @@ async function loadCamera(pArg) {
       // 直播缓存命中时不用急着再问；新帧回来稍等一下再取，避免每 250ms 搬一次 base64。
       return shot.cached ? 800 : (p.kind === 'snapmaker' ? 1200 : 500);
     }
-    cameraEmpty(box, '已连接，但暂时取不到画面<br>可在添加设备时填写摄像头地址');
+    const reason = String((shot && shot.error) || '').trim();
+    cameraEmpty(box, reason
+      ? (escapeHtml(reason) + '<br>可在编辑设备时填写 HTTP 快照 / MJPEG 地址')
+      : '已连接，但暂时取不到画面<br>可在添加设备时填写摄像头地址');
     return 5000;
-  } catch (_) {
+  } catch (e) {
     if (selectedId !== p.id) return null;
-    cameraEmpty(box, '这台设备没有可用的取帧方式<br>可填写 MJPEG / 快照地址');
+    const reason = String((e && e.message) || '').trim();
+    cameraEmpty(box, reason
+      ? (escapeHtml(reason) + '<br>可填写 MJPEG / 快照地址')
+      : '这台设备没有可用的取帧方式<br>可填写 MJPEG / 快照地址');
     return 5000;
   } finally {
     camBusy = false;
@@ -1797,6 +1841,7 @@ async function tidyDevices() {
   const removeList = devices.filter((p) => isOffline(p) && !foundIps.has(String((p && p.ip) || '').trim()));
 
   if (!addList.length && !removeList.length) {
+    await refreshAll();
     emitToast('info', needManual.length
       ? ('没有可直接添加的设备；' + needManual.length + ' 台需要手填访问码，请点「连接」')
       : '没有需要添加或移除的设备');
@@ -1927,11 +1972,14 @@ async function saveModal() {
       cameraUrl: modal.cam.trim(),
     };
     if (modal.editId) {
-      await api.printerUpdate(modal.editId, patch);
+      const editId = modal.editId;
+      await api.printerUpdate(editId, patch);
+      clearCamFailures(editId);
       modal = null;
       emitToast('success', '已更新设备配置');
       await refreshAll();
       paint();
+      startCameraLoop(true);
       return;
     }
     await api.printerAdd({ ...patch, model: '' });
@@ -2259,7 +2307,7 @@ function onClick(e) {
     return;
   }
   if (act === 'refresh') return void refreshAll();
-  if (act === 'refresh-one') return void refreshAll();
+  if (act === 'refresh-one') { clearCamFailures(selectedId); startCameraLoop(true); return void refreshAll(); }
   if (act === 'select') {
     selectedId = t.getAttribute('data-id');
     camLast = null;

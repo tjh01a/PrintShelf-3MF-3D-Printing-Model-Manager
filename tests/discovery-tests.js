@@ -119,5 +119,13 @@ ok('排除 TUN/VPN 虚拟网段（198.18.0.x）与虚拟网卡，避免误报 25
   assert.strictEqual(isVirtualAdapterName('WLAN'), false);
 });
 
+ok('快造 U1 主机名 lava 与四头对象指纹可准确识别为 snapmaker（非 BETA）', () => {
+  assert.strictEqual(catalog.inferBrand('lava'), 'snapmaker');
+  assert.strictEqual(catalog.inferBrand('Klipper / Moonraker · lava'), 'snapmaker');
+  assert.strictEqual(catalog.isSnapmakerU1Objects(['filament_detect', 'print_task_config', 'extruder']), true);
+  assert.strictEqual(catalog.isSnapmakerU1Objects(['extruder', 'extruder1', 'extruder2', 'extruder3', 'led cavity_led']), true);
+  assert.strictEqual(catalog.isSnapmakerU1Objects(['extruder', 'heater_bed', 'print_stats']), false);
+});
+
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);

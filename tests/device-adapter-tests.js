@@ -174,6 +174,40 @@ function serve(routes) {
   });
   mk.server.close();
 
+  const u1Mk = await serve({
+    '/server/info': { result: { hostname: 'lava', software_version: 'v0.12.0' } },
+    '/printer/info': { result: { hostname: 'lava', software_version: 'v0.12.0' } },
+    '/server/webcams/list': { result: { webcams: [
+      { enabled: true, name: 'screen', snapshot_url: '/screen/', stream_url: '/screen/' },
+      { enabled: true, name: 'main', stream_url: '/webcam/webrtc', snapshot_url: '' },
+    ] } },
+    '/printer/objects/list': { result: { objects: ['extruder', 'extruder1', 'extruder2', 'extruder3', 'filament_detect', 'print_task_config'] } },
+  });
+  await okAsync('MoonrakerAdapter 识别 lava 为快造 U1 且跳过 /screen/ 与 /webcam/webrtc', async () => {
+    const a = new MoonrakerAdapter({ id: 'mk-u1', kind: 'moonraker', ip: '127.0.0.1', port: u1Mk.port });
+    const info = await a.connect();
+    assert.strictEqual(info.isSnapmakerU1, true);
+    assert.strictEqual(a.camera, null);
+  });
+  u1Mk.server.close();
+
+  const mjpgMk = await serve({
+    '/server/info': { result: { hostname: 'voron', software_version: 'v0.12.0' } },
+    '/printer/info': { result: { hostname: 'voron', software_version: 'v0.12.0' } },
+    '/server/webcams/list': { result: { webcams: [
+      { enabled: true, name: 'cam', stream_url: '/webcam/?action=stream', snapshot_url: '/webcam/?action=snapshot' },
+    ] } },
+    '/printer/objects/list': { result: { objects: ['extruder', 'heater_bed', 'print_stats'] } },
+  });
+  await okAsync('MoonrakerAdapter 将相对 /webcam/ 路径解析到 nginx 80 端口', async () => {
+    const a = new MoonrakerAdapter({ id: 'mk-mjpg', kind: 'moonraker', ip: '127.0.0.1', port: mjpgMk.port });
+    await a.connect();
+    assert.strictEqual(a.camera.streamUrl, 'http://127.0.0.1/webcam/?action=stream');
+    assert.strictEqual(a.camera.snapshotUrl, 'http://127.0.0.1/webcam/?action=snapshot');
+    assert.strictEqual(a.camera.kind, 'stream');
+  });
+  mjpgMk.server.close();
+
   console.log('\n[4] OctoPrint / Anycubic Kobra 2 兼容口');
   const op = await serve({
     '/api/version': { text: 'OctoPrint 1.9.3', server: '1.9.3' },

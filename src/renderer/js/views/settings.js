@@ -1094,7 +1094,7 @@ async function resetSkipped() {
     });
   } catch (_) { return; }
   if (!ok) return;
-  const r = await updateSettings({ classify: { skippedIds: [] } });
+  const r = await updateSettings({ classify: { skippedIds: [], skippedKeys: [] } });
   if (r) { emitToast('success', tr('已恢复分类提醒')); await refreshSettings(); }
 }
 

@@ -412,6 +412,32 @@ async function testControlsAndSafety() {
   ok('reorder 按给定顺序重排且不丢设备',
     r.ok === true && ids[0] === 'a2' && ids[1] === 'a1' && ids[2] === 'a3',
     JSON.stringify(ids));
+
+  // ---- update 支持修改 kind（修复误判为 Klipper 后编辑切回快造无效的问题）----
+  const store4 = fakeStore({
+    printers: [{ id: 'm4', kind: 'moonraker', adapter: 'moonraker', name: 'Klipper 打印机', ip: '192.168.0.109', port: 7125, enabled: true }],
+  });
+  const ps4 = new PrinterService({ store: store4 });
+  let dropped4 = 0;
+  const origDrop4 = ps4._dropConnection.bind(ps4);
+  ps4._dropConnection = (id) => { dropped4++; return origDrop4(id); };
+  await ps4.update('m4', { kind: 'snapmaker' });
+  const saved4 = ps4.list().find((p) => p.id === 'm4');
+  ok('update 允许修改 kind 并触发重连',
+    saved4 && saved4.kind === 'snapmaker' && saved4.adapter === 'moonraker' && dropped4 === 1,
+    JSON.stringify([saved4 && saved4.kind, dropped4]));
+
+  // ---- 自动升级：误识别为 moonraker 的 lava/U1 升级为 snapmaker，且不反向降级 ----
+  const store5 = fakeStore({
+    printers: [{ id: 'm5', kind: 'moonraker', adapter: 'moonraker', name: 'Klipper 打印机', model: 'lava', ip: '192.168.0.109', port: 7125, enabled: true }],
+  });
+  const ps5 = new PrinterService({ store: store5 });
+  const up5 = await ps5._maybeUpgradeToSnapmaker(ps5.get('m5'), { hostname: 'lava' });
+  ok('moonraker + hostname=lava 自动升级为 snapmaker',
+    up5.kind === 'snapmaker' && up5.name === 'Snapmaker U1' && up5.model === 'Snapmaker U1',
+    JSON.stringify(up5));
+  const noDown = await ps5._maybeUpgradeToSnapmaker(up5, { hostname: 'generic-klipper' });
+  ok('已为 snapmaker 的设备不会被反向降级', noDown.kind === 'snapmaker');
 }
 
 // ============================================================ 主流程
