@@ -29,6 +29,7 @@ const METHODS = [
   'printerTest', 'printerAction', 'printerSetTemp', 'printerSetSpeed', 'printerSetFan', 'printerSetLight',
   'printerMotion', 'printerEmergencyStop', 'printerFiles', 'printerStartFile', 'printerKlipperAction', 'printerProbeScreen',
   'printerSendJob', 'printerPickFile', 'printersDiscover', 'cameraFrame', 'cameraSnapshotSave',
+  'ffmpegStatus', 'ffmpegDownload',
   'monitorHistory', 'monitorChart', 'monitorLatest', 'monitorStatus', 'monitorClear', 'notifyTest',
   'filamentsList', 'filamentCreate', 'filamentUpdate', 'filamentRemove', 'filamentSetDefault',
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
@@ -230,6 +231,11 @@ on('img:progress', () => {});   // 索引进度：目前没有常驻 UI，订阅
 on('update:progress', (p) => {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shelf:updateprogress', { detail: p || {} }));
+  }
+});
+on('ffmpeg:progress', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ffmpeg:progress', { detail: p || {} }));
   }
 });
 

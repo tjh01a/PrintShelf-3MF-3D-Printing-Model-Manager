@@ -12,6 +12,8 @@ const classify = require('../../src/core/classify');
 const { cnMakerWorldUrl, resolveRecordSource } = require('../../src/core/source-urls');
 const { safeWebUrl, trustedSourceUrl } = require('../../src/core/safe-url');
 const camera = require('../../src/core/camera');
+const ffmpeg = require('../../src/core/ffmpeg');
+const cameraRtsp = require('../../src/core/camera-rtsp');
 
 /**
  * IPC 错误统一中文包装：core 层抛出的原始错误常是英文（ENOENT / ECONNREFUSED /
@@ -414,13 +416,60 @@ function registerIpc(services, { getWindow = () => null } = {}) {
         }
       }
       try {
-        const shot = await (p.kind === 'bambu'
-          ? camera.liveFrame({ host: p.ip, accessCode: p.accessCode, port: p.cameraPort })
-            .then((r) => {
-              if (!r.ok) throw new Error(r.error || '取画面失败');
-              return { buf: r.frame, staleSec: 0, source: 'bambu-live', cached: !!r.cached };
-            })
-          : takeCamShot(p));
+        if (p.kind === 'bambu') {
+          const tryRtsp = async () => {
+            const ff = ffmpeg.findFfmpeg();
+            if (!ff.available) {
+              return {
+                ok: false,
+                needFfmpeg: true,
+                rtsp: true,
+                error: '该拓竹机型（H2D / X1 / X2D 等）使用 RTSPS 322 视频流，需下载 ffmpeg 解码器后即可观看',
+              };
+            }
+            const r = await cameraRtsp.rtspLiveFrame({
+              host: p.ip,
+              accessCode: p.accessCode,
+              port: p.rtspPort || 322,
+              ffmpegPath: ff.path,
+            });
+            if (!r.ok) return { ok: false, error: r.error || 'RTSPS 取画面失败', rtsp: true };
+            return {
+              ok: true,
+              base64: r.frame.toString('base64'),
+              staleSec: 0,
+              source: 'bambu-rtsp',
+              static: false,
+              cached: !!r.cached,
+              notice: '',
+            };
+          };
+
+          if (ffmpeg.isRtspBambuModel(p)) {
+            return await tryRtsp();
+          }
+          const r6000 = await camera.liveFrame({ host: p.ip, accessCode: p.accessCode, port: p.cameraPort });
+          if (r6000.ok) {
+            return {
+              ok: true,
+              base64: r6000.frame.toString('base64'),
+              staleSec: 0,
+              source: 'bambu-live',
+              static: false,
+              cached: !!r6000.cached,
+              notice: '',
+            };
+          }
+          const errMsg = String(r6000.error || '');
+          // 6000 端口未开放或等待超时（H2D/X1 常见），自动回退检测 RTSPS 322 通道
+          if (/未开放|ECONNREFUSED|超时|不支持/i.test(errMsg)) {
+            const rtspRes = await tryRtsp();
+            if (rtspRes.ok || rtspRes.needFfmpeg) return rtspRes;
+            return { ok: false, error: rtspRes.error || errMsg || '取画面失败' };
+          }
+          return { ok: false, error: errMsg || '取画面失败' };
+        }
+        const shot = await takeCamShot(p);
         return {
           ok: true,
           base64: shot.buf.toString('base64'),
@@ -434,6 +483,16 @@ function registerIpc(services, { getWindow = () => null } = {}) {
         return { ok: false, error: (e && e.message) || '取摄像头画面失败' };
       }
     },
+
+    ffmpegStatus: () => ({ ...ffmpeg.findFfmpeg(), downloading: ffmpeg.isDownloading() }),
+    ffmpegDownload: () => ffmpeg.downloadFfmpeg({
+      onProgress: (p) => {
+        const w = win();
+        if (w && !w.isDestroyed()) {
+          try { w.webContents.send('ffmpeg:progress', p); } catch (_) {}
+        }
+      },
+    }),
 
     printersDiscover: (opts) => services.printersDiscover(opts),
     cameraSnapshotSave: async ({ dataUrl, name } = {}) => {

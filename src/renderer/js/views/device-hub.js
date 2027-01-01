@@ -69,6 +69,7 @@ let camBusy = false;
 let camOwner = '';
 let camLooping = false;
 let camLast = null;
+const ffmpegState = { downloading: false, phase: '', percent: 0, message: '' };
 const camFailedStreams = new Map(); // `${id}|${url}` -> 失败冷却截止时间戳(ms)
 const CAM_STREAM_FAIL_TTL_MS = 60000;
 const NON_IMAGE_STREAM_RE = /(?:\/webrtc(?:[/?#]|$)|\/whep(?:[/?#]|$)|\/whip(?:[/?#]|$)|\.m3u8(?:[?#]|$)|\/hls(?:[/?#]|$)|\/embed(?:[/?#]|$)|iframe|^rtsps?:|\.flv(?:[?#]|$)|\/screen\/)/i;
@@ -1236,6 +1237,62 @@ function cameraEmpty(box, html) {
     icon('image') + '<span>' + html + '</span></div>';
 }
 
+function renderNeedFfmpeg(box) {
+  if (!box) return;
+  box.classList.add('is-empty');
+  if (ffmpegState.downloading) {
+    const pct = Math.max(0, Math.min(100, Number(ffmpegState.percent) || 0));
+    const label = ffmpegState.phase === 'extracting'
+      ? '正在解压并安装 ffmpeg…'
+      : ('正在下载解码器 (ffmpeg)… ' + (pct ? pct + '%' : '连接中'));
+    box.innerHTML = '<span class="dh-camera-tag">RTSPS</span>' +
+      '<div class="dh-camera-empty" style="gap:10px;max-width:300px">' +
+      '<span>' + escapeHtml(label) + '</span>' +
+      '<div style="width:100%;height:6px;border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden">' +
+      '<div style="width:' + Math.max(6, pct) + '%;height:100%;background:#3b82f6;transition:width 180ms ease"></div></div>' +
+      '<small style="opacity:.7;font-size:11px">仅下载一次，保存在本地数据目录，不影响安装包体积</small>' +
+      '</div>';
+    return;
+  }
+  const errLine = ffmpegState.phase === 'error' && ffmpegState.message
+    ? '<small style="color:#f87171;font-size:11px">' + escapeHtml(ffmpegState.message) + '</small>'
+    : '';
+  box.innerHTML = '<span class="dh-camera-tag">RTSPS</span>' +
+    '<div class="dh-camera-empty" style="gap:10px;max-width:320px">' +
+    icon('image') +
+    '<span>检测到 H2D / X1 / X2D 等机型（RTSPS 322）<br>安装可选解码器后即可观看实时画面</span>' +
+    errLine +
+    '<button type="button" class="dh-btn primary" data-act="download-ffmpeg" style="margin-top:2px">' +
+    (ffmpegState.phase === 'error' ? '重试下载 ffmpeg' : '下载解码器 (ffmpeg)') +
+    '</button>' +
+    '<small style="opacity:.68;font-size:11px">同时请在打印机上开启「局域网模式」（部分固件需开启开发者模式）</small>' +
+    '</div>';
+}
+
+async function startFfmpegDownload() {
+  if (ffmpegState.downloading) return;
+  ffmpegState.downloading = true;
+  ffmpegState.phase = 'downloading';
+  ffmpegState.percent = 0;
+  ffmpegState.message = '';
+  const box = hub && hub.querySelector('#dh-camera');
+  if (box) renderNeedFfmpeg(box);
+  try {
+    await api.ffmpegDownload();
+    ffmpegState.downloading = false;
+    ffmpegState.phase = 'done';
+    ffmpegState.percent = 100;
+    emitToast('success', 'ffmpeg 解码器安装完成，正在连接摄像头…');
+    startCameraLoop(true);
+  } catch (e) {
+    ffmpegState.downloading = false;
+    ffmpegState.phase = 'error';
+    ffmpegState.message = (e && e.message) || '下载失败，请检查网络后重试';
+    const b2 = hub && hub.querySelector('#dh-camera');
+    if (b2) renderNeedFfmpeg(b2);
+  }
+}
+
 /**
  * 取一帧 / 接上流。返回值是下一次请求的延迟（ms）；返回 null 表示不再轮询。
  * 拓竹机内帧流原生约 2.8–3 秒/帧，上一版固定 10 秒才拉一次，白白放大了卡顿；
@@ -1315,6 +1372,10 @@ async function loadCamera(pArg) {
     cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
     return null;
   }
+  if (ffmpegState.downloading && p.kind === 'bambu') {
+    renderNeedFfmpeg(box);
+    return null;
+  }
   if (camBusy && camOwner === p.id) return 300;
   camBusy = true;
   camOwner = p.id;
@@ -1325,7 +1386,8 @@ async function loadCamera(pArg) {
     if (selectedId !== p.id) return null;
     if (shot && shot.ok && shot.base64) {
       if (!shot.cached) camStats.frames++;
-      const tag = 'CAM' + (shot.staleSec ? ' · ' + Math.round(shot.staleSec) + 's 前' : '');
+      const isRtsp = shot.source === 'bambu-rtsp';
+      const tag = (isRtsp ? 'RTSPS' : 'CAM') + (shot.staleSec ? ' · ' + Math.round(shot.staleSec) + 's 前' : '');
       const img = ensureCameraImg(box, tag);
       img.onload = () => { box.classList.remove('is-empty'); };
       const src = 'data:image/jpeg;base64,' + shot.base64;
@@ -1333,8 +1395,13 @@ async function loadCamera(pArg) {
       if (img.src !== src) { img.src = src; camStats.shown++; }
       const lb = camFullscreen ? hub.querySelector('#dh-lightbox-img') : null;
       if (lb && lb.src !== src) lb.src = src;
-      // 直播缓存命中时不用急着再问；新帧回来稍等一下再取，避免每 250ms 搬一次 base64。
+      // 直播缓存命中时不用急着再问；RTSPS 约 3 fps 刷新，A1/P1 保持 500~800ms。
+      if (isRtsp) return shot.cached ? 350 : 300;
       return shot.cached ? 800 : (p.kind === 'snapmaker' ? 1200 : 500);
+    }
+    if (shot && shot.needFfmpeg) {
+      renderNeedFfmpeg(box);
+      return null;
     }
     const reason = String((shot && shot.error) || '').trim();
     cameraEmpty(box, reason
@@ -2374,6 +2441,7 @@ function onClick(e) {
   if (act === 'cam-mirror') { camMirror = !camMirror; applyCameraTransform(); paint(); return; }
   if (act === 'cam-snap') return void saveCamSnapshot();
   if (act === 'cam-full') { camFullscreen = true; paint(); return; }
+  if (act === 'download-ffmpeg') return void startFfmpegDownload();
   if (act === 'cam-full-close') {
     if (e.target === t || t.tagName === 'BUTTON') { camFullscreen = false; paint(); }
     return;
@@ -2578,6 +2646,27 @@ export function mountDeviceHub() {
   window.addEventListener('pointercancel', () => { speedDragging = false; endCardDrag(); });
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
+  window.addEventListener('ffmpeg:progress', (e) => {
+    const p = (e && e.detail) || {};
+    if (p.phase === 'downloading' || p.phase === 'extracting') {
+      ffmpegState.downloading = true;
+      ffmpegState.phase = p.phase;
+      ffmpegState.percent = Number(p.percent) || 0;
+      ffmpegState.message = '';
+      const box = hub && !hub.hidden && hub.querySelector('#dh-camera');
+      if (box) renderNeedFfmpeg(box);
+    } else if (p.phase === 'done') {
+      ffmpegState.downloading = false;
+      ffmpegState.phase = 'done';
+      ffmpegState.percent = 100;
+    } else if (p.phase === 'error') {
+      ffmpegState.downloading = false;
+      ffmpegState.phase = 'error';
+      ffmpegState.message = p.message || '下载失败';
+      const box = hub && !hub.hidden && hub.querySelector('#dh-camera');
+      if (box) renderNeedFfmpeg(box);
+    }
+  });
   window.addEventListener('printers:changed', () => { refreshAll(); });
   // 窗口最小化到托盘或切入 3D 打印农场时暂停摄像头抓拍，回来后自动续播
   const syncVisibility = () => {
