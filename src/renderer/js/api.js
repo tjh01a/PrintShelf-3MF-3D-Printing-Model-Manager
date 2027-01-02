@@ -29,7 +29,7 @@ const METHODS = [
   'printerTest', 'printerAction', 'printerSetTemp', 'printerSetSpeed', 'printerSetFan', 'printerSetLight',
   'printerMotion', 'printerEmergencyStop', 'printerFiles', 'printerStartFile', 'printerKlipperAction', 'printerProbeScreen',
   'printerSendJob', 'printerPickFile', 'printersDiscover', 'cameraFrame', 'cameraSnapshotSave',
-  'ffmpegStatus', 'ffmpegDownload',
+  'ffmpegStatus', 'ffmpegDownload', 'go2rtcStatus', 'go2rtcDownload', 'go2rtcStream',
   'monitorHistory', 'monitorChart', 'monitorLatest', 'monitorStatus', 'monitorClear', 'notifyTest',
   'filamentsList', 'filamentCreate', 'filamentUpdate', 'filamentRemove', 'filamentSetDefault',
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
@@ -236,6 +236,11 @@ on('update:progress', (p) => {
 on('ffmpeg:progress', (p) => {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('ffmpeg:progress', { detail: p || {} }));
+  }
+});
+on('go2rtc:progress', (p) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('go2rtc:progress', { detail: p || {} }));
   }
 });
 

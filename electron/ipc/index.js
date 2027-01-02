@@ -14,6 +14,7 @@ const { safeWebUrl, trustedSourceUrl } = require('../../src/core/safe-url');
 const camera = require('../../src/core/camera');
 const ffmpeg = require('../../src/core/ffmpeg');
 const cameraRtsp = require('../../src/core/camera-rtsp');
+const go2rtc = require('../../src/core/go2rtc');
 
 /**
  * IPC 错误统一中文包装：core 层抛出的原始错误常是英文（ENOENT / ECONNREFUSED /
@@ -418,13 +419,33 @@ function registerIpc(services, { getWindow = () => null } = {}) {
       try {
         if (p.kind === 'bambu') {
           const tryRtsp = async () => {
+            const g2 = go2rtc.findGo2rtc();
+            if (g2.available) {
+              const probe = await go2rtc.probeTcpPort(p.ip, p.rtspPort || 322, 2500);
+              if (!probe.ok) {
+                return {
+                  ok: false,
+                  rtsp: true,
+                  error: '无法连接打印机 RTSPS 322 端口（请确认已开启局域网模式 / 开发者模式，且无公司 Wi-Fi 隔离）',
+                };
+              }
+              const s = await go2rtc.ensureStream({
+                id: p.id,
+                host: p.ip,
+                accessCode: p.accessCode,
+                port: p.rtspPort || 322,
+              });
+              if (s.ok) return { ok: true, mode: 'go2rtc', source: 'bambu-go2rtc', stream: s };
+              return { ok: false, rtsp: true, error: s.error || 'go2rtc 启动失败' };
+            }
             const ff = ffmpeg.findFfmpeg();
             if (!ff.available) {
               return {
                 ok: false,
+                needGo2rtc: true,
                 needFfmpeg: true,
                 rtsp: true,
-                error: '该拓竹机型（H2D / X1 / X2D 等）使用 RTSPS 322 视频流，需下载 ffmpeg 解码器后即可观看',
+                error: '该拓竹机型（H2D / X1 / X2D 等）使用 RTSPS 322 视频流，推荐下载 go2rtc 流畅播放器（约 5 MB）',
               };
             }
             const r = await cameraRtsp.rtspLiveFrame({
@@ -433,7 +454,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
               port: p.rtspPort || 322,
               ffmpegPath: ff.path,
             });
-            if (!r.ok) return { ok: false, error: r.error || 'RTSPS 取画面失败', rtsp: true };
+            if (!r.ok) return { ok: false, needGo2rtc: true, error: r.error || 'RTSPS 取画面失败', rtsp: true };
             return {
               ok: true,
               base64: r.frame.toString('base64'),
@@ -464,7 +485,7 @@ function registerIpc(services, { getWindow = () => null } = {}) {
           // 6000 端口未开放或等待超时（H2D/X1 常见），自动回退检测 RTSPS 322 通道
           if (/未开放|ECONNREFUSED|超时|不支持/i.test(errMsg)) {
             const rtspRes = await tryRtsp();
-            if (rtspRes.ok || rtspRes.needFfmpeg) return rtspRes;
+            if (rtspRes.ok || rtspRes.needGo2rtc || rtspRes.needFfmpeg) return rtspRes;
             return { ok: false, error: rtspRes.error || errMsg || '取画面失败' };
           }
           return { ok: false, error: errMsg || '取画面失败' };
@@ -493,6 +514,40 @@ function registerIpc(services, { getWindow = () => null } = {}) {
         }
       },
     }),
+
+    go2rtcStatus: () => ({ ...go2rtc.findGo2rtc(), downloading: go2rtc.isDownloading() }),
+    go2rtcDownload: () => go2rtc.downloadGo2rtc({
+      onProgress: (p) => {
+        const w = win();
+        if (w && !w.isDestroyed()) {
+          try { w.webContents.send('go2rtc:progress', p); } catch (_) {}
+        }
+      },
+    }),
+    go2rtcStream: async (id) => {
+      const p = services.printers.get(id);
+      if (!p) return { ok: false, error: '设备不存在' };
+      const customRtsp = p.cameraUrl && /^rtsps?:\/\//i.test(p.cameraUrl) ? p.cameraUrl : '';
+      if (!customRtsp && p.kind !== 'bambu') {
+        return { ok: false, error: '当前设备不是 RTSPS 摄像头机型' };
+      }
+      if (!customRtsp) {
+        const probe = await go2rtc.probeTcpPort(p.ip, p.rtspPort || 322, 2500);
+        if (!probe.ok) {
+          return {
+            ok: false,
+            error: '无法连接打印机 RTSPS 322 端口（请确认已开启局域网模式 / 开发者模式，且无公司 Wi-Fi 隔离）',
+          };
+        }
+      }
+      return go2rtc.ensureStream({
+        id: p.id,
+        host: p.ip,
+        accessCode: p.accessCode,
+        port: p.rtspPort || 322,
+        rtspUrl: customRtsp,
+      });
+    },
 
     printersDiscover: (opts) => services.printersDiscover(opts),
     cameraSnapshotSave: async ({ dataUrl, name } = {}) => {

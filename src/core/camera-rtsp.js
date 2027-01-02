@@ -68,6 +68,12 @@ function startProc(state) {
     '-hide_banner',
     '-loglevel', 'error',
     '-rtsp_transport', 'tcp',
+    '-tls_verify', '0',
+    '-rw_timeout', '10000000',
+    '-fflags', 'nobuffer',
+    '-flags', 'low_delay',
+    '-probesize', '32768',
+    '-analyzeduration', '1000000',
     '-i', url,
     '-vf', `fps=${fps},scale=960:-2`,
     '-q:v', '5',
@@ -120,7 +126,10 @@ function startProc(state) {
   });
 
   proc.stderr.on('data', (d) => {
-    if (stderr.length < 2000) stderr += String(d || '');
+    if (stderr.length < 2000) {
+      stderr += String(d || '');
+      state.lastStderr = stderr;
+    }
   });
 
   proc.on('error', (e) => {
@@ -179,10 +188,15 @@ function rtspLiveFrame(o = {}) {
     w.timer = setTimeout(() => {
       const i = state.waiters.indexOf(w);
       if (i >= 0) state.waiters.splice(i, 1);
+      const lastErr = String(state.lastStderr || '').trim();
+      const hint = friendlyStderr(lastErr) || (lastErr ? lastErr.split(/\r?\n/).pop().slice(0, 140) : '');
       // 长时间无新帧时回收卡死的 ffmpeg 子进程，下一轮干净重连
       if (!state.latest || Date.now() - state.at > 15000) stopRtsp(key);
-      resolve({ ok: false, error: 'RTSPS 等待画面超时（请确认局域网模式已开启且无网络隔离）' });
-    }, 12000);
+      resolve({
+        ok: false,
+        error: hint ? ('RTSPS 超时：' + hint) : 'RTSPS 等待画面超时（请确认局域网模式已开启且无网络隔离）',
+      });
+    }, 15000);
     state.waiters.push(w);
   });
 }

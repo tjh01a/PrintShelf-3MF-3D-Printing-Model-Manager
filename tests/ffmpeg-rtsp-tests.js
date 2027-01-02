@@ -11,6 +11,7 @@ const AdmZip = require('adm-zip');
 
 const ffmpeg = require('../src/core/ffmpeg');
 const cameraRtsp = require('../src/core/camera-rtsp');
+const go2rtc = require('../src/core/go2rtc');
 
 let pass = 0;
 let fail = 0;
@@ -75,6 +76,40 @@ async function okAsync(name, fn) {
     const r = await cameraRtsp.rtspLiveFrame({ host: '192.168.1.20', accessCode: '12345678', ffmpegPath: '' });
     assert.strictEqual(r.ok, false);
     assert.strictEqual(r.needFfmpeg, true);
+  });
+
+  ok('go2rtc.buildConfigYaml 严格绑定 127.0.0.1 且禁用 rtsp 暴露', () => {
+    const y = go2rtc.buildConfigYaml(19840, 18555);
+    assert.ok(y.includes('listen: "127.0.0.1:19840"'));
+    assert.ok(y.includes('listen: "127.0.0.1:18555"'));
+    assert.ok(y.includes('rtsp:\n  listen: ""'));
+  });
+
+  ok('go2rtc.safeStreamName 清洗非法字符', () => {
+    assert.strictEqual(go2rtc.safeStreamName('pr123/a b?c'), 'pr123_a_b_c');
+  });
+
+  ok('go2rtc.extractGo2rtcFromZip 正确提取 go2rtc(.exe)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-go2rtc-'));
+    try {
+      const exeName = process.platform === 'win32' ? 'go2rtc.exe' : 'go2rtc';
+      const zip = new AdmZip();
+      const fakeBin = Buffer.alloc(4096, 0x42);
+      zip.addFile(exeName, fakeBin);
+      const zipPath = path.join(tmp, 'go2rtc.zip');
+      zip.writeZip(zipPath);
+      const outPath = path.join(tmp, 'bin', exeName);
+      go2rtc.extractGo2rtcFromZip(zipPath, outPath);
+      assert.ok(fs.existsSync(outPath));
+      assert.strictEqual(fs.statSync(outPath).size, 4096);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await okAsync('go2rtc.probeTcpPort 对未监听端口返回 ok:false', async () => {
+    const r = await go2rtc.probeTcpPort('127.0.0.1', 65432, 800);
+    assert.strictEqual(r.ok, false);
   });
 
   console.log(`\n结果：${pass} 通过，${fail} 失败`);

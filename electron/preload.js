@@ -32,7 +32,7 @@ const METHODS = [
   'printerTest', 'printerAction', 'printerSetTemp', 'printerSetSpeed', 'printerSetFan', 'printerSetLight',
   'printerMotion', 'printerEmergencyStop', 'printerFiles', 'printerStartFile', 'printerKlipperAction', 'printerProbeScreen',
   'printerSendJob', 'printerPickFile', 'printersDiscover', 'cameraFrame', 'cameraSnapshotSave',
-  'ffmpegStatus', 'ffmpegDownload',
+  'ffmpegStatus', 'ffmpegDownload', 'go2rtcStatus', 'go2rtcDownload', 'go2rtcStream',
   'monitorHistory', 'monitorChart', 'monitorLatest', 'monitorStatus', 'monitorClear', 'notifyTest',
   'filamentsList', 'filamentCreate', 'filamentUpdate', 'filamentRemove', 'filamentSetDefault',
   'filamentPickImage', 'filamentSetImage', 'filamentReadImage', 'filamentSetImageData', 'filamentsOpenDir',
@@ -70,7 +70,7 @@ const EVENTS = [
   'u1:progress', 'u1:log', 'u1:cancelled',
   'printers:update', 'printers:changed', 'printers:notify',
   'receipts:changed', 'filaments:changed', 'workshop:changed', 'workshop:deeplink', 'stock:changed', 'img:progress', 'img:changed',
-  'update:progress', 'ffmpeg:progress',
+  'update:progress', 'ffmpeg:progress', 'go2rtc:progress',
 ];
 
 // 启动阶段信号早于渲染层模块加载是常态，缓存整段历史，订阅时按顺序补发，

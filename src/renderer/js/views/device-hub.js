@@ -70,6 +70,15 @@ let camOwner = '';
 let camLooping = false;
 let camLast = null;
 const ffmpegState = { downloading: false, phase: '', percent: 0, message: '' };
+const go2rtcState = { downloading: false, phase: '', percent: 0, message: '' };
+let camModeText = '';
+let activeVideoPc = null;
+let activeVideoEl = null;
+let activeVideoStreamInfo = null;
+let activeVideoEpoch = 0;
+let activeVideoForId = '';
+let activeVideoTag = 'WebRTC';
+let activeVideoRetryTimer = null;
 const camFailedStreams = new Map(); // `${id}|${url}` -> 失败冷却截止时间戳(ms)
 const CAM_STREAM_FAIL_TTL_MS = 60000;
 const NON_IMAGE_STREAM_RE = /(?:\/webrtc(?:[/?#]|$)|\/whep(?:[/?#]|$)|\/whip(?:[/?#]|$)|\.m3u8(?:[?#]|$)|\/hls(?:[/?#]|$)|\/embed(?:[/?#]|$)|iframe|^rtsps?:|\.flv(?:[?#]|$)|\/screen\/)/i;
@@ -700,7 +709,7 @@ function renderStage() {
 
     <div class="dh-stage-col-side">
       <div class="dh-section">
-        <div class="dh-section-title"><span>摄像头</span><em>${showCamera ? (camPaused ? '已暂停刷新' : (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : (p.kind === 'snapmaker' ? '实时快照 · 约 1~2 秒/帧' : '可用时自动取帧')))) : '该协议未发现画面'}</em></div>
+        <div class="dh-section-title"><span>摄像头</span><em id="dh-cam-mode-label">${escapeHtml(camModeText || (showCamera ? (camPaused ? '已暂停刷新' : (cameraStreamOf(p, st) ? 'MJPEG 实时流' : (p.kind === 'bambu' ? (/(?:\bh2[ds]?\b|\bx1[ce]?\b|\bx2d?\b|\bp2s\b)/i.test((p.model || '') + ' ' + (p.name || '')) ? 'RTSPS 流畅流' : '机内流 · 约 3 秒/帧') : (p.kind === 'snapmaker' ? '实时快照 · 约 1~2 秒/帧' : '可用时自动取帧')))) : '该协议未发现画面'))}</em></div>
         <div class="dh-camera-wrap">
           <div class="dh-cam-toolbar">
             <button class="dh-cam-tool ${camPaused ? 'active' : ''}" data-act="cam-pause" title="${camPaused ? '恢复刷新' : '暂停刷新'}">${icon(camPaused ? 'play' : 'pause')}</button>
@@ -1101,6 +1110,7 @@ async function loadRemoteScreenProbe(id, force = false) {
 function renderCamLightbox() {
   const p = selectedDevice();
   const src = (camLast && camLast.src) || '';
+  const hasLiveVideo = !!(activeVideoEl && activeVideoForId === (p && p.id) && (activeVideoEl.srcObject || activeVideoEl.src));
   return `<div class="dh-cam-lightbox" data-act="cam-full-close">
     <div class="dh-cam-lightbox-head" data-stop="1">
       <strong>${escapeHtml((p && (p.name || p.ip)) || '摄像头实时画面')}</strong>
@@ -1112,7 +1122,9 @@ function renderCamLightbox() {
       </div>
     </div>
     <div class="dh-cam-lightbox-body" data-stop="1">
-      ${src ? `<img id="dh-lightbox-img" src="${escapeHtml(src)}" alt="全屏摄像头画面">` : '<span style="color:#a0a4b8">暂无可用画面</span>'}
+      ${hasLiveVideo
+        ? '<video id="dh-lightbox-video" autoplay muted playsinline></video>'
+        : (src ? `<img id="dh-lightbox-img" src="${escapeHtml(src)}" alt="全屏摄像头画面">` : '<span style="color:#a0a4b8">暂无可用画面</span>')}
     </div>
   </div>`;
 }
@@ -1220,11 +1232,20 @@ function ensureCameraImg(box, tagText) {
   return img;
 }
 
-/** 重画后把上一帧贴回新 DOM，避免画面白一下；下一帧回来会自然覆盖 */
+/** 重画后把上一帧或运行中的视频节点无感贴回新 DOM，避免画面白一下或重连 WebRTC */
 function restoreCameraFrame() {
-  if (!hub || !camLast || camLast.id !== selectedId) return;
+  if (!hub) return;
   const box = hub.querySelector('#dh-camera');
   if (!box) return;
+  if (activeVideoEl && activeVideoForId === selectedId && (activeVideoEl.srcObject || activeVideoEl.src)) {
+    box.classList.remove('is-empty');
+    box.innerHTML = '<span class="dh-camera-tag">' + escapeHtml(activeVideoTag || 'WebRTC') + '</span>';
+    box.appendChild(activeVideoEl);
+    activeVideoEl.play().catch(() => {});
+    syncLightboxVideo();
+    return;
+  }
+  if (!camLast || camLast.id !== selectedId) return;
   box.classList.remove('is-empty');
   const img = ensureCameraImg(box, camLast.tag || 'CAM');
   if (img.src !== camLast.src) img.src = camLast.src;
@@ -1235,6 +1256,228 @@ function cameraEmpty(box, html) {
   box.classList.add('is-empty');
   box.innerHTML = '<span class="dh-camera-tag">CAM</span><div class="dh-camera-empty">' +
     icon('image') + '<span>' + html + '</span></div>';
+}
+
+function setCamModeLabel(text) {
+  camModeText = text || '';
+  const el = hub && hub.querySelector('#dh-cam-mode-label');
+  if (el && camModeText) el.textContent = camModeText;
+}
+
+function stopActiveVideo() {
+  activeVideoEpoch++;
+  if (activeVideoRetryTimer) { clearTimeout(activeVideoRetryTimer); activeVideoRetryTimer = null; }
+  if (activeVideoPc) {
+    try { activeVideoPc.close(); } catch (_) {}
+    activeVideoPc = null;
+  }
+  if (activeVideoEl) {
+    try {
+      activeVideoEl.pause();
+      activeVideoEl.srcObject = null;
+      activeVideoEl.removeAttribute('src');
+      activeVideoEl.load();
+    } catch (_) {}
+    activeVideoEl = null;
+  }
+  activeVideoStreamInfo = null;
+  activeVideoForId = '';
+  camModeText = '';
+}
+
+function ensureCameraVideo(box, tagText) {
+  let video = box.querySelector('video.dh-cam-video');
+  if (!video) {
+    box.innerHTML = '<span class="dh-camera-tag">' + escapeHtml(tagText) + '</span>' +
+      '<video class="dh-cam-video" autoplay muted playsinline></video>';
+    video = box.querySelector('video.dh-cam-video');
+  } else {
+    setCameraTag(box, tagText);
+  }
+  return video;
+}
+
+function syncLightboxVideo() {
+  if (!camFullscreen || !hub || !activeVideoEl) return;
+  const lv = hub.querySelector('#dh-lightbox-video');
+  if (!lv) return;
+  if (activeVideoEl.srcObject) {
+    if (lv.srcObject !== activeVideoEl.srcObject) {
+      lv.removeAttribute('src');
+      lv.srcObject = activeVideoEl.srcObject;
+      lv.play().catch(() => {});
+    }
+  } else if (activeVideoEl.src && lv.src !== activeVideoEl.src) {
+    lv.srcObject = null;
+    lv.src = activeVideoEl.src;
+    lv.play().catch(() => {});
+  }
+}
+
+async function negotiateWebRtc(stream, pc, timeoutMs = 4500) {
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const timer = setTimeout(resolve, 1500);
+    const onState = () => {
+      if (pc.iceGatheringState === 'complete') {
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onState);
+        resolve();
+      }
+    };
+    pc.addEventListener('icegatheringstatechange', onState);
+  });
+  const sdp = (pc.localDescription && pc.localDescription.sdp) || offer.sdp;
+  const ctrl = new AbortController();
+  const abortTimer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(stream.webrtcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: sdp,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error('WebRTC HTTP ' + res.status);
+    const answerSdp = await res.text();
+    await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+  } finally {
+    clearTimeout(abortTimer);
+  }
+}
+
+async function startGo2rtcPlayback(p, box, stream) {
+  stopActiveVideo();
+  const epoch = activeVideoEpoch;
+  activeVideoForId = p.id;
+  activeVideoStreamInfo = stream;
+
+  const isCurrent = () => epoch === activeVideoEpoch && selectedId === p.id && hub && !hub.hidden && !camPaused;
+
+  const playMp4 = () => {
+    if (!isCurrent()) return;
+    if (activeVideoPc) { try { activeVideoPc.close(); } catch (_) {} activeVideoPc = null; }
+    box.classList.remove('is-empty');
+    activeVideoTag = 'fMP4';
+    const video = ensureCameraVideo(box, 'fMP4');
+    activeVideoEl = video;
+    setCamModeLabel('fMP4 流畅流');
+    video.srcObject = null;
+    video.src = stream.mp4Url + (stream.mp4Url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+    video.onloadeddata = () => {
+      if (!isCurrent()) return;
+      box.classList.remove('is-empty');
+      syncLightboxVideo();
+    };
+    video.onerror = () => {
+      if (!isCurrent()) return;
+      stopActiveVideo();
+      cameraEmpty(box, 'go2rtc 流畅流连接失败<br>请确认打印机已开启局域网模式 / 开发者模式，且 322 端口未被隔离');
+      activeVideoRetryTimer = setTimeout(() => {
+        if (hub && !hub.hidden && selectedId === p.id && !camPaused) startCameraLoop(true);
+      }, 6000);
+    };
+    video.play().catch(() => {});
+  };
+
+  // 先试 WebRTC（超低延迟），失败或超时 4.5s 自动无缝切到本地 HTTP fMP4 流畅流
+  if (typeof RTCPeerConnection === 'function' && stream.webrtcUrl) {
+    box.classList.remove('is-empty');
+    activeVideoTag = 'WebRTC';
+    const video = ensureCameraVideo(box, 'WebRTC');
+    activeVideoEl = video;
+    setCamModeLabel('WebRTC 流畅流 · 连接中');
+    let switched = false;
+    const fallback = () => {
+      if (switched || !isCurrent()) return;
+      switched = true;
+      playMp4();
+    };
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    activeVideoPc = pc;
+    const waitTimer = setTimeout(fallback, 4500);
+    pc.ontrack = (ev) => {
+      if (!isCurrent() || switched) return;
+      clearTimeout(waitTimer);
+      const ms = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+      video.srcObject = ms;
+      video.play().catch(() => {});
+      setCamModeLabel('WebRTC 流畅流');
+      box.classList.remove('is-empty');
+      syncLightboxVideo();
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') fallback();
+    };
+    try {
+      await negotiateWebRtc(stream, pc, 4000);
+    } catch (_) {
+      clearTimeout(waitTimer);
+      fallback();
+    }
+    return;
+  }
+  playMp4();
+}
+
+function renderNeedGo2rtc(box, { error = '' } = {}) {
+  if (!box) return;
+  box.classList.add('is-empty');
+  setCamModeLabel('需要流畅播放器');
+  if (go2rtcState.downloading) {
+    const pct = Math.max(0, Math.min(100, Number(go2rtcState.percent) || 0));
+    const label = go2rtcState.phase === 'extracting'
+      ? '正在解压并安装 go2rtc…'
+      : ('正在下载流畅播放器 (go2rtc)… ' + (pct ? pct + '%' : '连接中'));
+    box.innerHTML = '<span class="dh-camera-tag">WebRTC</span>' +
+      '<div class="dh-camera-empty" style="gap:10px;max-width:310px">' +
+      '<span>' + escapeHtml(label) + '</span>' +
+      '<div style="width:100%;height:6px;border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden">' +
+      '<div style="width:' + Math.max(6, pct) + '%;height:100%;background:#10b981;transition:width 180ms ease"></div></div>' +
+      '<small style="opacity:.7;font-size:11px">仅约 5 MB，下载一次永久复用，不影响安装包体积</small>' +
+      '</div>';
+    return;
+  }
+  const errText = go2rtcState.phase === 'error' ? go2rtcState.message : error;
+  const errLine = errText
+    ? '<small style="color:#f87171;font-size:11px">' + escapeHtml(errText) + '</small>'
+    : '';
+  box.innerHTML = '<span class="dh-camera-tag">WebRTC</span>' +
+    '<div class="dh-camera-empty" style="gap:10px;max-width:330px">' +
+    icon('image') +
+    '<span>检测到 H2D / X1 / X2D 等机型（RTSPS 322）<br>安装 <b>go2rtc</b> 后即可流畅观看 WebRTC / fMP4 视频</span>' +
+    errLine +
+    '<button type="button" class="dh-btn primary" data-act="download-go2rtc" style="margin-top:2px">' +
+    (go2rtcState.phase === 'error' ? '重试下载 go2rtc' : '下载流畅播放器 (go2rtc · ~5MB)') +
+    '</button>' +
+    '<small style="opacity:.68;font-size:11px">同时请在打印机上开启「局域网模式」（部分固件需开启开发者模式）</small>' +
+    '</div>';
+}
+
+async function startGo2rtcDownload() {
+  if (go2rtcState.downloading) return;
+  go2rtcState.downloading = true;
+  go2rtcState.phase = 'downloading';
+  go2rtcState.percent = 0;
+  go2rtcState.message = '';
+  const box = hub && hub.querySelector('#dh-camera');
+  if (box) renderNeedGo2rtc(box);
+  try {
+    await api.go2rtcDownload();
+    go2rtcState.downloading = false;
+    go2rtcState.phase = 'done';
+    go2rtcState.percent = 100;
+    emitToast('success', 'go2rtc 流畅播放器安装完成，正在连接视频流…');
+    startCameraLoop(true);
+  } catch (e) {
+    go2rtcState.downloading = false;
+    go2rtcState.phase = 'error';
+    go2rtcState.message = (e && e.message) || '下载失败，请检查网络或代理后重试';
+    const b2 = hub && hub.querySelector('#dh-camera');
+    if (b2) renderNeedGo2rtc(b2);
+  }
 }
 
 function renderNeedFfmpeg(box) {
@@ -1311,11 +1554,25 @@ async function loadCamera(pArg) {
     cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
     return null;
   }
-  // RTSP/FLV/WebRTC/HLS 浏览器 <img> 不能直接播；若没有兜底取帧方式则明确说明
+  // 手填 rtsp:// / rtsps:// 地址直接走 go2rtc 流畅播放；其他非图片流给出明确提示
   const camKind = String((st && st.camera && st.camera.kind) || '').toLowerCase();
-  const explicitNonImage = !!(p.cameraUrl && (camKind === 'rtsp' || camKind === 'flv' || NON_IMAGE_STREAM_RE.test(p.cameraUrl)));
+  if (p.cameraUrl && /^rtsps?:\/\//i.test(p.cameraUrl)) {
+    const r = await api.go2rtcStream(p.id);
+    if (selectedId !== p.id) return null;
+    if (r && r.ok) {
+      await startGo2rtcPlayback(p, box, r);
+      return null;
+    }
+    if (r && r.needGo2rtc) {
+      renderNeedGo2rtc(box, { error: r.error || '' });
+      return null;
+    }
+    cameraEmpty(box, escapeHtml((r && r.error) || 'RTSP 流连接失败'));
+    return 5000;
+  }
+  const explicitNonImage = !!(p.cameraUrl && (camKind === 'flv' || NON_IMAGE_STREAM_RE.test(p.cameraUrl)));
   if (explicitNonImage) {
-    cameraEmpty(box, '当前摄像头地址是 WebRTC/RTSP/HLS 等非图片流，浏览器不能直接内嵌<br>请在编辑设备时改为 HTTP 快照 / MJPEG 地址');
+    cameraEmpty(box, '当前摄像头地址是 WebRTC/HLS/FLV 等非图片流，浏览器不能直接内嵌<br>请在编辑设备时改为 RTSP / HTTP 快照 / MJPEG 地址');
     return null;
   }
   if (!mayFrame && url && (camKind === 'rtsp' || camKind === 'flv' || NON_IMAGE_STREAM_RE.test(url))) {
@@ -1372,8 +1629,9 @@ async function loadCamera(pArg) {
     cameraEmpty(box, '该协议未发现摄像头，可在添加设备时填写 MJPEG / 快照地址');
     return null;
   }
-  if (ffmpegState.downloading && p.kind === 'bambu') {
-    renderNeedFfmpeg(box);
+  if ((go2rtcState.downloading || ffmpegState.downloading) && p.kind === 'bambu') {
+    if (go2rtcState.downloading) renderNeedGo2rtc(box);
+    else renderNeedFfmpeg(box);
     return null;
   }
   if (camBusy && camOwner === p.id) return 300;
@@ -1384,9 +1642,15 @@ async function loadCamera(pArg) {
     const shot = await api.cameraFrame(p.id);
     camStats.lastMs = Date.now() - startedAt;
     if (selectedId !== p.id) return null;
+    if (shot && shot.ok && shot.mode === 'go2rtc' && shot.stream) {
+      await startGo2rtcPlayback(p, box, shot.stream);
+      return null;
+    }
     if (shot && shot.ok && shot.base64) {
+      stopActiveVideo();
       if (!shot.cached) camStats.frames++;
       const isRtsp = shot.source === 'bambu-rtsp';
+      setCamModeLabel(isRtsp ? 'RTSPS 实时帧 · ~3 fps' : (p.kind === 'bambu' ? '机内流 · 约 3 秒/帧' : '实时快照 · 约 1~2 秒/帧'));
       const tag = (isRtsp ? 'RTSPS' : 'CAM') + (shot.staleSec ? ' · ' + Math.round(shot.staleSec) + 's 前' : '');
       const img = ensureCameraImg(box, tag);
       img.onload = () => { box.classList.remove('is-empty'); };
@@ -1398,6 +1662,11 @@ async function loadCamera(pArg) {
       // 直播缓存命中时不用急着再问；RTSPS 约 3 fps 刷新，A1/P1 保持 500~800ms。
       if (isRtsp) return shot.cached ? 350 : 300;
       return shot.cached ? 800 : (p.kind === 'snapmaker' ? 1200 : 500);
+    }
+    stopActiveVideo();
+    if (shot && shot.needGo2rtc) {
+      renderNeedGo2rtc(box, { error: shot.error || '' });
+      return null;
     }
     if (shot && shot.needFfmpeg) {
       renderNeedFfmpeg(box);
@@ -1426,6 +1695,7 @@ function startCameraLoop(force = false) {
   if (!isHubVisible()) { stopCameraLoop(); return; }
   const p = selectedDevice();
   if (!p) { stopCameraLoop(); return; }
+  if (!force && activeVideoEl && activeVideoForId === p.id && hub.contains(activeVideoEl)) return;
   if (!force && camLooping && camForId === p.id) return;
   stopCameraLoop();
   camForId = p.id;
@@ -1448,6 +1718,7 @@ function stopCameraLoop() {
   camEpoch++;
   camLooping = false;
   if (camTimer) { clearTimeout(camTimer); camTimer = null; }
+  stopActiveVideo();
   camForId = '';
   camBusy = false;
   camOwner = '';
@@ -1783,9 +2054,22 @@ async function excludeKlipperObject() {
 
 async function saveCamSnapshot() {
   const p = selectedDevice();
-  const src = (camLast && camLast.src) || hub.querySelector('#dh-camera img.dh-cam-img')?.src || '';
+  let src = '';
+  const vid = hub && hub.querySelector('#dh-camera video.dh-cam-video');
+  if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
+    try {
+      const c = document.createElement('canvas');
+      c.width = vid.videoWidth;
+      c.height = vid.videoHeight;
+      c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+      src = c.toDataURL('image/jpeg', 0.92);
+    } catch (_) {}
+  }
+  if (!src) {
+    src = (camLast && camLast.src) || hub.querySelector('#dh-camera img.dh-cam-img')?.src || '';
+  }
   if (!src.startsWith('data:image/')) {
-    emitToast('info', '当前仅支持保存帧流/快照模式画面');
+    emitToast('info', '当前画面尚未就绪，稍后再试');
     return;
   }
   try {
@@ -2440,8 +2724,9 @@ function onClick(e) {
   if (act === 'cam-rotate') { camRotate = (camRotate + 90) % 360; applyCameraTransform(); return; }
   if (act === 'cam-mirror') { camMirror = !camMirror; applyCameraTransform(); paint(); return; }
   if (act === 'cam-snap') return void saveCamSnapshot();
-  if (act === 'cam-full') { camFullscreen = true; paint(); return; }
+  if (act === 'download-go2rtc') return void startGo2rtcDownload();
   if (act === 'download-ffmpeg') return void startFfmpegDownload();
+  if (act === 'cam-full') { camFullscreen = true; paint(); syncLightboxVideo(); return; }
   if (act === 'cam-full-close') {
     if (e.target === t || t.tagName === 'BUTTON') { camFullscreen = false; paint(); }
     return;
@@ -2646,6 +2931,27 @@ export function mountDeviceHub() {
   window.addEventListener('pointercancel', () => { speedDragging = false; endCardDrag(); });
   document.addEventListener('keydown', onKey);
   window.addEventListener('printers:update', (e) => mergeSnapshot(e && e.detail));
+  window.addEventListener('go2rtc:progress', (e) => {
+    const p = (e && e.detail) || {};
+    if (p.phase === 'downloading' || p.phase === 'extracting') {
+      go2rtcState.downloading = true;
+      go2rtcState.phase = p.phase;
+      go2rtcState.percent = Number(p.percent) || 0;
+      go2rtcState.message = '';
+      const box = hub && !hub.hidden && hub.querySelector('#dh-camera');
+      if (box) renderNeedGo2rtc(box);
+    } else if (p.phase === 'done') {
+      go2rtcState.downloading = false;
+      go2rtcState.phase = 'done';
+      go2rtcState.percent = 100;
+    } else if (p.phase === 'error') {
+      go2rtcState.downloading = false;
+      go2rtcState.phase = 'error';
+      go2rtcState.message = p.message || '下载失败';
+      const box = hub && !hub.hidden && hub.querySelector('#dh-camera');
+      if (box) renderNeedGo2rtc(box);
+    }
+  });
   window.addEventListener('ffmpeg:progress', (e) => {
     const p = (e && e.detail) || {};
     if (p.phase === 'downloading' || p.phase === 'extracting') {

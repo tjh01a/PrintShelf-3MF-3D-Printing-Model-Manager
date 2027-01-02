@@ -451,6 +451,8 @@ function bootStage(name, percent) {
 
 /** shutdown 幂等：正常路径、capture 超时与 before-quit 可能都走到。 */
 function shutdownServicesOnce() {
+  try { require('../src/core/go2rtc').stopServer(); } catch (_) {}
+  try { require('../src/core/camera-rtsp').stopAllRtsp(); } catch (_) {}
   if (!services) return Promise.resolve();
   if (!shutdownPromise) shutdownPromise = Promise.resolve(services.shutdown()).catch(() => {});
   return shutdownPromise;
